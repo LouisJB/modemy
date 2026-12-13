@@ -1,0 +1,519 @@
+#include "rtty/audio_capture.hpp"
+#include "rtty/decoder.hpp"
+
+#include <curses.h>
+#include <portaudio.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <csignal>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <iostream>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+constexpr double kSampleRate = 48000.0;
+
+struct Options {
+    double baudRate = 45.45;
+    double markFrequency = 2125.0;
+    double shift = 170.0;
+    bool reversePolarity = false;
+    bool listDevices = false;
+    bool help = false;
+    int deviceIndex = -1;
+};
+
+struct InputDevice {
+    int index;
+    std::string name;
+};
+
+struct UiSnapshot {
+    std::string text;
+    std::string status;
+    rtty::SignalStatus signal;
+};
+
+struct SharedState {
+    mutable std::mutex mutex;
+    std::string decodedText;
+    rtty::SignalStatus signal;
+    std::string message = "Press s to start listening";
+};
+
+void printUsage(const char* executable) {
+    std::cout
+        << "Usage: " << executable << " [options]\n"
+        << "  --list-devices       List available audio input devices\n"
+        << "  --device INDEX       Select a PortAudio input device\n"
+        << "  --baud RATE          Baud rate (default 45.45)\n"
+        << "  --mark HZ            Mark tone frequency (default 2125)\n"
+        << "  --shift HZ           Tone separation (default 170)\n"
+        << "  --reverse            Start with reversed polarity\n"
+        << "  --help               Show this help\n";
+}
+
+bool parseOptions(int argc, char** argv, Options& options) {
+    try {
+        for (int i = 1; i < argc; ++i) {
+            const std::string argument = argv[i];
+            if (argument == "--help" || argument == "-h") {
+                printUsage(argv[0]);
+                options.help = true;
+                return true;
+            }
+            if (argument == "--list-devices") {
+                options.listDevices = true;
+            } else if (argument == "--reverse") {
+                options.reversePolarity = true;
+            } else if (argument == "--device" && i + 1 < argc) {
+                options.deviceIndex = std::stoi(argv[++i]);
+            } else if (argument == "--baud" && i + 1 < argc) {
+                options.baudRate = std::stod(argv[++i]);
+            } else if (argument == "--mark" && i + 1 < argc) {
+                options.markFrequency = std::stod(argv[++i]);
+            } else if (argument == "--shift" && i + 1 < argc) {
+                options.shift = std::stod(argv[++i]);
+            } else {
+                std::cerr << "Unknown or incomplete option: " << argument << '\n';
+                printUsage(argv[0]);
+                return false;
+            }
+        }
+    } catch (const std::exception& error) {
+        std::cerr << "Invalid option value: " << error.what() << '\n';
+        return false;
+    }
+
+    if (options.baudRate <= 0.0 || options.markFrequency <= 0.0
+            || options.shift <= 0.0) {
+        std::cerr << "Baud, mark, and shift values must be positive.\n";
+        return false;
+    }
+    return true;
+}
+
+std::vector<InputDevice> inputDevices() {
+    std::vector<InputDevice> devices;
+    const PaDeviceIndex count = Pa_GetDeviceCount();
+    if (count < 0) {
+        return devices;
+    }
+    for (PaDeviceIndex index = 0; index < count; ++index) {
+        const PaDeviceInfo* info = Pa_GetDeviceInfo(index);
+        if (info != nullptr && info->maxInputChannels > 0) {
+            devices.push_back({static_cast<int>(index), info->name});
+        }
+    }
+    return devices;
+}
+
+void printDevices(const std::vector<InputDevice>& devices) {
+    for (const auto& device : devices) {
+        const PaDeviceInfo* info =
+            Pa_GetDeviceInfo(static_cast<PaDeviceIndex>(device.index));
+        const PaHostApiInfo* host =
+            info == nullptr ? nullptr : Pa_GetHostApiInfo(info->hostApi);
+        std::cout << device.index << ": " << device.name;
+        if (host != nullptr) {
+            std::cout << " (" << host->name << ')';
+        }
+        std::cout << '\n';
+    }
+}
+
+std::string deviceLabel(int index) {
+    const PaDeviceInfo* info = Pa_GetDeviceInfo(static_cast<PaDeviceIndex>(index));
+    if (info == nullptr) {
+        return "Unavailable";
+    }
+    const PaHostApiInfo* host = Pa_GetHostApiInfo(info->hostApi);
+    std::string label = info->name;
+    if (host != nullptr) {
+        label += " (" + std::string(host->name) + ")";
+    }
+    return label;
+}
+
+int chooseDevice(const std::vector<InputDevice>& devices, int selected) {
+    if (devices.empty()) {
+        return -1;
+    }
+
+    std::size_t selectedPosition = 0;
+    for (std::size_t i = 0; i < devices.size(); ++i) {
+        if (devices[i].index == selected) {
+            selectedPosition = i;
+            break;
+        }
+    }
+
+    keypad(stdscr, TRUE);
+    timeout(-1);
+    for (;;) {
+        erase();
+        mvprintw(0, 2, "Select audio input");
+        mvprintw(1, 2, "Up/Down or j/k to move, Enter to select, Esc to cancel");
+        int rows;
+        int columns;
+        getmaxyx(stdscr, rows, columns);
+        const int visibleRows = std::max(1, rows - 4);
+        const std::size_t first = selectedPosition >=
+                static_cast<std::size_t>(visibleRows)
+            ? selectedPosition - static_cast<std::size_t>(visibleRows) + 1
+            : 0;
+
+        for (int row = 0; row < visibleRows; ++row) {
+            const std::size_t position = first + static_cast<std::size_t>(row);
+            if (position >= devices.size()) {
+                break;
+            }
+            if (position == selectedPosition) {
+                attron(A_REVERSE);
+            }
+            const std::string label = std::to_string(devices[position].index)
+                + ": " + devices[position].name;
+            mvaddnstr(row + 3, 2, label.c_str(), columns - 4);
+            if (position == selectedPosition) {
+                attroff(A_REVERSE);
+            }
+        }
+        refresh();
+
+        const int key = getch();
+        if (key == KEY_UP || key == 'k') {
+            selectedPosition = selectedPosition == 0
+                ? devices.size() - 1 : selectedPosition - 1;
+        } else if (key == KEY_DOWN || key == 'j') {
+            selectedPosition = (selectedPosition + 1) % devices.size();
+        } else if (key == '\n' || key == KEY_ENTER) {
+            timeout(100);
+            return devices[selectedPosition].index;
+        } else if (key == 27) {
+            timeout(100);
+            return selected;
+        }
+    }
+}
+
+bool writeClipboardCommand(const std::vector<std::string>& arguments,
+                           const std::string& text) {
+    int descriptors[2];
+    if (pipe(descriptors) != 0) {
+        return false;
+    }
+
+    const pid_t child = fork();
+    if (child < 0) {
+        close(descriptors[0]);
+        close(descriptors[1]);
+        return false;
+    }
+    if (child == 0) {
+        dup2(descriptors[0], STDIN_FILENO);
+        close(descriptors[0]);
+        close(descriptors[1]);
+        std::vector<char*> argv;
+        argv.reserve(arguments.size() + 1);
+        for (const auto& argument : arguments) {
+            argv.push_back(const_cast<char*>(argument.c_str()));
+        }
+        argv.push_back(nullptr);
+        execvp(argv[0], argv.data());
+        _exit(127);
+    }
+
+    close(descriptors[0]);
+    std::size_t written = 0;
+    while (written < text.size()) {
+        const ssize_t count = write(
+            descriptors[1], text.data() + written, text.size() - written);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            break;
+        }
+        written += static_cast<std::size_t>(count);
+    }
+    close(descriptors[1]);
+
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return false;
+        }
+    }
+    return written == text.size() && WIFEXITED(status)
+        && WEXITSTATUS(status) == 0;
+}
+
+bool copyToClipboard(const std::string& text) {
+#if defined(__APPLE__)
+    return writeClipboardCommand({"pbcopy"}, text);
+#elif defined(__linux__)
+    if (std::getenv("WAYLAND_DISPLAY") != nullptr
+            && writeClipboardCommand({"wl-copy"}, text)) {
+        return true;
+    }
+    if (std::getenv("DISPLAY") != nullptr
+            && writeClipboardCommand(
+                {"xclip", "-selection", "clipboard"}, text)) {
+        return true;
+    }
+    return std::getenv("DISPLAY") != nullptr
+        && writeClipboardCommand({"xsel", "--clipboard", "--input"}, text);
+#else
+    (void)text;
+    return false;
+#endif
+}
+
+std::vector<std::string> wrappedLines(const std::string& text, int width) {
+    std::vector<std::string> lines(1);
+    if (width <= 0) {
+        return lines;
+    }
+    for (const char character : text) {
+        if (character == '\n') {
+            lines.emplace_back();
+        } else if (character != '\r') {
+            if (static_cast<int>(lines.back().size()) >= width) {
+                lines.emplace_back();
+            }
+            lines.back().push_back(character);
+        }
+    }
+    return lines;
+}
+
+UiSnapshot snapshot(const SharedState& state) {
+    std::lock_guard<std::mutex> lock(state.mutex);
+    return {state.decodedText, state.message, state.signal};
+}
+
+void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
+            int selectedDevice, double baudRate, double markFrequency,
+            double shift, bool reversePolarity) {
+    const UiSnapshot current = snapshot(state);
+    erase();
+    int rows;
+    int columns;
+    getmaxyx(stdscr, rows, columns);
+    const std::string title = "RTTY RX  |  ITA2  |  Goertzel";
+    mvaddnstr(0, 2, title.c_str(), columns - 4);
+
+    const char* listening = capture.active() ? "LISTENING"
+        : (capture.requested() ? "STARTING" : "STOPPED");
+    mvprintw(1, 2, "%s", listening);
+    mvprintw(2, 2, "Input: %s", deviceLabel(selectedDevice).c_str());
+    mvprintw(3, 2, "Baud: %.2f   Mark: %.0f Hz   Shift: %.0f Hz   Reverse: %s",
+             baudRate, markFrequency, shift, reversePolarity ? "On" : "Off");
+
+    const char* tone = current.signal.tone == rtty::Tone::Mark ? "MARK"
+        : (current.signal.tone == rtty::Tone::Space ? "SPACE" : "NONE");
+    mvprintw(4, 2, "Signal: %s   Mark/Space discriminator: %.6f / %.6f",
+             current.signal.detected ? "Detected" : "Not detected",
+             current.signal.markPower, current.signal.spacePower);
+    mvprintw(5, 2, "Tone: %s", tone);
+
+    const int textTop = 7;
+    const int textBottom = std::max(textTop, rows - 3);
+    const int textWidth = std::max(1, columns - 4);
+    const auto lines = wrappedLines(current.text + "|", textWidth);
+    const std::size_t visibleCount = static_cast<std::size_t>(
+        std::max(0, textBottom - textTop));
+    const std::size_t firstLine = lines.size() > visibleCount
+        ? lines.size() - visibleCount : 0;
+    for (std::size_t i = firstLine; i < lines.size(); ++i) {
+        const int row = textTop + static_cast<int>(i - firstLine);
+        if (row >= textBottom) {
+            break;
+        }
+        mvaddnstr(row, 2, lines[i].c_str(), textWidth);
+    }
+
+    mvprintw(rows - 2,
+             2,
+             "s Start/Stop  d Device  b Baud  r Reverse  c Clear  y Copy  q Quit");
+    const std::string error = capture.error();
+    const std::string message = error.empty() ? current.status : error;
+    mvaddnstr(rows - 1, 2, message.c_str(), columns - 4);
+    refresh();
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Options options;
+    if (!parseOptions(argc, argv, options)) {
+        return 2;
+    }
+    if (options.help) {
+        return 0;
+    }
+
+    std::signal(SIGPIPE, SIG_IGN);
+    PaError error = Pa_Initialize();
+    if (error != paNoError) {
+        std::cerr << "Could not initialize PortAudio: "
+                  << Pa_GetErrorText(error) << '\n';
+        return 1;
+    }
+
+    const auto devices = inputDevices();
+    if (options.listDevices) {
+        printDevices(devices);
+        Pa_Terminate();
+        return 0;
+    }
+    if (devices.empty()) {
+        std::cerr << "No audio input devices were found.\n";
+        Pa_Terminate();
+        return 1;
+    }
+
+    int selectedDevice = options.deviceIndex;
+    if (selectedDevice < 0) {
+        const PaDeviceIndex defaultDevice = Pa_GetDefaultInputDevice();
+        selectedDevice = defaultDevice == paNoDevice
+            ? devices.front().index : static_cast<int>(defaultDevice);
+    }
+    const bool deviceAvailable = std::any_of(
+        devices.begin(), devices.end(), [selectedDevice](const InputDevice& device) {
+            return device.index == selectedDevice;
+        });
+    if (!deviceAvailable) {
+        std::cerr << "Invalid audio input device index: "
+                  << selectedDevice << '\n';
+        Pa_Terminate();
+        return 1;
+    }
+
+    rtty::RttyDecoder decoder(
+        kSampleRate, options.baudRate, options.markFrequency, options.shift,
+        options.reversePolarity);
+    SharedState shared;
+    decoder.setTextCallback([&shared](char character) {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.decodedText.push_back(character);
+        constexpr std::size_t maximumTextLength = 8192;
+        if (shared.decodedText.size() > maximumTextLength) {
+            shared.decodedText.erase(
+                0, shared.decodedText.size() - maximumTextLength);
+        }
+    });
+    decoder.setSignalCallback([&shared](const rtty::SignalStatus& signal) {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.signal = signal;
+    });
+
+    rtty::AudioCapture capture(decoder, kSampleRate);
+    initscr();
+    cbreak();
+    noecho();
+    keypad(stdscr, TRUE);
+    curs_set(0);
+    timeout(100);
+
+    bool quit = false;
+    bool reversePolarity = options.reversePolarity;
+    const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
+    std::size_t baudPosition = 0;
+    for (std::size_t i = 0; i < baudRates.size(); ++i) {
+        if (std::abs(baudRates[i] - options.baudRate) < 0.01) {
+            baudPosition = i;
+            break;
+        }
+    }
+
+    while (!quit) {
+        drawUi(shared, capture, selectedDevice, decoder.baudRate(),
+               options.markFrequency, options.shift, reversePolarity);
+        const int key = getch();
+        switch (key) {
+        case 'q':
+        case 'Q':
+            quit = true;
+            break;
+        case 's':
+        case 'S':
+            if (capture.requested()) {
+                capture.stop();
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = "Listening stopped";
+            } else {
+                {
+                    std::lock_guard<std::mutex> lock(shared.mutex);
+                    shared.message = "Opening audio input...";
+                }
+                capture.start(selectedDevice);
+            }
+            break;
+        case 'd':
+        case 'D':
+            if (capture.requested()) {
+                capture.stop();
+            }
+            selectedDevice = chooseDevice(devices, selectedDevice);
+            if (selectedDevice >= 0) {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = "Selected " + deviceLabel(selectedDevice);
+            }
+            break;
+        case 'b':
+        case 'B':
+            baudPosition = (baudPosition + 1) % baudRates.size();
+            decoder.setBaudRate(baudRates[baudPosition]);
+            break;
+        case 'r':
+        case 'R':
+            reversePolarity = !reversePolarity;
+            decoder.setReversePolarity(reversePolarity);
+            break;
+        case 'c':
+        case 'C':
+            {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.decodedText.clear();
+                shared.message = "RX buffer cleared";
+            }
+            break;
+        case 'y':
+        case 'Y':
+            {
+                std::string text;
+                {
+                    std::lock_guard<std::mutex> lock(shared.mutex);
+                    text = shared.decodedText;
+                }
+                const bool copied = copyToClipboard(text);
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = copied
+                    ? "RX buffer copied to clipboard"
+                    : "Clipboard tool unavailable (pbcopy, wl-copy, xclip, or xsel)";
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    capture.stop();
+    endwin();
+    Pa_Terminate();
+    return 0;
+}
