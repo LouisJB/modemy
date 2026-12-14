@@ -22,21 +22,20 @@ brew install cmake pkg-config portaudio ncurses
 On Debian or Ubuntu:
 
 ```sh
-sudo apt install build-essential cmake pkg-config portaudio19-dev libncurses-dev
+./install-deps-debs.sh
 ```
 
-Build and run tests:
+Build and run tests with the convenience scripts:
 
 ```sh
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
+./build.sh
+./test.sh
 ```
 
-Start the receiver:
+`run.sh` builds the executable first if it is missing, then starts the receiver:
 
 ```sh
-./build/rtty-rx
+./run.sh
 ```
 
 The receiver opens the default input device. Press `d` to choose another input
