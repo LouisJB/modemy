@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@ public:
     void process(const float* samples, std::size_t count);
     void reset();
     void setBaudRate(double baudRate);
+    bool setToneFrequencies(double markFrequency, double spaceFrequency);
     void setReversePolarity(bool reverse);
     double baudRate() const;
     bool reversePolarity() const;
@@ -53,11 +55,10 @@ private:
     void emitCharacter(char character);
 
     double sampleRate_;
-    double markFrequency_;
-    double spaceFrequency_;
     std::size_t windowSize_;
     std::size_t hopSize_;
     std::vector<double> window_;
+    mutable std::mutex toneMutex_;
     double markCoefficient_;
     double spaceCoefficient_;
 

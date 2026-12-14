@@ -28,11 +28,14 @@ constexpr double kSampleRate = 48000.0;
 
 struct Options {
     double baudRate = 45.45;
-    double markFrequency = 2125.0;
+    double centerFrequency = 2210.0;
+    double legacyMarkFrequency = 2125.0;
     double shift = 170.0;
     bool reversePolarity = false;
     bool listDevices = false;
     bool help = false;
+    bool centerSpecified = false;
+    bool markSpecified = false;
     int deviceIndex = -1;
 };
 
@@ -60,8 +63,9 @@ void printUsage(const char* executable) {
         << "  --list-devices       List available audio input devices\n"
         << "  --device INDEX       Select a PortAudio input device\n"
         << "  --baud RATE          Baud rate (default 45.45)\n"
-        << "  --mark HZ            Mark tone frequency (default 2125)\n"
+        << "  --center HZ          Audio center frequency (default 2210)\n"
         << "  --shift HZ           Tone separation (default 170)\n"
+        << "  --mark HZ            Legacy mark-tone option (2125 default)\n"
         << "  --reverse            Start with reversed polarity\n"
         << "  --help               Show this help\n";
 }
@@ -83,8 +87,12 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 options.deviceIndex = std::stoi(argv[++i]);
             } else if (argument == "--baud" && i + 1 < argc) {
                 options.baudRate = std::stod(argv[++i]);
+            } else if (argument == "--center" && i + 1 < argc) {
+                options.centerFrequency = std::stod(argv[++i]);
+                options.centerSpecified = true;
             } else if (argument == "--mark" && i + 1 < argc) {
-                options.markFrequency = std::stod(argv[++i]);
+                options.legacyMarkFrequency = std::stod(argv[++i]);
+                options.markSpecified = true;
             } else if (argument == "--shift" && i + 1 < argc) {
                 options.shift = std::stod(argv[++i]);
             } else {
@@ -98,9 +106,23 @@ bool parseOptions(int argc, char** argv, Options& options) {
         return false;
     }
 
-    if (options.baudRate <= 0.0 || options.markFrequency <= 0.0
-            || options.shift <= 0.0) {
-        std::cerr << "Baud, mark, and shift values must be positive.\n";
+    if (options.centerSpecified && options.markSpecified) {
+        std::cerr << "Use either --center or --mark, not both.\n";
+        return false;
+    }
+    if (options.markSpecified) {
+        options.centerFrequency =
+            options.legacyMarkFrequency + options.shift / 2.0;
+    }
+    const double lowerTone = options.centerFrequency - options.shift / 2.0;
+    const double upperTone = options.centerFrequency + options.shift / 2.0;
+    if (!std::isfinite(options.baudRate)
+            || !std::isfinite(options.centerFrequency)
+            || !std::isfinite(options.shift)
+            || options.baudRate <= 0.0 || options.shift <= 0.0
+            || lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
+        std::cerr << "Baud and shift must be positive; both tones must be "
+                     "between 0 Hz and the 24 kHz Nyquist limit.\n";
         return false;
     }
     return true;
@@ -306,7 +328,7 @@ UiSnapshot snapshot(const SharedState& state) {
 }
 
 void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
-            int selectedDevice, double baudRate, double markFrequency,
+            int selectedDevice, double baudRate, double centerFrequency,
             double shift, bool reversePolarity) {
     const UiSnapshot current = snapshot(state);
     erase();
@@ -320,17 +342,20 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         : (capture.requested() ? "STARTING" : "STOPPED");
     mvprintw(1, 2, "%s", listening);
     mvprintw(2, 2, "Input: %s", deviceLabel(selectedDevice).c_str());
-    mvprintw(3, 2, "Baud: %.2f   Mark: %.0f Hz   Shift: %.0f Hz   Reverse: %s",
-             baudRate, markFrequency, shift, reversePolarity ? "On" : "Off");
+    mvprintw(3, 2, "Baud: %.2f   Center: %.0f Hz   Shift: %.0f Hz   Reverse: %s",
+             baudRate, centerFrequency, shift, reversePolarity ? "On" : "Off");
+    mvprintw(4, 2, "Audio tones: %.0f / %.0f Hz (low / high)",
+             centerFrequency - shift / 2.0,
+             centerFrequency + shift / 2.0);
 
     const char* tone = current.signal.tone == rtty::Tone::Mark ? "MARK"
         : (current.signal.tone == rtty::Tone::Space ? "SPACE" : "NONE");
-    mvprintw(4, 2, "Signal: %s   Mark/Space discriminator: %.6f / %.6f",
+    mvprintw(5, 2, "Signal: %s   Mark/Space power: %.6f / %.6f",
              current.signal.detected ? "Detected" : "Not detected",
              current.signal.markPower, current.signal.spacePower);
-    mvprintw(5, 2, "Tone: %s", tone);
+    mvprintw(6, 2, "Tone: %s", tone);
 
-    const int textTop = 7;
+    const int textTop = 8;
     const int textBottom = std::max(textTop, rows - 3);
     const int textWidth = std::max(1, columns - 4);
     const auto lines = wrappedLines(current.text + "|", textWidth);
@@ -348,7 +373,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
     mvprintw(rows - 2,
              2,
-             "s Start/Stop  d Device  b Baud  r Reverse  c Clear  y Copy  q Quit");
+             "s Start/Stop d Device b Baud +/- Center(10Hz) r Reverse c Clear y Copy q Quit");
     const std::string error = capture.error();
     const std::string message = error.empty() ? current.status : error;
     mvaddnstr(rows - 1, 2, message.c_str(), columns - 4);
@@ -404,7 +429,8 @@ int main(int argc, char** argv) {
     }
 
     rtty::RttyDecoder decoder(
-        kSampleRate, options.baudRate, options.markFrequency, options.shift,
+        kSampleRate, options.baudRate,
+        options.centerFrequency - options.shift / 2.0, options.shift,
         options.reversePolarity);
     SharedState shared;
     decoder.setTextCallback([&shared](char character) {
@@ -431,6 +457,7 @@ int main(int argc, char** argv) {
 
     bool quit = false;
     bool reversePolarity = options.reversePolarity;
+    double centerFrequency = options.centerFrequency;
     const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
     std::size_t baudPosition = 0;
     for (std::size_t i = 0; i < baudRates.size(); ++i) {
@@ -440,9 +467,28 @@ int main(int argc, char** argv) {
         }
     }
 
+    const auto adjustCenter = [&](double offset) {
+        const double adjustedCenter = centerFrequency + offset;
+        const double lowerTone = adjustedCenter - options.shift / 2.0;
+        const double upperTone = adjustedCenter + options.shift / 2.0;
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        if (lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
+            shared.message = "Center adjustment would put a tone out of range";
+            return;
+        }
+        if (!decoder.setToneFrequencies(lowerTone, upperTone)) {
+            shared.message = "Could not apply center frequency";
+            return;
+        }
+        centerFrequency = adjustedCenter;
+        std::ostringstream message;
+        message << "Audio center set to " << centerFrequency << " Hz";
+        shared.message = message.str();
+    };
+
     while (!quit) {
         drawUi(shared, capture, selectedDevice, decoder.baudRate(),
-               options.markFrequency, options.shift, reversePolarity);
+               centerFrequency, options.shift, reversePolarity);
         const int key = getch();
         switch (key) {
         case 'q':
@@ -478,6 +524,12 @@ int main(int argc, char** argv) {
         case 'B':
             baudPosition = (baudPosition + 1) % baudRates.size();
             decoder.setBaudRate(baudRates[baudPosition]);
+            break;
+        case '+':
+            adjustCenter(10.0);
+            break;
+        case '-':
+            adjustCenter(-10.0);
             break;
         case 'r':
         case 'R':

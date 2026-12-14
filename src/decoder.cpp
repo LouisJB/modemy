@@ -55,13 +55,11 @@ RttyDecoder::RttyDecoder(double sampleRate, double baudRate,
                          double markFrequency, double shift,
                          bool reversePolarity)
     : sampleRate_(sampleRate),
-      markFrequency_(markFrequency),
-      spaceFrequency_(markFrequency + shift),
       windowSize_(static_cast<std::size_t>(std::round(sampleRate * 0.012))),
       hopSize_(static_cast<std::size_t>(std::round(sampleRate * 0.005))),
       window_(windowSize_),
-      markCoefficient_(goertzelCoefficient(markFrequency_, sampleRate_)),
-      spaceCoefficient_(goertzelCoefficient(spaceFrequency_, sampleRate_)),
+      markCoefficient_(goertzelCoefficient(markFrequency, sampleRate_)),
+      spaceCoefficient_(goertzelCoefficient(markFrequency + shift, sampleRate_)),
       baudRate_(baudRate),
       reversePolarity_(reversePolarity) {
     for (std::size_t i = 0; i < windowSize_; ++i) {
@@ -136,6 +134,24 @@ void RttyDecoder::setBaudRate(double baudRate) {
     }
 }
 
+bool RttyDecoder::setToneFrequencies(double markFrequency,
+                                     double spaceFrequency) {
+    if (!std::isfinite(markFrequency) || !std::isfinite(spaceFrequency)
+            || markFrequency <= 0.0 || spaceFrequency <= markFrequency
+            || spaceFrequency >= sampleRate_ / 2.0) {
+        return false;
+    }
+
+    const double markCoefficient =
+        goertzelCoefficient(markFrequency, sampleRate_);
+    const double spaceCoefficient =
+        goertzelCoefficient(spaceFrequency, sampleRate_);
+    std::lock_guard<std::mutex> lock(toneMutex_);
+    markCoefficient_ = markCoefficient;
+    spaceCoefficient_ = spaceCoefficient;
+    return true;
+}
+
 void RttyDecoder::setReversePolarity(bool reverse) {
     reversePolarity_.store(reverse, std::memory_order_relaxed);
 }
@@ -158,10 +174,17 @@ void RttyDecoder::setSignalCallback(SignalCallback callback) {
 
 SignalStatus RttyDecoder::analyzeWindow(std::size_t offset) const {
     SignalStatus result;
+    double markCoefficient;
+    double spaceCoefficient;
+    {
+        std::lock_guard<std::mutex> lock(toneMutex_);
+        markCoefficient = markCoefficient_;
+        spaceCoefficient = spaceCoefficient_;
+    }
     result.markPower = goertzelPower(
-        samples_, offset, window_, markCoefficient_);
+        samples_, offset, window_, markCoefficient);
     result.spacePower = goertzelPower(
-        samples_, offset, window_, spaceCoefficient_);
+        samples_, offset, window_, spaceCoefficient);
 
     const double stronger = std::max(result.markPower, result.spacePower);
     const double weaker = std::min(result.markPower, result.spacePower);

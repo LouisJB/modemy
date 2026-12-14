@@ -88,12 +88,44 @@ bool testText(bool reverse) {
     return true;
 }
 
+bool testRetunedToneDetection() {
+    constexpr double adjustedMark = 2135.0;
+    constexpr double adjustedSpace = 2305.0;
+    rtty::RttyDecoder decoder(
+        kSampleRate, kBaudRate, kMarkFrequency, kShift);
+    if (!decoder.setToneFrequencies(adjustedMark, adjustedSpace)) {
+        std::cerr << "Could not update decoder tone frequencies\n";
+        return false;
+    }
+
+    rtty::SignalStatus latestSignal;
+    decoder.setSignalCallback([&latestSignal](const rtty::SignalStatus& signal) {
+        latestSignal = signal;
+    });
+
+    std::vector<float> samples;
+    double phase = 0.0;
+    appendTone(samples, adjustedMark, 12000, phase);
+    decoder.process(samples.data(), samples.size());
+
+    if (!latestSignal.detected || latestSignal.tone != rtty::Tone::Mark) {
+        std::cerr << "Decoder did not detect the adjusted mark tone\n";
+        return false;
+    }
+    if (decoder.setToneFrequencies(0.0, adjustedSpace)
+            || decoder.setToneFrequencies(adjustedMark, kSampleRate / 2.0)) {
+        std::cerr << "Decoder accepted out-of-range tone frequencies\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
-    if (!testText(false) || !testText(true)) {
+    if (!testText(false) || !testText(true) || !testRetunedToneDetection()) {
         return 1;
     }
-    std::cout << "ITA2 text and reverse-polarity tests passed\n";
+    std::cout << "ITA2 decoding and retuned-tone tests passed\n";
     return 0;
 }
