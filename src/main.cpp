@@ -375,6 +375,50 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvprintw(1, 2, "[%s]", listening);
     attroff(style(listeningPair, A_BOLD));
 
+    constexpr int meterWidth = 10;
+    constexpr double meterFloorDbfs = -40.0;
+    const bool audioActive = capture.active();
+    const double rmsAmplitude =
+        audioActive ? capture.rmsAmplitude() : 0.0;
+    const double rmsDbfs = rmsAmplitude > 0.0
+        ? 20.0 * std::log10(rmsAmplitude) : meterFloorDbfs;
+    const int filledSegments = audioActive
+        ? std::clamp(static_cast<int>(std::lround(
+              (rmsDbfs - meterFloorDbfs) / -meterFloorDbfs * meterWidth)),
+              0, meterWidth)
+        : 0;
+    const bool clipping = capture.clipped();
+    attron(style(kPairInfo, A_BOLD));
+    mvaddstr(1, 17, "RMS");
+    attroff(style(kPairInfo, A_BOLD));
+    mvaddch(1, 23, '[');
+    for (int segment = 0; segment < meterWidth; ++segment) {
+        if (segment < filledSegments) {
+            const short pair = clipping ? kPairError
+                : (segment >= 8 ? kPairWarning : kPairActive);
+            attron(style(pair, A_BOLD));
+            mvaddch(1, 24 + segment, '#');
+            attroff(style(pair, A_BOLD));
+        } else {
+            attron(style(kPairInfo));
+            mvaddch(1, 24 + segment, '.');
+            attroff(style(kPairInfo));
+        }
+    }
+    mvaddch(1, 34, ']');
+    if (!audioActive) {
+        mvaddstr(1, 36, "-- dBFS");
+    } else if (rmsAmplitude <= 0.0 || rmsDbfs < meterFloorDbfs) {
+        mvaddstr(1, 36, "<-40 dBFS");
+    } else {
+        mvprintw(1, 36, "%5.1f dBFS", rmsDbfs);
+    }
+    if (clipping) {
+        attron(style(kPairError, A_BOLD));
+        mvaddstr(1, 48, "CLIP");
+        attroff(style(kPairError, A_BOLD));
+    }
+
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "INPUT");
     mvaddstr(3, 2, "MODE");
@@ -436,7 +480,6 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
              "s Start/Stop d Device b Baud +/- Center(10Hz) r Reverse c Clear y Copy q Quit");
     attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
-    const bool audioActive = capture.active();
     const bool showError = !error.empty();
     const bool showListening = audioActive
         && current.status == "Opening audio input...";

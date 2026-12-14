@@ -21,6 +21,8 @@ public:
     void stop();
     bool requested() const;
     bool active() const;
+    double rmsAmplitude() const;
+    bool clipped() const;
     std::string error() const;
 
 private:
@@ -31,6 +33,8 @@ private:
     double sampleRate_;
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
+    std::atomic<double> rmsAmplitude_{0.0};
+    std::atomic<bool> clipped_{false};
     std::thread thread_;
     mutable std::mutex errorMutex_;
     std::string error_;

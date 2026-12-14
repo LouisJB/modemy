@@ -2,7 +2,9 @@
 
 #include <portaudio.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <sstream>
 #include <vector>
 
@@ -23,6 +25,8 @@ void AudioCapture::start(int deviceIndex) {
         thread_.join();
     }
     setError("");
+    rmsAmplitude_.store(0.0);
+    clipped_.store(false);
     requested_.store(true);
     thread_ = std::thread(&AudioCapture::run, this, deviceIndex);
 }
@@ -41,6 +45,14 @@ bool AudioCapture::requested() const {
 
 bool AudioCapture::active() const {
     return active_.load();
+}
+
+double AudioCapture::rmsAmplitude() const {
+    return rmsAmplitude_.load();
+}
+
+bool AudioCapture::clipped() const {
+    return clipped_.load();
 }
 
 std::string AudioCapture::error() const {
@@ -105,6 +117,17 @@ void AudioCapture::run(int deviceIndex) {
                          Pa_GetErrorText(error));
             }
             break;
+        }
+        double sumSquares = 0.0;
+        double peak = 0.0;
+        for (const float sample : buffer) {
+            const double amplitude = std::abs(static_cast<double>(sample));
+            sumSquares += amplitude * amplitude;
+            peak = std::max(peak, amplitude);
+        }
+        rmsAmplitude_.store(std::sqrt(sumSquares / buffer.size()));
+        if (peak >= 0.999) {
+            clipped_.store(true);
         }
         decoder_.process(buffer.data(), buffer.size());
     }

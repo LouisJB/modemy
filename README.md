@@ -47,6 +47,8 @@ and `s` to start or stop listening. Grant microphone access if macOS asks.
 On color-capable terminals, received text is rendered in CRT green, with
 distinct colors for receiver state, signal detection, controls, and status.
 The interface remains readable in monochrome terminals.
+The 10-segment RMS meter spans -40 to 0 dBFS; upper segments turn amber near
+full scale, and a red `CLIP` indicator latches until capture is restarted.
 
 - `s`: Start or stop audio capture
 - `d`: Select an audio input device
