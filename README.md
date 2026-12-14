@@ -44,6 +44,10 @@ and `s` to start or stop listening. Grant microphone access if macOS asks.
 
 ## Controls
 
+On color-capable terminals, received text is rendered in CRT green, with
+distinct colors for receiver state, signal detection, controls, and status.
+The interface remains readable in monochrome terminals.
+
 - `s`: Start or stop audio capture
 - `d`: Select an audio input device
 - `b`: Cycle baud rates (45.45, 50, 75)

@@ -26,6 +26,14 @@ namespace {
 
 constexpr double kSampleRate = 48000.0;
 
+constexpr short kPairTitle = 1;
+constexpr short kPairRx = 2;
+constexpr short kPairInfo = 3;
+constexpr short kPairActive = 4;
+constexpr short kPairWarning = 5;
+constexpr short kPairError = 6;
+constexpr short kPairControls = 7;
+
 struct Options {
     double baudRate = 45.45;
     double centerFrequency = 2210.0;
@@ -56,6 +64,21 @@ struct SharedState {
     rtty::SignalStatus signal;
     std::string message = "Press s to start listening";
 };
+
+bool initializeColors() {
+    if (!has_colors() || start_color() == ERR) {
+        return false;
+    }
+
+    const short background = use_default_colors() == OK ? -1 : COLOR_BLACK;
+    return init_pair(kPairTitle, COLOR_CYAN, background) == OK
+        && init_pair(kPairRx, COLOR_GREEN, background) == OK
+        && init_pair(kPairInfo, COLOR_CYAN, background) == OK
+        && init_pair(kPairActive, COLOR_GREEN, background) == OK
+        && init_pair(kPairWarning, COLOR_YELLOW, background) == OK
+        && init_pair(kPairError, COLOR_RED, background) == OK
+        && init_pair(kPairControls, COLOR_YELLOW, background) == OK;
+}
 
 void printUsage(const char* executable) {
     std::cout
@@ -329,33 +352,67 @@ UiSnapshot snapshot(const SharedState& state) {
 
 void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             int selectedDevice, double baudRate, double centerFrequency,
-            double shift, bool reversePolarity) {
+            double shift, bool reversePolarity, bool colorsEnabled) {
     const UiSnapshot current = snapshot(state);
     erase();
     int rows;
     int columns;
     getmaxyx(stdscr, rows, columns);
+    const auto style = [colorsEnabled](short pair, attr_t emphasis = 0) {
+        return (colorsEnabled ? COLOR_PAIR(pair) : 0) | emphasis;
+    };
+    const attr_t titleStyle = style(kPairTitle, A_BOLD);
+    attron(titleStyle);
     const std::string title = "RTTY RX  |  ITA2  |  Goertzel";
     mvaddnstr(0, 2, title.c_str(), columns - 4);
+    attroff(titleStyle);
 
     const char* listening = capture.active() ? "LISTENING"
         : (capture.requested() ? "STARTING" : "STOPPED");
-    mvprintw(1, 2, "%s", listening);
-    mvprintw(2, 2, "Input: %s", deviceLabel(selectedDevice).c_str());
-    mvprintw(3, 2, "Baud: %.2f   Center: %.0f Hz   Shift: %.0f Hz   Reverse: %s",
+    const short listeningPair = capture.active() ? kPairActive
+        : (capture.requested() ? kPairWarning : kPairError);
+    attron(style(listeningPair, A_BOLD));
+    mvprintw(1, 2, "[%s]", listening);
+    attroff(style(listeningPair, A_BOLD));
+
+    attron(style(kPairInfo, A_BOLD));
+    mvaddstr(2, 2, "INPUT");
+    mvaddstr(3, 2, "MODE");
+    mvaddstr(4, 2, "TONES");
+    mvaddstr(5, 2, "SIGNAL");
+    mvaddstr(6, 2, "DETECTOR");
+    attroff(style(kPairInfo, A_BOLD));
+    mvprintw(2, 11, "%s", deviceLabel(selectedDevice).c_str());
+    mvprintw(3, 11, "Baud %.2f   Center %.0f Hz   Shift %.0f Hz   Reverse %s",
              baudRate, centerFrequency, shift, reversePolarity ? "On" : "Off");
-    mvprintw(4, 2, "Audio tones: %.0f / %.0f Hz (low / high)",
+    mvprintw(4, 11, "%.0f / %.0f Hz (low / high)",
              centerFrequency - shift / 2.0,
              centerFrequency + shift / 2.0);
 
     const char* tone = current.signal.tone == rtty::Tone::Mark ? "MARK"
         : (current.signal.tone == rtty::Tone::Space ? "SPACE" : "NONE");
-    mvprintw(5, 2, "Signal: %s   Mark/Space power: %.6f / %.6f",
-             current.signal.detected ? "Detected" : "Not detected",
+    const short signalPair = current.signal.detected
+        ? kPairActive : kPairWarning;
+    attron(style(signalPair, A_BOLD));
+    mvprintw(5, 11, "%s",
+             current.signal.detected ? "DETECTED" : "NO SIGNAL");
+    attroff(style(signalPair, A_BOLD));
+    mvprintw(5, 23, "Mark/space power %.6f / %.6f",
              current.signal.markPower, current.signal.spacePower);
-    mvprintw(6, 2, "Tone: %s", tone);
+    const short tonePair = current.signal.tone == rtty::Tone::Mark
+        ? kPairActive
+        : (current.signal.tone == rtty::Tone::Space
+            ? kPairInfo : kPairWarning);
+    attron(style(tonePair, A_BOLD));
+    mvprintw(6, 11, "%s", tone);
+    attroff(style(tonePair, A_BOLD));
 
-    const int textTop = 8;
+    mvhline(7, 0, ACS_HLINE, columns);
+    attron(style(kPairRx, A_BOLD));
+    mvaddstr(7, 2, "RX TEXT");
+    attroff(style(kPairRx, A_BOLD));
+
+    const int textTop = 9;
     const int textBottom = std::max(textTop, rows - 3);
     const int textWidth = std::max(1, columns - 4);
     const auto lines = wrappedLines(current.text + "|", textWidth);
@@ -368,15 +425,28 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         if (row >= textBottom) {
             break;
         }
+        attron(style(kPairRx, A_BOLD));
         mvaddnstr(row, 2, lines[i].c_str(), textWidth);
+        attroff(style(kPairRx, A_BOLD));
     }
 
-    mvprintw(rows - 2,
-             2,
+    mvhline(rows - 3, 0, ACS_HLINE, columns);
+    attron(style(kPairControls, A_BOLD));
+    mvprintw(rows - 2, 2,
              "s Start/Stop d Device b Baud +/- Center(10Hz) r Reverse c Clear y Copy q Quit");
+    attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
-    const std::string message = error.empty() ? current.status : error;
+    const bool audioActive = capture.active();
+    const bool showError = !error.empty();
+    const bool showListening = audioActive
+        && current.status == "Opening audio input...";
+    const std::string message = showError ? error
+        : (showListening ? "Audio input open - listening" : current.status);
+    const short messagePair = showError ? kPairError
+        : (showListening ? kPairActive : kPairWarning);
+    attron(style(messagePair));
     mvaddnstr(rows - 1, 2, message.c_str(), columns - 4);
+    attroff(style(messagePair));
     refresh();
 }
 
@@ -451,6 +521,7 @@ int main(int argc, char** argv) {
     initscr();
     cbreak();
     noecho();
+    const bool colorsEnabled = initializeColors();
     keypad(stdscr, TRUE);
     curs_set(0);
     timeout(100);
@@ -488,7 +559,8 @@ int main(int argc, char** argv) {
 
     while (!quit) {
         drawUi(shared, capture, selectedDevice, decoder.baudRate(),
-               centerFrequency, options.shift, reversePolarity);
+               centerFrequency, options.shift, reversePolarity,
+               colorsEnabled);
         const int key = getch();
         switch (key) {
         case 'q':
