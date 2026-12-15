@@ -40,8 +40,8 @@ the receiver:
 ./run.sh
 ```
 
-The receiver opens the default input device. Press `d` to choose another input
-and `s` to start or stop listening. Grant microphone access if macOS asks.
+The receiver opens the default input device. Press `F4` to choose another input
+and `F2` to start or stop listening. Grant microphone access if macOS asks.
 
 The transmitter runs independently, so RX and TX can be opened in separate
 terminal windows or `tmux` panes:
@@ -64,14 +64,14 @@ The interface remains readable in monochrome terminals.
 The 10-segment RMS meter spans -40 to 0 dBFS; upper segments turn amber near
 full scale, and a red `CLIP` indicator latches until capture is restarted.
 
-- `s`: Start or stop audio capture
-- `d`: Select an audio input device
-- `b`: Cycle baud rates (45.45, 50, 75)
-- `+` / `-`: Adjust audio center frequency by 10 Hz
-- `r`: Toggle reverse polarity
-- `c`: Clear decoded text
-- `y`: Copy decoded text to the system clipboard
-- `q`: Quit
+- `F2`: Start or stop audio capture
+- `F3`: Clear decoded text
+- `F4`: Select an audio input device
+- `F5`: Cycle baud rates (45.45, 50, 75)
+- `F6`: Toggle reverse polarity
+- `F7` / `F8`: Decrease/increase audio center by 10 Hz
+- `F9`: Copy decoded text to the system clipboard
+- `F10`: Quit
 
 ## Transmitter controls
 

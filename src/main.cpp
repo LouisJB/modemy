@@ -477,7 +477,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvhline(rows - 3, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
     mvprintw(rows - 2, 2,
-             "s Start/Stop d Device b Baud +/- Center(10Hz) r Reverse c Clear y Copy q Quit");
+             "F2 Start/Stop F3 Clear F4 Device F5 Baud F6 Reverse "
+             "F7/F8 Center F9 Copy F10 Quit");
     attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
     const bool showError = !error.empty();
@@ -606,12 +607,10 @@ int main(int argc, char** argv) {
                colorsEnabled);
         const int key = getch();
         switch (key) {
-        case 'q':
-        case 'Q':
+        case KEY_F(10):
             quit = true;
             break;
-        case 's':
-        case 'S':
+        case KEY_F(2):
             if (capture.requested()) {
                 capture.stop();
                 std::lock_guard<std::mutex> lock(shared.mutex);
@@ -624,8 +623,7 @@ int main(int argc, char** argv) {
                 capture.start(selectedDevice);
             }
             break;
-        case 'd':
-        case 'D':
+        case KEY_F(4):
             if (capture.requested()) {
                 capture.stop();
             }
@@ -635,32 +633,28 @@ int main(int argc, char** argv) {
                 shared.message = "Selected " + deviceLabel(selectedDevice);
             }
             break;
-        case 'b':
-        case 'B':
+        case KEY_F(5):
             baudPosition = (baudPosition + 1) % baudRates.size();
             decoder.setBaudRate(baudRates[baudPosition]);
             break;
-        case '+':
+        case KEY_F(8):
             adjustCenter(10.0);
             break;
-        case '-':
+        case KEY_F(7):
             adjustCenter(-10.0);
             break;
-        case 'r':
-        case 'R':
+        case KEY_F(6):
             reversePolarity = !reversePolarity;
             decoder.setReversePolarity(reversePolarity);
             break;
-        case 'c':
-        case 'C':
+        case KEY_F(3):
             {
                 std::lock_guard<std::mutex> lock(shared.mutex);
                 shared.decodedText.clear();
                 shared.message = "RX buffer cleared";
             }
             break;
-        case 'y':
-        case 'Y':
+        case KEY_F(9):
             {
                 std::string text;
                 {
