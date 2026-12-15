@@ -1,5 +1,6 @@
 #include "rtty/audio_playback.hpp"
 #include "rtty/encoder.hpp"
+#include "rtty/modem_menu.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -29,6 +30,7 @@ struct Options {
     double baudRate = 45.45;
     double centerFrequency = 2210.0;
     double shift = 170.0;
+    double outputLevelPercent = 35.0;
     bool reversePolarity = false;
     bool listDevices = false;
     bool help = false;
@@ -61,6 +63,7 @@ void printUsage(const char* executable) {
         << "  --baud RATE          Baud rate (default 45.45)\n"
         << "  --center HZ          Audio center (default 2210)\n"
         << "  --shift HZ           Tone separation (default 170)\n"
+        << "  --output-level PCT   Output level from 0 to 100 (default 35)\n"
         << "  --reverse            Start with reversed polarity\n"
         << "  --help               Show this help\n";
 }
@@ -86,6 +89,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 options.centerFrequency = std::stod(argv[++i]);
             } else if (argument == "--shift" && i + 1 < argc) {
                 options.shift = std::stod(argv[++i]);
+            } else if (argument == "--output-level" && i + 1 < argc) {
+                options.outputLevelPercent = std::stod(argv[++i]);
             } else {
                 std::cerr << "Unknown or incomplete option: " << argument << '\n';
                 printUsage(argv[0]);
@@ -102,10 +107,14 @@ bool parseOptions(int argc, char** argv, Options& options) {
     if (!std::isfinite(options.baudRate)
             || !std::isfinite(options.centerFrequency)
             || !std::isfinite(options.shift)
+            || !std::isfinite(options.outputLevelPercent)
             || options.baudRate < 1.0 || options.baudRate > 1000.0
+            || options.outputLevelPercent < 0.0
+            || options.outputLevelPercent > 100.0
             || options.shift <= 0.0
             || lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
-        std::cerr << "Baud must be between 1 and 1000, shift must be "
+        std::cerr << "Baud must be between 1 and 1000, output level between "
+                     "0 and 100, shift must be "
                      "positive, and both tones must be between 0 Hz and "
                      "the 24 kHz Nyquist limit.\n";
         return false;
@@ -232,19 +241,19 @@ std::vector<std::string> wrappedLines(const std::string& text, int width) {
     return lines;
 }
 
-bool enqueueTextCharacter(rtty::RttyEncoder& encoder, char character,
+bool enqueueTextCharacter(rtty::TransmitModem& modem, char character,
                           std::string& error) {
     if (character == '\n') {
-        return encoder.enqueueCharacter('\r', error)
-            && encoder.enqueueCharacter('\n', error);
+        return modem.enqueueCharacter('\r', error)
+            && modem.enqueueCharacter('\n', error);
     }
-    return encoder.enqueueCharacter(character, error);
+    return modem.enqueueCharacter(character, error);
 }
 
 void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
             int selectedDevice, double baudRate, double centerFrequency,
-            double shift, bool reversePolarity, bool colorsEnabled,
-            const std::string& message) {
+            double shift, bool reversePolarity, float outputLevel,
+            bool colorsEnabled, const std::string& message) {
     erase();
     int rows;
     int columns;
@@ -272,11 +281,28 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     mvaddstr(3, 2, "MODE");
     mvaddstr(4, 2, "BUFFER");
     attroff(style(kPairInfo, A_BOLD));
+    attron(style(kPairActive, A_BOLD));
     mvaddnstr(2, 11, deviceLabel(selectedDevice).c_str(),
               std::max(0, columns - 13));
-    mvprintw(3, 11, "Baud %.2f   Center %.0f Hz   Shift %.0f Hz   Reverse %s",
-             baudRate, centerFrequency, shift,
-             reversePolarity ? "On" : "Off");
+    attroff(style(kPairActive, A_BOLD));
+    attron(style(kPairInfo, A_BOLD));
+    mvaddstr(3, 11, "Baud");
+    mvaddstr(3, 23, "Center");
+    mvaddstr(3, 36, "Shift");
+    mvaddstr(3, 48, "Rev");
+    mvaddstr(3, 57, "Out");
+    attroff(style(kPairInfo, A_BOLD));
+    attron(style(kPairActive, A_BOLD));
+    mvprintw(3, 16, "%.2f", baudRate);
+    mvprintw(3, 30, "%.0f", centerFrequency);
+    mvprintw(3, 42, "%.0f", shift);
+    mvprintw(3, 52, "%s", reversePolarity ? "On" : "Off");
+    attroff(style(kPairActive, A_BOLD));
+    const short outputLevelPair = outputLevel >= 1.0F ? kPairError
+        : (outputLevel >= 0.9F ? kPairWarning : kPairActive);
+    attron(style(outputLevelPair, A_BOLD));
+    mvprintw(3, 61, "%.0f%%", outputLevel * 100.0F);
+    attroff(style(outputLevelPair, A_BOLD));
     mvprintw(4, 11, "%zu / %zu characters", text.size(), kMaximumTextLength);
 
     mvhline(5, 0, ACS_HLINE, columns);
@@ -304,8 +330,8 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     mvhline(rows - 3, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
     mvaddnstr(rows - 2, 2,
-              "F2 Start/Stop F3 Clear F4 Device F5 Baud F6 Reverse "
-              "F7/F8 Center F10 Quit",
+              "F1/F9 Level F2 TX F3 Clear F4 Dev F5 Baud F6 Rev "
+              "F7/8 Tune F10 Quit F12 Mode",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
@@ -370,7 +396,13 @@ int main(int argc, char** argv) {
     }
 
     rtty::AudioPlayback playback(kSampleRate);
-    std::unique_ptr<rtty::RttyEncoder> encoder;
+    if (!playback.setOutputLevel(
+            static_cast<float>(options.outputLevelPercent / 100.0))) {
+        std::cerr << "Could not set TX output level\n";
+        Pa_Terminate();
+        return 2;
+    }
+    std::unique_ptr<rtty::TransmitModem> encoder;
     std::string text;
     std::string message = "Type a message, then press F2 to start";
     double baudRate = options.baudRate;
@@ -394,12 +426,36 @@ int main(int argc, char** argv) {
     curs_set(0);
 
     bool quit = false;
+    int selectedModem = 0;
     while (!quit) {
         drawUi(text, playback, selectedDevice, baudRate, centerFrequency,
-               options.shift, reversePolarity, colorsEnabled, message);
+               options.shift, reversePolarity, playback.outputLevel(),
+               colorsEnabled, message);
         const int key = getch();
         if (key == KEY_F(10)) {
             quit = true;
+        } else if (key == KEY_F(12)) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before changing modem";
+            } else {
+                const int selection =
+                    rtty::tui::chooseModem({"RTTY"}, selectedModem);
+                if (selection >= 0) {
+                    selectedModem = selection;
+                    message = "RTTY modem selected";
+                }
+            }
+        } else if (key == KEY_F(1) || key == KEY_F(9)) {
+            const float adjustment = key == KEY_F(9) ? 0.05F : -0.05F;
+            const float candidate = std::clamp(
+                playback.outputLevel() + adjustment, 0.0F, 1.0F);
+            if (playback.setOutputLevel(candidate)) {
+                message = "TX output level set to "
+                    + std::to_string(static_cast<int>(
+                        std::lround(candidate * 100.0F))) + "%";
+            } else {
+                message = "Could not set TX output level";
+            }
         } else if (key == KEY_F(2)) {
             if (playback.requested() || playback.active()) {
                 playback.stop();

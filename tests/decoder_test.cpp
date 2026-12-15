@@ -1,7 +1,9 @@
 #include "rtty/decoder.hpp"
 #include "rtty/encoder.hpp"
+#include "rtty/audio_level.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -186,14 +188,27 @@ bool testEncoderErrorsAndStop() {
     return true;
 }
 
+bool testOutputLevelRamp() {
+    std::array<float, 4> samples = {1.0F, 1.0F, 1.0F, 1.0F};
+    rtty::applyOutputLevel(samples.data(), samples.size(), 0.2F, 0.6F);
+    const std::array<float, 4> expected = {0.3F, 0.4F, 0.5F, 0.6F};
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        if (std::abs(samples[i] - expected[i]) > 1.0e-6F) {
+            std::cerr << "TX output-level ramp did not scale samples smoothly\n";
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!testText(false) || !testText(true) || !testRetunedToneDetection()
             || !testEncoderRoundTrip(false) || !testEncoderRoundTrip(true)
-            || !testEncoderErrorsAndStop()) {
+            || !testEncoderErrorsAndStop() || !testOutputLevelRamp()) {
         return 1;
     }
-    std::cout << "ITA2 decoding, encoding, and retuning tests passed\n";
+    std::cout << "ITA2, TX level, and retuning tests passed\n";
     return 0;
 }

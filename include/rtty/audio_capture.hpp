@@ -1,6 +1,6 @@
 #pragma once
 
-#include "rtty/decoder.hpp"
+#include "rtty/modem.hpp"
 
 #include <atomic>
 #include <mutex>
@@ -11,7 +11,7 @@ namespace rtty {
 
 class AudioCapture {
 public:
-    AudioCapture(RttyDecoder& decoder, double sampleRate);
+    AudioCapture(ReceiveModem& modem, double sampleRate);
     ~AudioCapture();
 
     AudioCapture(const AudioCapture&) = delete;
@@ -29,7 +29,7 @@ private:
     void run(int deviceIndex);
     void setError(const std::string& message);
 
-    RttyDecoder& decoder_;
+    ReceiveModem& modem_;
     double sampleRate_;
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};

@@ -1,5 +1,6 @@
 #include "rtty/audio_capture.hpp"
 #include "rtty/decoder.hpp"
+#include "rtty/modem_menu.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -62,7 +63,7 @@ struct SharedState {
     mutable std::mutex mutex;
     std::string decodedText;
     rtty::SignalStatus signal;
-    std::string message = "Press s to start listening";
+    std::string message = "Opening audio input...";
 };
 
 bool initializeColors() {
@@ -426,12 +427,25 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddstr(5, 2, "SIGNAL");
     mvaddstr(6, 2, "DETECTOR");
     attroff(style(kPairInfo, A_BOLD));
-    mvprintw(2, 11, "%s", deviceLabel(selectedDevice).c_str());
-    mvprintw(3, 11, "Baud %.2f   Center %.0f Hz   Shift %.0f Hz   Reverse %s",
-             baudRate, centerFrequency, shift, reversePolarity ? "On" : "Off");
-    mvprintw(4, 11, "%.0f / %.0f Hz (low / high)",
+    attron(style(kPairActive, A_BOLD));
+    mvaddnstr(2, 11, deviceLabel(selectedDevice).c_str(),
+              std::max(0, columns - 13));
+    attroff(style(kPairActive, A_BOLD));
+    attron(style(kPairInfo, A_BOLD));
+    mvaddstr(3, 11, "Baud");
+    mvaddstr(3, 23, "Center");
+    mvaddstr(3, 36, "Shift");
+    mvaddstr(3, 48, "Rev");
+    attroff(style(kPairInfo, A_BOLD));
+    attron(style(kPairActive, A_BOLD));
+    mvprintw(3, 16, "%.2f", baudRate);
+    mvprintw(3, 30, "%.0f", centerFrequency);
+    mvprintw(3, 42, "%.0f", shift);
+    mvprintw(3, 52, "%s", reversePolarity ? "On" : "Off");
+    mvprintw(4, 11, "%.0f / %.0f Hz",
              centerFrequency - shift / 2.0,
              centerFrequency + shift / 2.0);
+    attroff(style(kPairActive, A_BOLD));
 
     const char* tone = current.signal.tone == rtty::Tone::Mark ? "MARK"
         : (current.signal.tone == rtty::Tone::Space ? "SPACE" : "NONE");
@@ -476,9 +490,10 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
     mvhline(rows - 3, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
-    mvprintw(rows - 2, 2,
-             "F2 Start/Stop F3 Clear F4 Device F5 Baud F6 Reverse "
-             "F7/F8 Center F9 Copy F10 Quit");
+    mvaddnstr(rows - 2, 2,
+              "F2 RX F3 Clear F4 Input F5 Baud F6 Rev F7/8 Tune "
+              "F9 Copy F10 Quit F12 Mode",
+              std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
     const bool showError = !error.empty();
@@ -570,7 +585,9 @@ int main(int argc, char** argv) {
     curs_set(0);
     timeout(100);
 
+    capture.start(selectedDevice);
     bool quit = false;
+    int selectedModem = 0;
     bool reversePolarity = options.reversePolarity;
     double centerFrequency = options.centerFrequency;
     const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
@@ -666,6 +683,17 @@ int main(int argc, char** argv) {
                 shared.message = copied
                     ? "RX buffer copied to clipboard"
                     : "Clipboard tool unavailable (pbcopy, wl-copy, xclip, or xsel)";
+            }
+            break;
+        case KEY_F(12):
+            {
+                const int selection =
+                    rtty::tui::chooseModem({"RTTY"}, selectedModem);
+                if (selection >= 0) {
+                    selectedModem = selection;
+                    std::lock_guard<std::mutex> lock(shared.mutex);
+                    shared.message = "RTTY modem selected";
+                }
             }
             break;
         default:

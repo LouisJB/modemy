@@ -1,8 +1,10 @@
 #include "rtty/audio_playback.hpp"
+#include "rtty/audio_level.hpp"
 
 #include <portaudio.h>
 
 #include <array>
+#include <cmath>
 #include <functional>
 
 namespace rtty {
@@ -13,7 +15,7 @@ AudioPlayback::~AudioPlayback() {
     stop();
 }
 
-void AudioPlayback::start(int deviceIndex, RttyEncoder& encoder) {
+void AudioPlayback::start(int deviceIndex, TransmitModem& modem) {
     if (requested_.load()) {
         return;
     }
@@ -21,18 +23,18 @@ void AudioPlayback::start(int deviceIndex, RttyEncoder& encoder) {
         thread_.join();
     }
     setError("");
-    encoder_ = &encoder;
+    modem_ = &modem;
     requested_.store(true);
     thread_ = std::thread(&AudioPlayback::run, this, deviceIndex,
-                          std::ref(encoder));
+                          std::ref(modem));
 }
 
 void AudioPlayback::stop() {
     if (thread_.joinable()) {
-        encoder_->requestStop();
+        modem_->requestStop();
         thread_.join();
     }
-    encoder_ = nullptr;
+    modem_ = nullptr;
     active_.store(false);
 }
 
@@ -42,6 +44,18 @@ bool AudioPlayback::requested() const {
 
 bool AudioPlayback::active() const {
     return active_.load();
+}
+
+bool AudioPlayback::setOutputLevel(float level) {
+    if (!std::isfinite(level) || level < 0.0F || level > 1.0F) {
+        return false;
+    }
+    outputLevel_.store(level);
+    return true;
+}
+
+float AudioPlayback::outputLevel() const {
+    return outputLevel_.load();
 }
 
 std::string AudioPlayback::error() const {
@@ -54,7 +68,7 @@ void AudioPlayback::setError(const std::string& message) {
     error_ = message;
 }
 
-void AudioPlayback::run(int deviceIndex, RttyEncoder& encoder) {
+void AudioPlayback::run(int deviceIndex, TransmitModem& modem) {
     const auto device = static_cast<PaDeviceIndex>(deviceIndex);
     const PaDeviceInfo* deviceInfo = Pa_GetDeviceInfo(device);
     if (deviceInfo == nullptr || deviceInfo->maxOutputChannels < 1) {
@@ -93,8 +107,13 @@ void AudioPlayback::run(int deviceIndex, RttyEncoder& encoder) {
 
     active_.store(true);
     std::array<float, framesPerBuffer> buffer{};
+    float currentOutputLevel = outputLevel_.load();
     while (requested_.load()) {
-        const bool finished = encoder.render(buffer.data(), buffer.size());
+        const bool finished = modem.render(buffer.data(), buffer.size());
+        const float targetOutputLevel = outputLevel_.load();
+        applyOutputLevel(buffer.data(), buffer.size(), currentOutputLevel,
+                         targetOutputLevel);
+        currentOutputLevel = targetOutputLevel;
         error = Pa_WriteStream(stream, buffer.data(), framesPerBuffer);
         if (error != paNoError) {
             setError(std::string("Audio playback failed: ") +

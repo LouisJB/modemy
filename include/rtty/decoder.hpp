@@ -1,5 +1,7 @@
 #pragma once
 
+#include "rtty/modem.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +25,7 @@ struct SignalStatus {
     double spacePower = 0.0;
 };
 
-class RttyDecoder {
+class RttyDecoder : public ReceiveModem {
 public:
     using TextCallback = std::function<void(char)>;
     using SignalCallback = std::function<void(const SignalStatus&)>;
@@ -31,8 +33,8 @@ public:
     RttyDecoder(double sampleRate, double baudRate, double markFrequency,
                 double shift, bool reversePolarity = false);
 
-    void process(const float* samples, std::size_t count);
-    void reset();
+    void process(const float* samples, std::size_t count) override;
+    void reset() override;
     void setBaudRate(double baudRate);
     bool setToneFrequencies(double markFrequency, double spaceFrequency);
     void setReversePolarity(bool reverse);

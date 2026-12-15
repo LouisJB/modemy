@@ -42,3 +42,12 @@ add_executable(decoder_test tests/decoder_test.cpp)
 target_link_libraries(decoder_test PRIVATE rtty_codec)
 target_compile_options(decoder_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME decoder_test COMMAND decoder_test)
+
+add_executable(audio_playback_test
+    src/audio_playback.cpp
+    tests/audio_playback_test.cpp
+)
+target_include_directories(audio_playback_test PRIVATE include)
+target_compile_options(audio_playback_test PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(audio_playback_test PRIVATE PkgConfig::PORTAUDIO)
+add_test(NAME audio_playback_test COMMAND audio_playback_test)

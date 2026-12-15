@@ -1,5 +1,7 @@
 #pragma once
 
+#include "rtty/modem.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -9,14 +11,14 @@
 
 namespace rtty {
 
-class RttyEncoder {
+class RttyEncoder : public TransmitModem {
 public:
     RttyEncoder(double sampleRate, double baudRate, double centerFrequency,
                 double shift, bool reversePolarity = false);
 
-    bool enqueueCharacter(char character, std::string& error);
-    void requestStop();
-    bool render(float* samples, std::size_t count);
+    bool enqueueCharacter(char character, std::string& error) override;
+    void requestStop() override;
+    bool render(float* samples, std::size_t count) override;
 
 private:
     struct Symbol {

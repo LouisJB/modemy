@@ -1,6 +1,6 @@
 #pragma once
 
-#include "rtty/encoder.hpp"
+#include "rtty/modem.hpp"
 
 #include <atomic>
 #include <mutex>
@@ -17,20 +17,23 @@ public:
     AudioPlayback(const AudioPlayback&) = delete;
     AudioPlayback& operator=(const AudioPlayback&) = delete;
 
-    void start(int deviceIndex, RttyEncoder& encoder);
+    void start(int deviceIndex, TransmitModem& modem);
     void stop();
     bool requested() const;
     bool active() const;
+    bool setOutputLevel(float level);
+    float outputLevel() const;
     std::string error() const;
 
 private:
-    void run(int deviceIndex, RttyEncoder& encoder);
+    void run(int deviceIndex, TransmitModem& modem);
     void setError(const std::string& message);
 
     double sampleRate_;
-    RttyEncoder* encoder_ = nullptr;
+    TransmitModem* modem_ = nullptr;
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
+    std::atomic<float> outputLevel_{0.35F};
     std::thread thread_;
     mutable std::mutex errorMutex_;
     std::string error_;

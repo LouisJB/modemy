@@ -40,8 +40,9 @@ the receiver:
 ./run.sh
 ```
 
-The receiver opens the default input device. Press `F4` to choose another input
-and `F2` to start or stop listening. Grant microphone access if macOS asks.
+The receiver opens the default input device and starts listening on launch.
+Press `F4` to choose another input or `F2` to stop and restart listening.
+Grant microphone access if macOS asks.
 
 The transmitter runs independently, so RX and TX can be opened in separate
 terminal windows or `tmux` panes:
@@ -61,6 +62,8 @@ device. `F10` exits. TX sends audio only; it does not control radio PTT.
 On color-capable terminals, received text is rendered in CRT green, with
 distinct colors for receiver state, signal detection, controls, and status.
 The interface remains readable in monochrome terminals.
+Tuning values are highlighted in green; TX output level changes to amber near
+full scale and red at 100%.
 The 10-segment RMS meter spans -40 to 0 dBFS; upper segments turn amber near
 full scale, and a red `CLIP` indicator latches until capture is restarted.
 
@@ -72,6 +75,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
+- `F12`: Open the modem selector (RTTY is currently the only mode)
 
 ## Transmitter controls
 
@@ -81,12 +85,27 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F5`: Cycle baud rates (45.45, 50, 75) (while stopped)
 - `F6`: Toggle reverse polarity (while stopped)
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
+- `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
+- `F12`: Open the modem selector (RTTY is currently the only mode)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. Text is restricted to ASCII characters representable in ITA2.
 Lowercase letters are sent as uppercase. Unsupported characters are reported
 rather than silently substituted.
+
+The TX output level defaults to 35% and is applied after modulation. 100% is
+full-scale audio and may clip depending on the output device. RX and TX audio
+workers depend on separate modem interfaces; the current RTTY modem provides
+the implementations, leaving room for future modes such as MFSK or PSK
+without coupling their sample processing to PortAudio. The front-end controls
+remain RTTY-specific until another mode is implemented.
+
+Set the initial TX level from the command line if desired:
+
+```sh
+./build/rtty-tx --output-level 25
+```
 
 The RX text view ends with a `|` marker showing where the next decoded
 character will appear. The marker is display-only and is not copied.

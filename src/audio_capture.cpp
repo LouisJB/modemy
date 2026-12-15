@@ -10,8 +10,8 @@
 
 namespace rtty {
 
-AudioCapture::AudioCapture(RttyDecoder& decoder, double sampleRate)
-    : decoder_(decoder), sampleRate_(sampleRate) {}
+AudioCapture::AudioCapture(ReceiveModem& modem, double sampleRate)
+    : modem_(modem), sampleRate_(sampleRate) {}
 
 AudioCapture::~AudioCapture() {
     stop();
@@ -102,7 +102,7 @@ void AudioCapture::run(int deviceIndex) {
         return;
     }
 
-    decoder_.reset();
+    modem_.reset();
     active_.store(true);
     std::array<float, framesPerBuffer> buffer{};
 
@@ -129,7 +129,7 @@ void AudioCapture::run(int deviceIndex) {
         if (peak >= 0.999) {
             clipped_.store(true);
         }
-        decoder_.process(buffer.data(), buffer.size());
+        modem_.process(buffer.data(), buffer.size());
     }
 
     active_.store(false);

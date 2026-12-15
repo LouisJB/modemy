@@ -11,7 +11,7 @@ namespace rtty {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kAmplitude = 0.35;
+constexpr double kAmplitude = 1.0;
 constexpr std::size_t kMaximumQueuedSymbols = 262144;
 
 }  // namespace
