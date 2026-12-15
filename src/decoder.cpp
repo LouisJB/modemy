@@ -1,7 +1,7 @@
 #include "rtty/decoder.hpp"
+#include "rtty/ita2.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <string_view>
 
@@ -11,20 +11,6 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMinimumTonePower = 1.0e-9;
 constexpr double kToneSeparationRatio = 1.12;
-
-const std::array<char, 32> kLetters = {
-    '\0', 'E', '\n', 'A', ' ', 'S', 'I', 'U',
-    '\r', 'D', 'R', 'J', 'N', 'F', 'C', 'K',
-    'T', 'Z', 'L', 'W', 'H', 'Y', 'P', 'Q',
-    'O', 'B', 'G', '\0', 'M', 'X', 'V', '\0'
-};
-
-const std::array<char, 32> kFigures = {
-    '\0', '3', '\n', '-', ' ', '\'', '8', '7',
-    '\r', '$', '4', '\'', ',', '!', ':', '(',
-    '5', '"', ')', '2', '#', '6', '0', '1',
-    '9', '?', '&', '\0', '.', '/', ';', '\0'
-};
 
 double goertzelCoefficient(double frequency, double sampleRate) {
     return 2.0 * std::cos(2.0 * kPi * frequency / sampleRate);
@@ -254,7 +240,8 @@ void RttyDecoder::decodeCharacter(std::uint8_t code) {
         return;
     }
 
-    const char character = figuresMode_ ? kFigures[code] : kLetters[code];
+    const char character = figuresMode_
+        ? ita2::figures[code] : ita2::letters[code];
     if (character != '\0') {
         emitCharacter(character);
     }

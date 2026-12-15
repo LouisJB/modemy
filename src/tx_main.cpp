@@ -1,0 +1,516 @@
+#include "rtty/audio_playback.hpp"
+#include "rtty/encoder.hpp"
+
+#include <curses.h>
+#include <portaudio.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <csignal>
+#include <exception>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+constexpr double kSampleRate = 48000.0;
+constexpr short kPairTitle = 1;
+constexpr short kPairInfo = 2;
+constexpr short kPairActive = 3;
+constexpr short kPairWarning = 4;
+constexpr short kPairError = 5;
+constexpr short kPairControls = 6;
+constexpr std::size_t kMaximumTextLength = 8192;
+
+struct Options {
+    double baudRate = 45.45;
+    double centerFrequency = 2210.0;
+    double shift = 170.0;
+    bool reversePolarity = false;
+    bool listDevices = false;
+    bool help = false;
+    int deviceIndex = -1;
+};
+
+struct OutputDevice {
+    int index;
+    std::string name;
+};
+
+bool initializeColors() {
+    if (!has_colors() || start_color() == ERR) {
+        return false;
+    }
+    const short background = use_default_colors() == OK ? -1 : COLOR_BLACK;
+    return init_pair(kPairTitle, COLOR_CYAN, background) == OK
+        && init_pair(kPairInfo, COLOR_CYAN, background) == OK
+        && init_pair(kPairActive, COLOR_GREEN, background) == OK
+        && init_pair(kPairWarning, COLOR_YELLOW, background) == OK
+        && init_pair(kPairError, COLOR_RED, background) == OK
+        && init_pair(kPairControls, COLOR_YELLOW, background) == OK;
+}
+
+void printUsage(const char* executable) {
+    std::cout
+        << "Usage: " << executable << " [options]\n"
+        << "  --list-devices       List available audio output devices\n"
+        << "  --device INDEX       Select a PortAudio output device\n"
+        << "  --baud RATE          Baud rate (default 45.45)\n"
+        << "  --center HZ          Audio center (default 2210)\n"
+        << "  --shift HZ           Tone separation (default 170)\n"
+        << "  --reverse            Start with reversed polarity\n"
+        << "  --help               Show this help\n";
+}
+
+bool parseOptions(int argc, char** argv, Options& options) {
+    try {
+        for (int i = 1; i < argc; ++i) {
+            const std::string argument = argv[i];
+            if (argument == "--help" || argument == "-h") {
+                printUsage(argv[0]);
+                options.help = true;
+                return true;
+            }
+            if (argument == "--list-devices") {
+                options.listDevices = true;
+            } else if (argument == "--reverse") {
+                options.reversePolarity = true;
+            } else if (argument == "--device" && i + 1 < argc) {
+                options.deviceIndex = std::stoi(argv[++i]);
+            } else if (argument == "--baud" && i + 1 < argc) {
+                options.baudRate = std::stod(argv[++i]);
+            } else if (argument == "--center" && i + 1 < argc) {
+                options.centerFrequency = std::stod(argv[++i]);
+            } else if (argument == "--shift" && i + 1 < argc) {
+                options.shift = std::stod(argv[++i]);
+            } else {
+                std::cerr << "Unknown or incomplete option: " << argument << '\n';
+                printUsage(argv[0]);
+                return false;
+            }
+        }
+    } catch (const std::exception& error) {
+        std::cerr << "Invalid option value: " << error.what() << '\n';
+        return false;
+    }
+
+    const double lowerTone = options.centerFrequency - options.shift / 2.0;
+    const double upperTone = options.centerFrequency + options.shift / 2.0;
+    if (!std::isfinite(options.baudRate)
+            || !std::isfinite(options.centerFrequency)
+            || !std::isfinite(options.shift)
+            || options.baudRate < 1.0 || options.baudRate > 1000.0
+            || options.shift <= 0.0
+            || lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
+        std::cerr << "Baud must be between 1 and 1000, shift must be "
+                     "positive, and both tones must be between 0 Hz and "
+                     "the 24 kHz Nyquist limit.\n";
+        return false;
+    }
+    return true;
+}
+
+std::vector<OutputDevice> outputDevices() {
+    std::vector<OutputDevice> devices;
+    const PaDeviceIndex count = Pa_GetDeviceCount();
+    if (count < 0) {
+        return devices;
+    }
+    for (PaDeviceIndex index = 0; index < count; ++index) {
+        const PaDeviceInfo* info = Pa_GetDeviceInfo(index);
+        if (info != nullptr && info->maxOutputChannels > 0) {
+            devices.push_back({static_cast<int>(index), info->name});
+        }
+    }
+    return devices;
+}
+
+void printDevices(const std::vector<OutputDevice>& devices) {
+    for (const auto& device : devices) {
+        const PaDeviceInfo* info =
+            Pa_GetDeviceInfo(static_cast<PaDeviceIndex>(device.index));
+        const PaHostApiInfo* host =
+            info == nullptr ? nullptr : Pa_GetHostApiInfo(info->hostApi);
+        std::cout << device.index << ": " << device.name;
+        if (host != nullptr) {
+            std::cout << " (" << host->name << ')';
+        }
+        std::cout << '\n';
+    }
+}
+
+std::string deviceLabel(int index) {
+    const PaDeviceInfo* info = Pa_GetDeviceInfo(static_cast<PaDeviceIndex>(index));
+    if (info == nullptr) {
+        return "Unavailable";
+    }
+    const PaHostApiInfo* host = Pa_GetHostApiInfo(info->hostApi);
+    std::string label = info->name;
+    if (host != nullptr) {
+        label += " (" + std::string(host->name) + ")";
+    }
+    return label;
+}
+
+int chooseDevice(const std::vector<OutputDevice>& devices, int selected) {
+    if (devices.empty()) {
+        return selected;
+    }
+    std::size_t selectedPosition = 0;
+    for (std::size_t i = 0; i < devices.size(); ++i) {
+        if (devices[i].index == selected) {
+            selectedPosition = i;
+            break;
+        }
+    }
+
+    keypad(stdscr, TRUE);
+    timeout(-1);
+    for (;;) {
+        erase();
+        mvaddstr(0, 2, "Select audio output");
+        mvaddstr(1, 2, "Up/Down or j/k to move, Enter to select, Esc to cancel");
+        int rows;
+        int columns;
+        getmaxyx(stdscr, rows, columns);
+        const int visibleRows = std::max(1, rows - 4);
+        const std::size_t first = selectedPosition >=
+                static_cast<std::size_t>(visibleRows)
+            ? selectedPosition - static_cast<std::size_t>(visibleRows) + 1
+            : 0;
+        for (int row = 0; row < visibleRows; ++row) {
+            const std::size_t position = first + static_cast<std::size_t>(row);
+            if (position >= devices.size()) {
+                break;
+            }
+            if (position == selectedPosition) {
+                attron(A_REVERSE);
+            }
+            const std::string label = std::to_string(devices[position].index)
+                + ": " + devices[position].name;
+            mvaddnstr(row + 3, 2, label.c_str(), std::max(0, columns - 4));
+            if (position == selectedPosition) {
+                attroff(A_REVERSE);
+            }
+        }
+        refresh();
+
+        const int key = getch();
+        if (key == KEY_UP || key == 'k') {
+            selectedPosition = selectedPosition == 0
+                ? devices.size() - 1 : selectedPosition - 1;
+        } else if (key == KEY_DOWN || key == 'j') {
+            selectedPosition = (selectedPosition + 1) % devices.size();
+        } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
+            timeout(100);
+            return devices[selectedPosition].index;
+        } else if (key == 27) {
+            timeout(100);
+            return selected;
+        }
+    }
+}
+
+std::vector<std::string> wrappedLines(const std::string& text, int width) {
+    std::vector<std::string> lines(1);
+    if (width <= 0) {
+        return lines;
+    }
+    for (const char character : text) {
+        if (character == '\n') {
+            lines.emplace_back();
+        } else if (character != '\r') {
+            if (static_cast<int>(lines.back().size()) >= width) {
+                lines.emplace_back();
+            }
+            lines.back().push_back(character);
+        }
+    }
+    return lines;
+}
+
+bool enqueueTextCharacter(rtty::RttyEncoder& encoder, char character,
+                          std::string& error) {
+    if (character == '\n') {
+        return encoder.enqueueCharacter('\r', error)
+            && encoder.enqueueCharacter('\n', error);
+    }
+    return encoder.enqueueCharacter(character, error);
+}
+
+void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
+            int selectedDevice, double baudRate, double centerFrequency,
+            double shift, bool reversePolarity, bool colorsEnabled,
+            const std::string& message) {
+    erase();
+    int rows;
+    int columns;
+    getmaxyx(stdscr, rows, columns);
+    const auto style = [colorsEnabled](short pair, attr_t emphasis = 0) {
+        return (colorsEnabled ? COLOR_PAIR(pair) : 0) | emphasis;
+    };
+
+    attron(style(kPairTitle, A_BOLD));
+    mvaddnstr(0, 2, "RTTY TX  |  ITA2  |  audio only",
+              std::max(0, columns - 4));
+    attroff(style(kPairTitle, A_BOLD));
+
+    const bool active = playback.active();
+    const bool opening = playback.requested() && !active;
+    const char* state = active ? "TRANSMITTING"
+        : (opening ? "OPENING" : "STOPPED");
+    const short statePair = active ? kPairActive
+        : (opening ? kPairWarning : kPairError);
+    attron(style(statePair, A_BOLD));
+    mvprintw(1, 2, "[%s]", state);
+    attroff(style(statePair, A_BOLD));
+    attron(style(kPairInfo, A_BOLD));
+    mvaddstr(2, 2, "OUTPUT");
+    mvaddstr(3, 2, "MODE");
+    mvaddstr(4, 2, "BUFFER");
+    attroff(style(kPairInfo, A_BOLD));
+    mvaddnstr(2, 11, deviceLabel(selectedDevice).c_str(),
+              std::max(0, columns - 13));
+    mvprintw(3, 11, "Baud %.2f   Center %.0f Hz   Shift %.0f Hz   Reverse %s",
+             baudRate, centerFrequency, shift,
+             reversePolarity ? "On" : "Off");
+    mvprintw(4, 11, "%zu / %zu characters", text.size(), kMaximumTextLength);
+
+    mvhline(5, 0, ACS_HLINE, columns);
+    attron(style(kPairActive, A_BOLD));
+    mvaddstr(5, 2, "TX TEXT");
+    attroff(style(kPairActive, A_BOLD));
+    const int textTop = 7;
+    const int textBottom = std::max(textTop, rows - 3);
+    const int textWidth = std::max(1, columns - 4);
+    const auto lines = wrappedLines(text + "_", textWidth);
+    const std::size_t visibleCount = static_cast<std::size_t>(
+        std::max(0, textBottom - textTop));
+    const std::size_t firstLine = lines.size() > visibleCount
+        ? lines.size() - visibleCount : 0;
+    for (std::size_t i = firstLine; i < lines.size(); ++i) {
+        const int row = textTop + static_cast<int>(i - firstLine);
+        if (row >= textBottom) {
+            break;
+        }
+        attron(style(kPairActive, A_BOLD));
+        mvaddnstr(row, 2, lines[i].c_str(), textWidth);
+        attroff(style(kPairActive, A_BOLD));
+    }
+
+    mvhline(rows - 3, 0, ACS_HLINE, columns);
+    attron(style(kPairControls, A_BOLD));
+    mvaddnstr(rows - 2, 2,
+              "F2 Start/Stop F3 Clear F4 Device F5 Baud F6 Reverse "
+              "F7/F8 Center F10 Quit",
+              std::max(0, columns - 4));
+    attroff(style(kPairControls, A_BOLD));
+    const std::string playbackError = playback.error();
+    const std::string status = !playbackError.empty() ? playbackError
+        : (active ? "Audio output open - transmitting; typed text is sent live"
+                  : message);
+    const short statusPair = !playbackError.empty() ? kPairError
+        : (active ? kPairActive : kPairWarning);
+    attron(style(statusPair));
+    mvaddnstr(rows - 1, 2, status.c_str(), std::max(0, columns - 4));
+    attroff(style(statusPair));
+    refresh();
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Options options;
+    if (!parseOptions(argc, argv, options)) {
+        return 2;
+    }
+    if (options.help) {
+        return 0;
+    }
+
+    std::signal(SIGPIPE, SIG_IGN);
+    PaError error = Pa_Initialize();
+    if (error != paNoError) {
+        std::cerr << "Could not initialize PortAudio: "
+                  << Pa_GetErrorText(error) << '\n';
+        return 1;
+    }
+
+    const auto devices = outputDevices();
+    if (options.listDevices) {
+        printDevices(devices);
+        Pa_Terminate();
+        return 0;
+    }
+    if (devices.empty()) {
+        std::cerr << "No audio output devices were found.\n";
+        Pa_Terminate();
+        return 1;
+    }
+
+    int selectedDevice = options.deviceIndex;
+    if (selectedDevice < 0) {
+        const PaDeviceIndex defaultDevice = Pa_GetDefaultOutputDevice();
+        selectedDevice = defaultDevice == paNoDevice
+            ? devices.front().index : static_cast<int>(defaultDevice);
+    }
+    const bool deviceAvailable = std::any_of(
+        devices.begin(), devices.end(),
+        [selectedDevice](const OutputDevice& device) {
+            return device.index == selectedDevice;
+        });
+    if (!deviceAvailable) {
+        std::cerr << "Invalid audio output device index: "
+                  << selectedDevice << '\n';
+        Pa_Terminate();
+        return 1;
+    }
+
+    rtty::AudioPlayback playback(kSampleRate);
+    std::unique_ptr<rtty::RttyEncoder> encoder;
+    std::string text;
+    std::string message = "Type a message, then press F2 to start";
+    double baudRate = options.baudRate;
+    double centerFrequency = options.centerFrequency;
+    bool reversePolarity = options.reversePolarity;
+    const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
+    std::size_t baudPosition = 0;
+    for (std::size_t i = 0; i < baudRates.size(); ++i) {
+        if (std::abs(baudRates[i] - baudRate) < 0.01) {
+            baudPosition = i;
+            break;
+        }
+    }
+
+    initscr();
+    cbreak();
+    noecho();
+    keypad(stdscr, TRUE);
+    timeout(100);
+    const bool colorsEnabled = initializeColors();
+    curs_set(0);
+
+    bool quit = false;
+    while (!quit) {
+        drawUi(text, playback, selectedDevice, baudRate, centerFrequency,
+               options.shift, reversePolarity, colorsEnabled, message);
+        const int key = getch();
+        if (key == KEY_F(10)) {
+            quit = true;
+        } else if (key == KEY_F(2)) {
+            if (playback.requested() || playback.active()) {
+                playback.stop();
+                encoder.reset();
+                message = "Transmission stopped; unsent queued text discarded";
+            } else {
+                auto nextEncoder = std::make_unique<rtty::RttyEncoder>(
+                    kSampleRate, baudRate, centerFrequency, options.shift,
+                    reversePolarity);
+                std::string encodeError;
+                bool encoded = true;
+                for (const char character : text) {
+                    if (!enqueueTextCharacter(
+                            *nextEncoder, character, encodeError)) {
+                        encoded = false;
+                        break;
+                    }
+                }
+                if (!encoded) {
+                    message = "Cannot transmit buffer: " + encodeError;
+                } else {
+                    encoder = std::move(nextEncoder);
+                    playback.start(selectedDevice, *encoder);
+                    message = "Opening audio output...";
+                }
+            }
+        } else if (key == KEY_F(3)) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before clearing the buffer";
+            } else {
+                text.clear();
+                message = "TX buffer cleared";
+            }
+        } else if (key == KEY_F(4)) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before changing output device";
+            } else {
+                selectedDevice = chooseDevice(devices, selectedDevice);
+                message = "Selected " + deviceLabel(selectedDevice);
+            }
+        } else if (key == KEY_F(5)) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before changing baud rate";
+            } else {
+                baudPosition = (baudPosition + 1) % baudRates.size();
+                baudRate = baudRates[baudPosition];
+                message = "Baud rate changed";
+            }
+        } else if (key == KEY_F(6)) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before changing polarity";
+            } else {
+                reversePolarity = !reversePolarity;
+                message = reversePolarity
+                    ? "Reverse polarity enabled" : "Reverse polarity disabled";
+            }
+        } else if (key == KEY_F(7) || key == KEY_F(8)) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before tuning";
+            } else {
+                const double direction = key == KEY_F(8) ? 1.0 : -1.0;
+                const double candidate = centerFrequency + direction * 10.0;
+                const double lowerTone = candidate - options.shift / 2.0;
+                const double upperTone = candidate + options.shift / 2.0;
+                if (lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
+                    message = "Center adjustment would put a tone out of range";
+                } else {
+                    centerFrequency = candidate;
+                    message = "Audio center changed";
+                }
+            }
+        } else if (key == KEY_BACKSPACE || key == 127 || key == 8) {
+            if (playback.requested() || playback.active()) {
+                message = "Backspace is unavailable while transmitting";
+            } else if (!text.empty()) {
+                text.pop_back();
+            }
+        } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
+            if (text.size() >= kMaximumTextLength) {
+                message = "TX buffer is full";
+            } else if (playback.requested() || playback.active()) {
+                std::string encodeError;
+                if (encoder != nullptr
+                        && enqueueTextCharacter(*encoder, '\n', encodeError)) {
+                    text.push_back('\n');
+                } else {
+                    message = "Could not queue newline: " + encodeError;
+                }
+            } else {
+                text.push_back('\n');
+            }
+        } else if (key >= 32 && key <= 126) {
+            if (text.size() >= kMaximumTextLength) {
+                message = "TX buffer is full";
+            } else if (playback.requested() || playback.active()) {
+                std::string encodeError;
+                if (encoder != nullptr && encoder->enqueueCharacter(
+                        static_cast<char>(key), encodeError)) {
+                    text.push_back(static_cast<char>(key));
+                } else {
+                    message = "Could not queue character: " + encodeError;
+                }
+            } else {
+                text.push_back(static_cast<char>(key));
+            }
+        }
+    }
+
+    playback.stop();
+    encoder.reset();
+    endwin();
+    Pa_Terminate();
+    return 0;
+}

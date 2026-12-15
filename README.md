@@ -1,8 +1,9 @@
-# RTTY RX
+# RTTY RX/TX
 
-A small cross-platform RTTY audio receiver for Linux and macOS. The first
-version is a terminal interface with PortAudio input, a two-tone Goertzel
-detector, and an ITA2/Baudot decoder.
+A small cross-platform RTTY audio receiver and transmitter for Linux and macOS.
+Both are terminal applications using PortAudio and share ITA2/Baudot coding.
+The receiver uses a two-tone Goertzel detector; the transmitter generates
+audio tones directly.
 
 ## Build
 
@@ -32,7 +33,8 @@ Build and run tests with the convenience scripts:
 ./test.sh
 ```
 
-`run.sh` builds the executable first if it is missing, then starts the receiver:
+`run.sh` and `run-rx.sh` build the executable first if it is missing, then start
+the receiver:
 
 ```sh
 ./run.sh
@@ -40,6 +42,19 @@ Build and run tests with the convenience scripts:
 
 The receiver opens the default input device. Press `d` to choose another input
 and `s` to start or stop listening. Grant microphone access if macOS asks.
+
+The transmitter runs independently, so RX and TX can be opened in separate
+terminal windows or `tmux` panes:
+
+```sh
+./run-tx.sh
+```
+
+Type a message and press `F2` to open the audio output and send the buffer.
+While it is transmitting, additional typed characters are queued and sent
+live. Press `F2` again to stop; any queued characters are discarded and a
+short mark tail is sent before the output stream closes. `F4` selects an output
+device. `F10` exits. TX sends audio only; it does not control radio PTT.
 
 ## Controls
 
@@ -58,6 +73,21 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `y`: Copy decoded text to the system clipboard
 - `q`: Quit
 
+## Transmitter controls
+
+- `F2`: Start or stop transmission
+- `F3`: Clear the composed buffer (while stopped)
+- `F4`: Select an audio output device (while stopped)
+- `F5`: Cycle baud rates (45.45, 50, 75) (while stopped)
+- `F6`: Toggle reverse polarity (while stopped)
+- `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
+- `F10`: Quit
+
+Press Enter to add a line break; it is transmitted as carriage return plus
+line feed. Text is restricted to ASCII characters representable in ITA2.
+Lowercase letters are sent as uppercase. Unsupported characters are reported
+rather than silently substituted.
+
 The RX text view ends with a `|` marker showing where the next decoded
 character will appear. The marker is display-only and is not copied.
 
@@ -75,6 +105,13 @@ polarity, or input device:
 `--device` uses the index printed by `--list-devices`. The application also
 provides an interactive device picker. The legacy `--mark` option remains
 available and derives the center frequency from the mark tone and shift.
+
+The transmitter has corresponding output-device and modulation options:
+
+```sh
+./build/rtty-tx --list-devices
+./build/rtty-tx --device 2 --baud 50 --center 2210 --shift 170 --reverse
+```
 
 ## Initial limitations
 

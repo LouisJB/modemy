@@ -1,4 +1,5 @@
 #include "rtty/decoder.hpp"
+#include "rtty/encoder.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -120,12 +121,79 @@ bool testRetunedToneDetection() {
     return true;
 }
 
+bool testEncoderRoundTrip(bool reverse) {
+    constexpr double centerFrequency = 2210.0;
+    const std::string expected = "CQ1B TEST 123\r\n";
+    rtty::RttyEncoder encoder(
+        kSampleRate, kBaudRate, centerFrequency, kShift, reverse);
+    for (const char character : expected) {
+        std::string error;
+        if (!encoder.enqueueCharacter(character, error)) {
+            std::cerr << "Encoder rejected character: " << error << '\n';
+            return false;
+        }
+    }
+
+    std::vector<float> samples(200000);
+    encoder.render(samples.data(), samples.size());
+    const std::string decoded = decodeSamples(samples, reverse);
+    if (decoded != expected) {
+        std::cerr << "Encoder round trip expected \"" << expected
+                  << "\", got \"" << decoded << "\" (reverse="
+                  << reverse << ")\n";
+        return false;
+    }
+    return true;
+}
+
+bool testEncoderErrorsAndStop() {
+    rtty::RttyEncoder encoder(
+        kSampleRate, kBaudRate, 2210.0, kShift);
+    std::string error;
+    if (encoder.enqueueCharacter('@', error)
+            || error.empty()) {
+        std::cerr << "Encoder did not reject an unsupported character\n";
+        return false;
+    }
+
+    error.clear();
+    if (encoder.enqueueCharacter(static_cast<char>(0x80), error)
+            || error.empty()) {
+        std::cerr << "Encoder did not reject a non-ASCII character\n";
+        return false;
+    }
+
+    if (!encoder.enqueueCharacter('A', error)) {
+        std::cerr << "Encoder rejected supported character: " << error << '\n';
+        return false;
+    }
+    std::vector<float> preamble(512);
+    encoder.render(preamble.data(), preamble.size());
+    encoder.requestStop();
+
+    std::vector<float> tail(4096);
+    if (!encoder.render(tail.data(), tail.size())) {
+        std::cerr << "Encoder did not finish after stop was requested\n";
+        return false;
+    }
+    if (tail.back() != 0.0F
+            || std::none_of(tail.begin(), tail.end(), [](float sample) {
+                   return std::abs(sample) > 0.1F;
+               })) {
+        std::cerr << "Encoder did not render a mark tail followed by silence\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
-    if (!testText(false) || !testText(true) || !testRetunedToneDetection()) {
+    if (!testText(false) || !testText(true) || !testRetunedToneDetection()
+            || !testEncoderRoundTrip(false) || !testEncoderRoundTrip(true)
+            || !testEncoderErrorsAndStop()) {
         return 1;
     }
-    std::cout << "ITA2 decoding and retuned-tone tests passed\n";
+    std::cout << "ITA2 decoding, encoding, and retuning tests passed\n";
     return 0;
 }
