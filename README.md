@@ -76,7 +76,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
-- `F12`: Select RTTY, MFSK16, MFSK32, or BPSK31
+- `F12`: Select RTTY, MFSK16, MFSK32, BPSK31, or DominoEX11
 
 ## Transmitter controls
 
@@ -90,13 +90,13 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
-- `F12`: Select RTTY, MFSK16, MFSK32, or BPSK31 (while stopped)
+- `F12`: Select RTTY, MFSK16, MFSK32, BPSK31, or DominoEX11 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
-lowercase letters as uppercase. MFSK16, MFSK32, and BPSK31 preserve printable
-ASCII case. Unsupported characters are reported rather than silently
-substituted.
+lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, and DominoEX11
+preserve printable ASCII case. Unsupported characters are reported rather than
+silently substituted.
 
 The TX output level defaults to 35% and is applied after modulation. 100% is
 full-scale audio and may clip depending on the output device. Each mode
@@ -123,6 +123,12 @@ character. Its dedicated receiver acquires timing from the alternating-phase
 preamble and detects the shaped transitions. PSK31 has no forward-error
 correction. It has clean application loopback and synthetic tuning/clock-offset
 coverage; external fldigi interoperability still needs testing.
+
+DominoEX11 uses fldigi-compatible 18-tone IFK+ frequency-step modulation at
+11025/1024 symbols per second, with matching tone spacing and DominoEX
+Varicode. The receiver acquires from the standard startup sequence and tracks
+symbol timing from tone transitions. It has synthetic and application-loopback
+coverage; external fldigi audio testing is still needed.
 
 Set the initial TX level from the command line if desired:
 

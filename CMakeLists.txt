@@ -30,10 +30,19 @@ add_library(modem_psk
 target_include_directories(modem_psk PUBLIC include)
 target_compile_options(modem_psk PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_dominoex
+    src/modems/dominoex/receive.cpp
+    src/modems/dominoex/transmit.cpp
+)
+target_include_directories(modem_dominoex PUBLIC include)
+target_compile_options(modem_dominoex PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(modem_catalog PUBLIC modem_rtty modem_mfsk modem_psk)
+target_link_libraries(modem_catalog PUBLIC
+    modem_rtty modem_mfsk modem_psk modem_dominoex
+)
 
 add_executable(rtty-rx
     src/audio_capture.cpp
@@ -74,6 +83,11 @@ add_executable(psk_modem_test tests/psk_modem_test.cpp)
 target_link_libraries(psk_modem_test PRIVATE modem_catalog)
 target_compile_options(psk_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME psk_modem_test COMMAND psk_modem_test)
+
+add_executable(dominoex_modem_test tests/dominoex_modem_test.cpp)
+target_link_libraries(dominoex_modem_test PRIVATE modem_catalog)
+target_compile_options(dominoex_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME dominoex_modem_test COMMAND dominoex_modem_test)
 
 add_executable(audio_playback_test
     src/audio_playback.cpp

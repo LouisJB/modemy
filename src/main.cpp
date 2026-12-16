@@ -1,5 +1,6 @@
 #include "rtty/audio_capture.hpp"
 #include "rtty/modem_catalog.hpp"
+#include "rtty/modems/dominoex/receive.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
@@ -453,7 +454,9 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "INPUT");
     mvaddstr(3, 2, "MODE");
-    mvaddstr(4, 2, modem.family == rtty::ModemFamily::Psk ? "RANGE" : "TONES");
+    const bool bandwidthMode = modem.family == rtty::ModemFamily::Psk
+        || modem.family == rtty::ModemFamily::DominoEx;
+    mvaddstr(4, 2, bandwidthMode ? "RANGE" : "TONES");
     mvaddstr(5, 2, "SIGNAL");
     mvaddstr(6, 2, "DETECTOR");
     attroff(style(kPairInfo, A_BOLD));
@@ -471,7 +474,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     attron(style(kPairActive, A_BOLD));
     mvprintw(3, 16, "%.2f", baudRate);
     mvprintw(3, 30, "%.0f", centerFrequency);
-    mvprintw(3, 42, modem.family == rtty::ModemFamily::Psk
+    mvprintw(3, 42, bandwidthMode
         ? "%.1f" : "%.0f", rangeValue);
     mvprintw(3, 52, "%s",
              rttyMode ? (reversePolarity ? "On" : "Off") : "N/A");
@@ -663,12 +666,16 @@ int main(int argc, char** argv) {
             ? static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
                   .baudRate()
             : modem.fixedBaudRate;
-        const bool signalLocked = modem.family == rtty::ModemFamily::Mfsk
-            ? static_cast<rtty::modems::mfsk::ReceiveModem&>(*decoder)
-                  .synchronized()
-            : (modem.family == rtty::ModemFamily::Psk
+        const bool signalLocked =
+            (modem.family == rtty::ModemFamily::Mfsk
+                && static_cast<rtty::modems::mfsk::ReceiveModem&>(*decoder)
+                       .synchronized())
+            || (modem.family == rtty::ModemFamily::Psk
                 && static_cast<rtty::modems::psk::ReceiveModem&>(*decoder)
-                       .synchronized());
+                       .synchronized())
+            || (modem.family == rtty::ModemFamily::DominoEx
+                && static_cast<rtty::modems::dominoex::ReceiveModem&>(
+                       *decoder).synchronized());
         drawUi(shared, *capture, selectedDevice, modem, signalLocked,
                baudRate,
                centerFrequency,
@@ -796,7 +803,9 @@ int main(int argc, char** argv) {
                             ? " modem selected"
                             : (selected.family == rtty::ModemFamily::Psk
                                 ? " selected; waiting for PSK31 preamble"
-                                : " selected; waiting for tuning preamble"));
+                                : (selected.family == rtty::ModemFamily::DominoEx
+                                    ? " selected; waiting for DominoEX header"
+                                    : " selected; waiting for tuning preamble")));
                 }
             }
             break;

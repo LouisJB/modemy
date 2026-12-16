@@ -300,6 +300,7 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     mvprintw(3, 16, "%.2f", baudRate);
     mvprintw(3, 30, "%.0f", centerFrequency);
     mvprintw(3, 42, modem.family == rtty::ModemFamily::Psk
+                      || modem.family == rtty::ModemFamily::DominoEx
         ? "%.1f" : "%.0f", rangeValue);
     mvprintw(3, 52, "%s", modem.adjustablePolarity
         ? (reversePolarity ? "On" : "Off") : "N/A");

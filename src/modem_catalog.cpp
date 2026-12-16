@@ -1,5 +1,8 @@
 #include "rtty/modem_catalog.hpp"
 
+#include "rtty/modems/dominoex/receive.hpp"
+#include "rtty/modems/dominoex/transmit.hpp"
+#include "rtty/modems/dominoex/wire.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
 #include "rtty/modems/mfsk/transmit.hpp"
 #include "rtty/modems/psk/receive.hpp"
@@ -11,7 +14,7 @@
 namespace rtty {
 namespace {
 
-constexpr std::array<ModemDescriptor, 4> kModems = {{
+constexpr std::array<ModemDescriptor, 5> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -67,12 +70,26 @@ constexpr std::array<ModemDescriptor, 4> kModems = {{
         modems::psk::kBaudRate,
         modems::psk::kBandwidth,
         modems::psk::kBandwidth / 2.0
+    },
+    {
+        "DominoEX11",
+        "DominoEX11 RX  |  IFK+  |  Varicode",
+        "DominoEX11 TX  |  IFK+  |  audio only",
+        "18-tone IFK+; 10.77 symbols/s",
+        "Preamble frequency steps + varicode",
+        "BW",
+        ModemFamily::DominoEx,
+        false,
+        false,
+        modems::dominoex::kBaudRate,
+        modems::dominoex::kBandwidth,
+        modems::dominoex::kHalfSpan
     }
 }};
 
 }  // namespace
 
-const std::array<ModemDescriptor, 4>& modemCatalog() {
+const std::array<ModemDescriptor, 5>& modemCatalog() {
     return kModems;
 }
 
@@ -96,6 +113,10 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
         return std::make_unique<modems::mfsk::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency, parameters);
     }
+    if (modem.family == ModemFamily::DominoEx) {
+        return std::make_unique<modems::dominoex::ReceiveModem>(
+            settings.sampleRate, settings.centerFrequency);
+    }
     return std::make_unique<modems::psk::ReceiveModem>(
         settings.sampleRate, settings.centerFrequency);
 }
@@ -114,6 +135,10 @@ std::unique_ptr<TransmitModem> createTransmitModem(
         };
         return std::make_unique<modems::mfsk::TransmitModem>(
             settings.sampleRate, settings.centerFrequency, parameters);
+    }
+    if (modem.family == ModemFamily::DominoEx) {
+        return std::make_unique<modems::dominoex::TransmitModem>(
+            settings.sampleRate, settings.centerFrequency);
     }
     return std::make_unique<modems::psk::TransmitModem>(
         settings.sampleRate, settings.centerFrequency);

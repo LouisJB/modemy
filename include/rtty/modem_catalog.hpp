@@ -12,7 +12,8 @@ namespace rtty {
 enum class ModemFamily {
     Rtty,
     Mfsk,
-    Psk
+    Psk,
+    DominoEx
 };
 
 struct ModemDescriptor {
@@ -38,7 +39,7 @@ struct ModemSettings {
     bool reversePolarity;
 };
 
-const std::array<ModemDescriptor, 4>& modemCatalog();
+const std::array<ModemDescriptor, 5>& modemCatalog();
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
 std::unique_ptr<ReceiveModem> createReceiveModem(
     const ModemDescriptor& modem, const ModemSettings& settings);
