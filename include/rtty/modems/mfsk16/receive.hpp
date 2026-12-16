@@ -1,0 +1,48 @@
+#pragma once
+
+#include "rtty/modem.hpp"
+#include "rtty/modems/mfsk16/wire.hpp"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace rtty::modems::mfsk16 {
+
+class ReceiveModem : public ::rtty::ReceiveModem {
+public:
+    ReceiveModem(double sampleRate, double centerFrequency);
+
+    void process(const float* samples, std::size_t count) override;
+    void reset() override;
+    void setCenterFrequency(double centerFrequency) override;
+    void setTextCallback(TextCallback callback) override;
+    bool synchronized() const;
+
+private:
+    std::array<double, kToneCount> analyze(std::uint64_t start) const;
+    void processSymbol(std::uint64_t start);
+    void decodeBit(unsigned int bit);
+    void emitCodepoint(char character);
+    void pruneSamples();
+
+    double sampleRate_;
+    std::atomic<double> centerFrequency_;
+    std::size_t symbolSamples_;
+    std::size_t scanStep_;
+    std::vector<float> samples_;
+    std::uint64_t samplesBase_ = 0;
+    std::uint64_t totalSamples_ = 0;
+    std::uint64_t nextScanStart_ = 0;
+    std::uint64_t nextSymbolStart_ = 0;
+    std::uint64_t lowToneRunSamples_ = 0;
+    std::atomic<bool> synchronized_{false};
+    DiagonalInterleaver deinterleaver_{true};
+    ViterbiDecoder decoder_;
+    std::string varicodeBuffer_;
+    TextCallback textCallback_;
+};
+
+}  // namespace rtty::modems::mfsk16

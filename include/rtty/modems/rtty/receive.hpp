@@ -35,12 +35,13 @@ public:
 
     void process(const float* samples, std::size_t count) override;
     void reset() override;
+    void setCenterFrequency(double centerFrequency) override;
     void setBaudRate(double baudRate);
     bool setToneFrequencies(double markFrequency, double spaceFrequency);
     void setReversePolarity(bool reverse);
     double baudRate() const;
     bool reversePolarity() const;
-    void setTextCallback(TextCallback callback);
+    void setTextCallback(TextCallback callback) override;
     void setSignalCallback(SignalCallback callback);
 
 private:
@@ -57,6 +58,7 @@ private:
     void emitCharacter(char character);
 
     double sampleRate_;
+    double shift_;
     std::size_t windowSize_;
     std::size_t hopSize_;
     std::vector<double> window_;

@@ -71,12 +71,12 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F2`: Start or stop audio capture
 - `F3`: Clear decoded text
 - `F4`: Select an audio input device
-- `F5`: Cycle baud rates (45.45, 50, 75)
-- `F6`: Toggle reverse polarity
+- `F5`: Cycle RTTY baud rates (45.45, 50, 75)
+- `F6`: Toggle RTTY reverse polarity
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
-- `F12`: Open the modem selector (RTTY is currently the only mode)
+- `F12`: Select RTTY or MFSK16
 
 ## Transmitter controls
 
@@ -90,21 +90,26 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
-- `F12`: Open the modem selector (RTTY is currently the only mode)
+- `F12`: Select RTTY or MFSK16 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
-line feed. Text is restricted to ASCII characters representable in ITA2.
-Lowercase letters are sent as uppercase. Unsupported characters are reported
-rather than silently substituted.
+line feed. RTTY supports ASCII characters representable in ITA2 and sends
+lowercase letters as uppercase. MFSK16 preserves printable ASCII case.
+Unsupported characters are reported rather than silently substituted.
 
 The TX output level defaults to 35% and is applied after modulation. 100% is
-full-scale audio and may clip depending on the output device. RX and TX audio
-workers depend on separate modem interfaces; the current RTTY modem provides
-the implementations, leaving room for future modes without coupling their
-sample processing to PortAudio. RTTY receive, transmit, and ITA2 code is
-grouped under `include/rtty/modems/rtty/` and `src/modems/rtty/`; additional
-modems can live beside it. The front-end controls remain RTTY-specific until
-another mode is implemented.
+full-scale audio and may clip depending on the output device. RTTY and MFSK16
+implement the same receive/transmit interfaces, independently of PortAudio.
+Their source and mode-specific coding live under `include/rtty/modems/` and
+`src/modems/`.
+
+MFSK16 uses 16 tones at 15.625 baud with 15.625 Hz tone spacing, Gray mapping,
+the MFSK varicode, a rate-1/2 constraint-length-7 convolutional code,
+10-stage diagonal interleaving, and soft-decision Viterbi decoding. Its baud
+rate and spacing are fixed by the mode. Tune the displayed center frequency
+to the middle of the 16-tone range; reception acquires symbol timing from the
+lowest-tone tuning preamble sent at the start of a transmission. F5 baud and
+F6 polarity controls apply only to RTTY.
 
 Set the initial TX level from the command line if desired:
 

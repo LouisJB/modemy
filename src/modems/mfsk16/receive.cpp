@@ -1,0 +1,220 @@
+#include "rtty/modems/mfsk16/receive.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <string_view>
+#include <utility>
+
+namespace rtty::modems::mfsk16 {
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kMinimumTonePower = 1.0e-12;
+
+unsigned int strongestTone(const std::array<double, kToneCount>& powers) {
+    return static_cast<unsigned int>(
+        std::max_element(powers.begin(), powers.end()) - powers.begin());
+}
+
+bool decodeVaricode(std::string_view bits, char& character) {
+    if (bits == kCarriageReturnCode) {
+        character = '\r';
+        return true;
+    }
+    if (bits == kLineFeedCode) {
+        character = '\n';
+        return true;
+    }
+    const auto found = std::find_if(
+        kVaricode.begin(), kVaricode.end(),
+        [bits](const VaricodeEntry& entry) { return entry.bits == bits; });
+    if (found == kVaricode.end()) {
+        return false;
+    }
+    character = found->character;
+    return true;
+}
+
+}  // namespace
+
+ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency)
+    : sampleRate_(sampleRate),
+      centerFrequency_(centerFrequency),
+      symbolSamples_(static_cast<std::size_t>(
+          std::llround(sampleRate / kBaudRate))),
+      scanStep_(std::max<std::size_t>(1, symbolSamples_ / 4)) {}
+
+void ReceiveModem::process(const float* samples, std::size_t count) {
+    if (samples == nullptr || count == 0) {
+        return;
+    }
+    samples_.insert(samples_.end(), samples, samples + count);
+    totalSamples_ += count;
+
+    while (!synchronized_.load()
+            && nextScanStart_ + symbolSamples_ <= totalSamples_) {
+        const auto powers = analyze(nextScanStart_);
+        const double totalPower = std::accumulate(
+            powers.begin(), powers.end(), 0.0);
+        const unsigned int tone = strongestTone(powers);
+        const bool strongLowTone =
+            totalPower > kMinimumTonePower && tone == 0;
+        if (strongLowTone) {
+            lowToneRunSamples_ += scanStep_;
+        } else if (lowToneRunSamples_ >= symbolSamples_ * 6) {
+            synchronized_.store(true);
+            const std::uint64_t firstCandidate =
+                nextScanStart_ > scanStep_
+                ? nextScanStart_ - scanStep_ : 0;
+            const std::uint64_t lastCandidate =
+                nextScanStart_ + scanStep_;
+            const std::size_t refinementStep =
+                std::max<std::size_t>(1, symbolSamples_ / 64);
+            nextSymbolStart_ = nextScanStart_ + symbolSamples_ / 2
+                - scanStep_;
+            for (std::uint64_t candidate = firstCandidate;
+                 candidate <= lastCandidate
+                     && candidate + symbolSamples_ <= totalSamples_;
+                 candidate += refinementStep) {
+                if (strongestTone(analyze(candidate)) != 0) {
+                    nextSymbolStart_ = candidate + symbolSamples_ / 2
+                        - refinementStep / 2;
+                    break;
+                }
+            }
+        } else {
+            lowToneRunSamples_ = 0;
+        }
+        nextScanStart_ += scanStep_;
+    }
+
+    while (synchronized_.load()
+            && nextSymbolStart_ + symbolSamples_ <= totalSamples_) {
+        processSymbol(nextSymbolStart_);
+        nextSymbolStart_ += symbolSamples_;
+    }
+    pruneSamples();
+}
+
+void ReceiveModem::reset() {
+    samples_.clear();
+    samplesBase_ = 0;
+    totalSamples_ = 0;
+    nextScanStart_ = 0;
+    nextSymbolStart_ = 0;
+    lowToneRunSamples_ = 0;
+    synchronized_.store(false);
+    deinterleaver_ = DiagonalInterleaver(true);
+    decoder_.reset();
+    varicodeBuffer_.clear();
+}
+
+void ReceiveModem::setCenterFrequency(double centerFrequency) {
+    if (std::isfinite(centerFrequency)
+            && centerFrequency > 8.0 * kToneSpacing) {
+        centerFrequency_.store(centerFrequency);
+    }
+}
+
+void ReceiveModem::setTextCallback(TextCallback callback) {
+    textCallback_ = std::move(callback);
+}
+
+bool ReceiveModem::synchronized() const {
+    return synchronized_.load();
+}
+
+std::array<double, kToneCount> ReceiveModem::analyze(
+        std::uint64_t start) const {
+    std::array<double, kToneCount> powers{};
+    const double lowestTone = centerFrequency_.load()
+        - 7.5 * kToneSpacing;
+    for (std::size_t tone = 0; tone < kToneCount; ++tone) {
+        const double frequency = lowestTone
+            + static_cast<double>(tone) * kToneSpacing;
+        const double coefficient = 2.0 * std::cos(
+            2.0 * kPi * frequency / sampleRate_);
+        double previous = 0.0;
+        double previousPrevious = 0.0;
+        const std::uint64_t offset = start - samplesBase_;
+        for (std::size_t i = 0; i < symbolSamples_; ++i) {
+            const double current = samples_[static_cast<std::size_t>(
+                offset + i)] + coefficient * previous - previousPrevious;
+            previousPrevious = previous;
+            previous = current;
+        }
+        powers[tone] = std::max(0.0,
+            previous * previous + previousPrevious * previousPrevious
+            - coefficient * previous * previousPrevious);
+    }
+    return powers;
+}
+
+void ReceiveModem::processSymbol(std::uint64_t start) {
+    const auto powers = analyze(start);
+    std::array<float, 4> softBits{};
+    for (unsigned int bitPosition = 0; bitPosition < softBits.size();
+         ++bitPosition) {
+        double zeroPower = 0.0;
+        double onePower = 0.0;
+        for (unsigned int tone = 0; tone < kToneCount; ++tone) {
+            const unsigned int nibble = grayDecode(tone);
+            const bool bit = ((nibble >> (3U - bitPosition)) & 1U) != 0;
+            if (bit) {
+                onePower = std::max(onePower, powers[tone]);
+            } else {
+                zeroPower = std::max(zeroPower, powers[tone]);
+            }
+        }
+        const double denominator = zeroPower + onePower + kMinimumTonePower;
+        softBits[bitPosition] = static_cast<float>(
+            (onePower - zeroPower) / denominator);
+    }
+    const auto decodedBits = deinterleaver_.processSoft(softBits);
+    for (unsigned int pair = 0; pair < 2; ++pair) {
+        const float first = decodedBits[pair * 2U];
+        const float second = decodedBits[pair * 2U + 1U];
+        unsigned int bit = 0;
+        if (decoder_.process(first, second, bit)) {
+            decodeBit(bit);
+        }
+    }
+}
+
+void ReceiveModem::decodeBit(unsigned int bit) {
+    varicodeBuffer_.push_back(bit == 0 ? '0' : '1');
+    if (varicodeBuffer_.size() < 3
+            || varicodeBuffer_.compare(
+                varicodeBuffer_.size() - 3, 3, "001") != 0) {
+        return;
+    }
+    const std::string_view characterCode(
+        varicodeBuffer_.data(), varicodeBuffer_.size() - 1);
+    char character = '\0';
+    if (decodeVaricode(characterCode, character)) {
+        emitCodepoint(character);
+    }
+    varicodeBuffer_ = "1";
+}
+
+void ReceiveModem::emitCodepoint(char character) {
+    if (character != '\0' && textCallback_) {
+        textCallback_(character);
+    }
+}
+
+void ReceiveModem::pruneSamples() {
+    const std::uint64_t keepFrom = synchronized_.load()
+        ? nextSymbolStart_ : nextScanStart_;
+    if (keepFrom <= samplesBase_ + sampleRate_) {
+        return;
+    }
+    const std::size_t discard = static_cast<std::size_t>(
+        std::min<std::uint64_t>(
+            keepFrom - samplesBase_, samples_.size()));
+    samples_.erase(samples_.begin(), samples_.begin() + discard);
+    samplesBase_ += discard;
+}
+
+}  // namespace rtty::modems::mfsk16

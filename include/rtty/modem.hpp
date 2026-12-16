@@ -1,16 +1,21 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 
 namespace rtty {
 
 class ReceiveModem {
 public:
+    using TextCallback = std::function<void(char)>;
+
     virtual ~ReceiveModem() = default;
 
     virtual void process(const float* samples, std::size_t count) = 0;
     virtual void reset() = 0;
+    virtual void setCenterFrequency(double centerFrequency) = 0;
+    virtual void setTextCallback(TextCallback callback) = 0;
 };
 
 class TransmitModem {

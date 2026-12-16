@@ -16,6 +16,13 @@ add_library(modem_rtty
 target_include_directories(modem_rtty PUBLIC include)
 target_compile_options(modem_rtty PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_mfsk16
+    src/modems/mfsk16/receive.cpp
+    src/modems/mfsk16/transmit.cpp
+)
+target_include_directories(modem_mfsk16 PUBLIC include)
+target_compile_options(modem_mfsk16 PRIVATE -Wall -Wextra -Wpedantic)
+
 add_executable(rtty-rx
     src/audio_capture.cpp
     src/main.cpp
@@ -24,6 +31,7 @@ target_include_directories(rtty-rx PRIVATE ${CURSES_INCLUDE_DIRS})
 target_compile_options(rtty-rx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(rtty-rx PRIVATE
     modem_rtty
+    modem_mfsk16
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
@@ -36,6 +44,7 @@ target_include_directories(rtty-tx PRIVATE ${CURSES_INCLUDE_DIRS})
 target_compile_options(rtty-tx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(rtty-tx PRIVATE
     modem_rtty
+    modem_mfsk16
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
@@ -45,6 +54,11 @@ add_executable(rtty_modem_test tests/rtty_modem_test.cpp)
 target_link_libraries(rtty_modem_test PRIVATE modem_rtty)
 target_compile_options(rtty_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME rtty_modem_test COMMAND rtty_modem_test)
+
+add_executable(mfsk16_modem_test tests/mfsk16_modem_test.cpp)
+target_link_libraries(mfsk16_modem_test PRIVATE modem_mfsk16)
+target_compile_options(mfsk16_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME mfsk16_modem_test COMMAND mfsk16_modem_test)
 
 add_executable(audio_playback_test
     src/audio_playback.cpp

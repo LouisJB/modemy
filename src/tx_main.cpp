@@ -1,4 +1,5 @@
 #include "rtty/audio_playback.hpp"
+#include "rtty/modems/mfsk16/transmit.hpp"
 #include "rtty/modems/rtty/transmit.hpp"
 #include "rtty/modem_menu.hpp"
 
@@ -253,9 +254,10 @@ bool enqueueTextCharacter(rtty::TransmitModem& modem, char character,
 }
 
 void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
-            int selectedDevice, double baudRate, double centerFrequency,
-            double shift, bool reversePolarity, float outputLevel,
-            bool colorsEnabled, const std::string& message) {
+            int selectedDevice, bool rttyMode, double baudRate,
+            double centerFrequency, double shift,
+            bool reversePolarity, float outputLevel, bool colorsEnabled,
+            const std::string& message) {
     erase();
     int rows;
     int columns;
@@ -265,8 +267,10 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     };
 
     attron(style(kPairTitle, A_BOLD));
-    mvaddnstr(0, 2, "RTTY TX  |  ITA2  |  audio only",
-              std::max(0, columns - 4));
+    const std::string title = rttyMode
+        ? "RTTY TX  |  ITA2  |  audio only"
+        : "MFSK16 TX  |  16-FSK + FEC  |  audio only";
+    mvaddnstr(0, 2, title.c_str(), std::max(0, columns - 4));
     attroff(style(kPairTitle, A_BOLD));
 
     const bool active = playback.active();
@@ -290,7 +294,7 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(3, 11, "Baud");
     mvaddstr(3, 23, "Center");
-    mvaddstr(3, 36, "Shift");
+    mvaddstr(3, 36, rttyMode ? "Shift" : "Spacing");
     mvaddstr(3, 48, "Rev");
     mvaddstr(3, 57, "Out");
     attroff(style(kPairInfo, A_BOLD));
@@ -298,7 +302,8 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     mvprintw(3, 16, "%.2f", baudRate);
     mvprintw(3, 30, "%.0f", centerFrequency);
     mvprintw(3, 42, "%.0f", shift);
-    mvprintw(3, 52, "%s", reversePolarity ? "On" : "Off");
+    mvprintw(3, 52, "%s",
+             rttyMode ? (reversePolarity ? "On" : "Off") : "N/A");
     attroff(style(kPairActive, A_BOLD));
     const short outputLevelPair = outputLevel >= 1.0F ? kPairError
         : (outputLevel >= 0.9F ? kPairWarning : kPairActive);
@@ -332,8 +337,11 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
     mvaddnstr(rows - 3, 2,
-              "F1/9 Level F2 Start/Abort F3 Clear F4 Dev F5 Baud F6 Rev "
-              "F7/8 Tune F12 Mode",
+              rttyMode
+                  ? "F1/9 Level F2 Start/Abort F3 Clear F4 Dev F5 Baud "
+                    "F6 Rev F7/8 Tune F12 Mode"
+                  : "F1/9 Level F2 Start/Abort F3 Clear F4 Dev F7/8 Tune "
+                    "F12 Mode",
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
               "Ctrl+T Start Ctrl+R Finish queued text F10 Quit",
@@ -413,7 +421,8 @@ int main(int argc, char** argv) {
     }
     std::unique_ptr<rtty::TransmitModem> encoder;
     std::string text;
-    std::string message = "Type a message, then press F2 or Ctrl+T to start";
+    std::string message =
+        "Type a message; F12 selects RTTY or MFSK16";
     double baudRate = options.baudRate;
     double centerFrequency = options.centerFrequency;
     bool reversePolarity = options.reversePolarity;
@@ -449,8 +458,14 @@ int main(int argc, char** argv) {
                 message = playback.error();
             }
         }
-        drawUi(text, playback, selectedDevice, baudRate, centerFrequency,
-               options.shift, reversePolarity, playback.outputLevel(),
+        const bool rttyMode = selectedModem == 0;
+        const double activeBaudRate = rttyMode
+            ? baudRate : rtty::modems::mfsk16::kBaudRate;
+        const double activeSpacing = rttyMode
+            ? options.shift : rtty::modems::mfsk16::kToneSpacing;
+        drawUi(text, playback, selectedDevice, rttyMode, activeBaudRate,
+               centerFrequency, activeSpacing, reversePolarity,
+               playback.outputLevel(),
                colorsEnabled, message);
         const int key = getch();
         if (key == KEY_F(10)) {
@@ -460,10 +475,22 @@ int main(int argc, char** argv) {
                 message = "Stop transmission before changing modem";
             } else {
                 const int selection =
-                    rtty::tui::chooseModem({"RTTY"}, selectedModem);
+                    rtty::tui::chooseModem(
+                        {"RTTY", "MFSK16"}, selectedModem);
                 if (selection >= 0) {
-                    selectedModem = selection;
-                    message = "RTTY modem selected";
+                    const double halfSpan = selection == 0
+                        ? options.shift / 2.0
+                        : 7.5 * rtty::modems::mfsk16::kToneSpacing;
+                    if (centerFrequency - halfSpan <= 0.0
+                            || centerFrequency + halfSpan
+                                >= kSampleRate / 2.0) {
+                        message = "Selected modem tone range is outside audio limits";
+                    } else {
+                        selectedModem = selection;
+                        message = selection == 0
+                            ? "RTTY modem selected"
+                            : "MFSK16 selected (15.625 baud, 15.625 Hz spacing)";
+                    }
                 }
             }
         } else if (key == KEY_F(1) || key == KEY_F(9)) {
@@ -493,11 +520,17 @@ int main(int argc, char** argv) {
                     message = "Transmission stopped; unsent queued text discarded";
                 }
             } else {
-                auto nextEncoder =
-                    std::make_unique<
+                std::unique_ptr<rtty::TransmitModem> nextEncoder;
+                if (selectedModem == 0) {
+                    nextEncoder = std::make_unique<
                         rtty::modems::rtty::RttyTransmitModem>(
-                    kSampleRate, baudRate, centerFrequency, options.shift,
-                    reversePolarity);
+                        kSampleRate, baudRate, centerFrequency,
+                        options.shift, reversePolarity);
+                } else {
+                    nextEncoder = std::make_unique<
+                        rtty::modems::mfsk16::TransmitModem>(
+                        kSampleRate, centerFrequency);
+                }
                 std::string encodeError;
                 bool encoded = true;
                 for (const char character : text) {
@@ -531,7 +564,9 @@ int main(int argc, char** argv) {
                 message = "Selected " + deviceLabel(selectedDevice);
             }
         } else if (key == KEY_F(5)) {
-            if (playback.requested() || playback.active()) {
+            if (selectedModem != 0) {
+                message = "MFSK16 uses its fixed 15.625 baud rate";
+            } else if (playback.requested() || playback.active()) {
                 message = "Stop transmission before changing baud rate";
             } else {
                 baudPosition = (baudPosition + 1) % baudRates.size();
@@ -539,7 +574,9 @@ int main(int argc, char** argv) {
                 message = "Baud rate changed";
             }
         } else if (key == KEY_F(6)) {
-            if (playback.requested() || playback.active()) {
+            if (selectedModem != 0) {
+                message = "Polarity reversal is not available for MFSK16";
+            } else if (playback.requested() || playback.active()) {
                 message = "Stop transmission before changing polarity";
             } else {
                 reversePolarity = !reversePolarity;
@@ -552,8 +589,11 @@ int main(int argc, char** argv) {
             } else {
                 const double direction = key == KEY_F(8) ? 1.0 : -1.0;
                 const double candidate = centerFrequency + direction * 10.0;
-                const double lowerTone = candidate - options.shift / 2.0;
-                const double upperTone = candidate + options.shift / 2.0;
+                const double halfSpan = selectedModem == 0
+                    ? options.shift / 2.0
+                    : 7.5 * rtty::modems::mfsk16::kToneSpacing;
+                const double lowerTone = candidate - halfSpan;
+                const double upperTone = candidate + halfSpan;
                 if (lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
                     message = "Center adjustment would put a tone out of range";
                 } else {

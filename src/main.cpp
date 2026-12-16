@@ -1,4 +1,5 @@
 #include "rtty/audio_capture.hpp"
+#include "rtty/modems/mfsk16/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modem_menu.hpp"
 
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -65,6 +67,45 @@ struct SharedState {
     rtty::modems::rtty::SignalStatus signal;
     std::string message = "Opening audio input...";
 };
+
+void configureReceiveModem(rtty::ReceiveModem& modem,
+                           SharedState& shared, int selectedModem) {
+    modem.setTextCallback([&shared](char character) {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.decodedText.push_back(character);
+        constexpr std::size_t maximumTextLength = 8192;
+        if (shared.decodedText.size() > maximumTextLength) {
+            shared.decodedText.erase(
+                0, shared.decodedText.size() - maximumTextLength);
+        }
+    });
+    if (selectedModem == 0) {
+        auto& decoder =
+            static_cast<rtty::modems::rtty::RttyReceiveModem&>(modem);
+        decoder.setSignalCallback(
+            [&shared](const rtty::modems::rtty::SignalStatus& signal) {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.signal = signal;
+            });
+    }
+}
+
+std::unique_ptr<rtty::ReceiveModem> createReceiveModem(
+        int selectedModem, const Options& options, double centerFrequency,
+        double rttyBaudRate, bool reversePolarity, SharedState& shared) {
+    std::unique_ptr<rtty::ReceiveModem> modem;
+    if (selectedModem == 0) {
+        modem = std::make_unique<rtty::modems::rtty::RttyReceiveModem>(
+            kSampleRate, rttyBaudRate,
+            centerFrequency - options.shift / 2.0, options.shift,
+            reversePolarity);
+    } else {
+        modem = std::make_unique<rtty::modems::mfsk16::ReceiveModem>(
+            kSampleRate, centerFrequency);
+    }
+    configureReceiveModem(*modem, shared, selectedModem);
+    return modem;
+}
 
 bool initializeColors() {
     if (!has_colors() || start_color() == ERR) {
@@ -352,8 +393,10 @@ UiSnapshot snapshot(const SharedState& state) {
 }
 
 void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
-            int selectedDevice, double baudRate, double centerFrequency,
-            double shift, bool reversePolarity, bool colorsEnabled) {
+            int selectedDevice, bool rttyMode, bool mfskSynchronized,
+            double baudRate, double centerFrequency,
+            double shift,
+            bool reversePolarity, bool colorsEnabled) {
     const UiSnapshot current = snapshot(state);
     erase();
     int rows;
@@ -364,7 +407,9 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     };
     const attr_t titleStyle = style(kPairTitle, A_BOLD);
     attron(titleStyle);
-    const std::string title = "RTTY RX  |  ITA2  |  Goertzel";
+    const std::string title = rttyMode
+        ? "RTTY RX  |  ITA2  |  Goertzel"
+        : "MFSK16 RX  |  16-FSK  |  FEC";
     mvaddnstr(0, 2, title.c_str(), columns - 4);
     attroff(titleStyle);
 
@@ -434,38 +479,48 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(3, 11, "Baud");
     mvaddstr(3, 23, "Center");
-    mvaddstr(3, 36, "Shift");
+    mvaddstr(3, 36, rttyMode ? "Shift" : "Spacing");
     mvaddstr(3, 48, "Rev");
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairActive, A_BOLD));
     mvprintw(3, 16, "%.2f", baudRate);
     mvprintw(3, 30, "%.0f", centerFrequency);
     mvprintw(3, 42, "%.0f", shift);
-    mvprintw(3, 52, "%s", reversePolarity ? "On" : "Off");
-    mvprintw(4, 11, "%.0f / %.0f Hz",
-             centerFrequency - shift / 2.0,
-             centerFrequency + shift / 2.0);
+    mvprintw(3, 52, "%s",
+             rttyMode ? (reversePolarity ? "On" : "Off") : "N/A");
+    const double halfSpan = rttyMode
+        ? shift / 2.0
+        : 7.5 * rtty::modems::mfsk16::kToneSpacing;
+    mvprintw(4, 11, "%.1f - %.1f Hz",
+             centerFrequency - halfSpan, centerFrequency + halfSpan);
     attroff(style(kPairActive, A_BOLD));
 
     const char* tone = current.signal.tone
             == rtty::modems::rtty::Tone::Mark ? "MARK"
         : (current.signal.tone == rtty::modems::rtty::Tone::Space
             ? "SPACE" : "NONE");
-    const short signalPair = current.signal.detected
+    const bool signalDetected = rttyMode
+        ? current.signal.detected : mfskSynchronized;
+    const short signalPair = signalDetected
         ? kPairActive : kPairWarning;
     attron(style(signalPair, A_BOLD));
-    mvprintw(5, 11, "%s",
-             current.signal.detected ? "DETECTED" : "NO SIGNAL");
+    mvprintw(5, 11, "%s", rttyMode
+        ? (current.signal.detected ? "DETECTED" : "NO SIGNAL")
+        : (mfskSynchronized ? "SYNC LOCKED" : "WAITING FOR PREAMBLE"));
     attroff(style(signalPair, A_BOLD));
-    mvprintw(5, 23, "Mark/space power %.6f / %.6f",
-             current.signal.markPower, current.signal.spacePower);
+    if (rttyMode) {
+        mvprintw(5, 23, "Mark/space power %.6f / %.6f",
+                 current.signal.markPower, current.signal.spacePower);
+    } else {
+        mvaddstr(5, 23, "16 tones; soft-noise resistant FEC");
+    }
     const short tonePair =
         current.signal.tone == rtty::modems::rtty::Tone::Mark
         ? kPairActive
         : (current.signal.tone == rtty::modems::rtty::Tone::Space
             ? kPairInfo : kPairWarning);
     attron(style(tonePair, A_BOLD));
-    mvprintw(6, 11, "%s", tone);
+    mvprintw(6, 11, "%s", rttyMode ? tone : "Varicode + Viterbi FEC");
     attroff(style(tonePair, A_BOLD));
 
     mvhline(7, 0, ACS_HLINE, columns);
@@ -493,9 +548,11 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
     mvhline(rows - 3, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
-    mvaddnstr(rows - 2, 2,
-              "F2 RX F3 Clear F4 Input F5 Baud F6 Rev F7/8 Tune "
-              "F9 Copy F10 Quit F12 Mode",
+    const std::string controls = rttyMode
+        ? "F2 RX F3 Clear F4 Input F5 Baud F6 Rev F7/8 Tune "
+          "F9 Copy F10 Quit F12 Mode"
+        : "F2 RX F3 Clear F4 Input F7/8 Tune F9 Copy F10 Quit F12 Mode";
+    mvaddnstr(rows - 2, 2, controls.c_str(),
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
@@ -560,27 +617,15 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    rtty::modems::rtty::RttyReceiveModem decoder(
-        kSampleRate, options.baudRate,
-        options.centerFrequency - options.shift / 2.0, options.shift,
-        options.reversePolarity);
     SharedState shared;
-    decoder.setTextCallback([&shared](char character) {
-        std::lock_guard<std::mutex> lock(shared.mutex);
-        shared.decodedText.push_back(character);
-        constexpr std::size_t maximumTextLength = 8192;
-        if (shared.decodedText.size() > maximumTextLength) {
-            shared.decodedText.erase(
-                0, shared.decodedText.size() - maximumTextLength);
-        }
-    });
-    decoder.setSignalCallback(
-        [&shared](const rtty::modems::rtty::SignalStatus& signal) {
-            std::lock_guard<std::mutex> lock(shared.mutex);
-            shared.signal = signal;
-        });
-
-    rtty::AudioCapture capture(decoder, kSampleRate);
+    int selectedModem = 0;
+    bool reversePolarity = options.reversePolarity;
+    double rttyBaudRate = options.baudRate;
+    auto decoder = createReceiveModem(
+        selectedModem, options, options.centerFrequency,
+        rttyBaudRate, reversePolarity, shared);
+    auto capture = std::make_unique<rtty::AudioCapture>(
+        *decoder, kSampleRate);
     initscr();
     cbreak();
     noecho();
@@ -589,10 +634,8 @@ int main(int argc, char** argv) {
     curs_set(0);
     timeout(100);
 
-    capture.start(selectedDevice);
+    capture->start(selectedDevice);
     bool quit = false;
-    int selectedModem = 0;
-    bool reversePolarity = options.reversePolarity;
     double centerFrequency = options.centerFrequency;
     const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
     std::size_t baudPosition = 0;
@@ -605,17 +648,17 @@ int main(int argc, char** argv) {
 
     const auto adjustCenter = [&](double offset) {
         const double adjustedCenter = centerFrequency + offset;
-        const double lowerTone = adjustedCenter - options.shift / 2.0;
-        const double upperTone = adjustedCenter + options.shift / 2.0;
+        const double halfSpan = selectedModem == 0
+            ? options.shift / 2.0
+            : 7.5 * rtty::modems::mfsk16::kToneSpacing;
+        const double lowerTone = adjustedCenter - halfSpan;
+        const double upperTone = adjustedCenter + halfSpan;
         std::lock_guard<std::mutex> lock(shared.mutex);
         if (lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
             shared.message = "Center adjustment would put a tone out of range";
             return;
         }
-        if (!decoder.setToneFrequencies(lowerTone, upperTone)) {
-            shared.message = "Could not apply center frequency";
-            return;
-        }
+        decoder->setCenterFrequency(adjustedCenter);
         centerFrequency = adjustedCenter;
         std::ostringstream message;
         message << "Audio center set to " << centerFrequency << " Hz";
@@ -623,17 +666,28 @@ int main(int argc, char** argv) {
     };
 
     while (!quit) {
-        drawUi(shared, capture, selectedDevice, decoder.baudRate(),
-               centerFrequency, options.shift, reversePolarity,
-               colorsEnabled);
+        const bool rttyMode = selectedModem == 0;
+        const double baudRate = rttyMode
+            ? static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
+                  .baudRate()
+            : rtty::modems::mfsk16::kBaudRate;
+        const bool mfskSynchronized = !rttyMode
+            && static_cast<rtty::modems::mfsk16::ReceiveModem&>(*decoder)
+                   .synchronized();
+        drawUi(shared, *capture, selectedDevice, rttyMode,
+               mfskSynchronized, baudRate,
+               centerFrequency,
+               rttyMode ? options.shift
+                        : rtty::modems::mfsk16::kToneSpacing,
+               reversePolarity, colorsEnabled);
         const int key = getch();
         switch (key) {
         case KEY_F(10):
             quit = true;
             break;
         case KEY_F(2):
-            if (capture.requested()) {
-                capture.stop();
+            if (capture->requested()) {
+                capture->stop();
                 std::lock_guard<std::mutex> lock(shared.mutex);
                 shared.message = "Listening stopped";
             } else {
@@ -641,12 +695,12 @@ int main(int argc, char** argv) {
                     std::lock_guard<std::mutex> lock(shared.mutex);
                     shared.message = "Opening audio input...";
                 }
-                capture.start(selectedDevice);
+                capture->start(selectedDevice);
             }
             break;
         case KEY_F(4):
-            if (capture.requested()) {
-                capture.stop();
+            if (capture->requested()) {
+                capture->stop();
             }
             selectedDevice = chooseDevice(devices, selectedDevice);
             if (selectedDevice >= 0) {
@@ -655,8 +709,15 @@ int main(int argc, char** argv) {
             }
             break;
         case KEY_F(5):
-            baudPosition = (baudPosition + 1) % baudRates.size();
-            decoder.setBaudRate(baudRates[baudPosition]);
+            if (selectedModem == 0) {
+                baudPosition = (baudPosition + 1) % baudRates.size();
+                rttyBaudRate = baudRates[baudPosition];
+                static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
+                    .setBaudRate(rttyBaudRate);
+            } else {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = "MFSK16 uses its fixed 15.625 baud rate";
+            }
             break;
         case KEY_F(8):
             adjustCenter(10.0);
@@ -665,8 +726,14 @@ int main(int argc, char** argv) {
             adjustCenter(-10.0);
             break;
         case KEY_F(6):
-            reversePolarity = !reversePolarity;
-            decoder.setReversePolarity(reversePolarity);
+            if (selectedModem == 0) {
+                reversePolarity = !reversePolarity;
+                static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
+                    .setReversePolarity(reversePolarity);
+            } else {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = "Polarity reversal is not available for MFSK16";
+            }
             break;
         case KEY_F(3):
             {
@@ -692,11 +759,40 @@ int main(int argc, char** argv) {
         case KEY_F(12):
             {
                 const int selection =
-                    rtty::tui::chooseModem({"RTTY"}, selectedModem);
-                if (selection >= 0) {
+                    rtty::tui::chooseModem({"RTTY", "MFSK16"}, selectedModem);
+                if (selection >= 0 && selection != selectedModem) {
+                    if (selection == 1
+                            && (centerFrequency
+                                    - 7.5
+                                        * rtty::modems::mfsk16::kToneSpacing
+                                    <= 0.0
+                                || centerFrequency
+                                    + 7.5
+                                        * rtty::modems::mfsk16::kToneSpacing
+                                    >= kSampleRate / 2.0)) {
+                        std::lock_guard<std::mutex> lock(shared.mutex);
+                        shared.message =
+                            "MFSK16 tone range would exceed audio limits";
+                        break;
+                    }
+                    const bool wasListening = capture->requested();
+                    capture->stop();
+                    capture.reset();
+                    decoder.reset();
                     selectedModem = selection;
+                    decoder = createReceiveModem(
+                        selectedModem, options, centerFrequency,
+                        rttyBaudRate, reversePolarity, shared);
+                    capture = std::make_unique<rtty::AudioCapture>(
+                        *decoder, kSampleRate);
+                    if (wasListening) {
+                        capture->start(selectedDevice);
+                    }
                     std::lock_guard<std::mutex> lock(shared.mutex);
-                    shared.message = "RTTY modem selected";
+                    shared.signal = {};
+                    shared.message = selection == 0
+                        ? "RTTY modem selected"
+                        : "MFSK16 selected; waiting for tuning preamble";
                 }
             }
             break;
@@ -705,7 +801,9 @@ int main(int argc, char** argv) {
         }
     }
 
-    capture.stop();
+    capture->stop();
+    capture.reset();
+    decoder.reset();
     endwin();
     Pa_Terminate();
     return 0;

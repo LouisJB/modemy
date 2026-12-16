@@ -41,6 +41,7 @@ RttyReceiveModem::RttyReceiveModem(double sampleRate, double baudRate,
                                    double markFrequency, double shift,
                                    bool reversePolarity)
     : sampleRate_(sampleRate),
+      shift_(shift),
       windowSize_(static_cast<std::size_t>(std::round(sampleRate * 0.012))),
       hopSize_(static_cast<std::size_t>(std::round(sampleRate * 0.005))),
       window_(windowSize_),
@@ -118,6 +119,12 @@ void RttyReceiveModem::setBaudRate(double baudRate) {
     if (baudRate > 0.0) {
         baudRate_.store(baudRate, std::memory_order_relaxed);
     }
+}
+
+void RttyReceiveModem::setCenterFrequency(double centerFrequency) {
+    setToneFrequencies(
+        centerFrequency - shift_ / 2.0,
+        centerFrequency + shift_ / 2.0);
 }
 
 bool RttyReceiveModem::setToneFrequencies(double markFrequency,
