@@ -16,6 +16,7 @@ constexpr double kPreambleTolerance = 0.22;
 constexpr double kMinimumMagnitude = 1.0e-5;
 constexpr double kTimingSearchFraction = 0.12;
 constexpr double kPreambleBoundarySearchFraction = 0.20;
+constexpr std::size_t kMaxMissingPreambleSymbols = 2;
 
 double wrapTone(double tone) {
     while (tone < 0.0) {
@@ -125,41 +126,58 @@ void ReceiveModem::searchPreamble() {
         return;
     }
 
-    const std::uint64_t symbolSpan = static_cast<std::uint64_t>(
-        std::ceil(kHeaderSymbols * symbolPeriodNominal_));
+    const std::uint64_t minimumSymbolSpan = static_cast<std::uint64_t>(
+        std::ceil((kHeaderSymbols - kMaxMissingPreambleSymbols)
+                  * symbolPeriodNominal_));
     const std::uint64_t scanStep = std::max<std::uint64_t>(
         1, static_cast<std::uint64_t>(std::llround(
                symbolPeriodNominal_ / 16.0)));
-    while (nextSearchStart_ + symbolSpan <= totalSamples_) {
-        for (const bool reverse : {false, true}) {
-            double coarseOffset = 0.0;
-            double coarseScore = 0.0;
-            if (scorePreamble(static_cast<double>(nextSearchStart_),
-                              symbolPeriodNominal_, reverse,
-                              coarseOffset, coarseScore)
-                    && coarseScore <= kToneSpacing * kPreambleTolerance) {
-                double refinedStart = 0.0;
-                double refinedPeriod = 0.0;
-                double refinedOffset = 0.0;
-                double refinedScore = 0.0;
-                if (estimatePreambleTiming(nextSearchStart_, refinedStart,
-                                           refinedPeriod)
-                        && scorePreamble(refinedStart, refinedPeriod,
-                                         reverse, refinedOffset, refinedScore)
-                        && refinedScore
+    while (nextSearchStart_ + minimumSymbolSpan <= totalSamples_) {
+        for (std::size_t missingSymbols = 0;
+             missingSymbols <= kMaxMissingPreambleSymbols;
+             ++missingSymbols) {
+            const std::size_t symbolCount =
+                kHeaderSymbols - missingSymbols;
+            const std::uint64_t symbolSpan = static_cast<std::uint64_t>(
+                std::ceil(symbolCount * symbolPeriodNominal_));
+            if (nextSearchStart_ + symbolSpan > totalSamples_) {
+                continue;
+            }
+            for (const bool reverse : {false, true}) {
+                double coarseOffset = 0.0;
+                double coarseScore = 0.0;
+                if (scorePreamble(
+                            static_cast<double>(nextSearchStart_),
+                            symbolPeriodNominal_, reverse, missingSymbols,
+                            symbolCount, coarseOffset, coarseScore)
+                        && coarseScore
                             <= kToneSpacing * kPreambleTolerance) {
-                    frequencyOffset_ = refinedOffset;
-                    symbolPeriod_ = refinedPeriod;
-                    nextSymbolStart_ =
-                        refinedStart + kHeaderSymbols * symbolPeriod_;
-                    previousTone_ = kHeaderTones.back();
-                    reverse_ = reverse;
-                    varicodeBuffer_.clear();
-                    pendingCarriageReturn_ = false;
-                    suppressNextCarriageReturn_ = false;
-                    lowSignalSamples_ = 0;
-                    synchronized_.store(true);
-                    return;
+                    double refinedStart = 0.0;
+                    double refinedPeriod = 0.0;
+                    double refinedOffset = 0.0;
+                    double refinedScore = 0.0;
+                    if (estimatePreambleTiming(
+                                nextSearchStart_, symbolCount,
+                                refinedStart, refinedPeriod)
+                            && scorePreamble(
+                                refinedStart, refinedPeriod, reverse,
+                                missingSymbols, symbolCount,
+                                refinedOffset, refinedScore)
+                            && refinedScore
+                                <= kToneSpacing * kPreambleTolerance) {
+                        frequencyOffset_ = refinedOffset;
+                        symbolPeriod_ = refinedPeriod;
+                        nextSymbolStart_ =
+                            refinedStart + symbolCount * symbolPeriod_;
+                        previousTone_ = kHeaderTones.back();
+                        reverse_ = reverse;
+                        varicodeBuffer_.clear();
+                        pendingCarriageReturn_ = false;
+                        suppressNextCarriageReturn_ = false;
+                        lowSignalSamples_ = 0;
+                        synchronized_.store(true);
+                        return;
+                    }
                 }
             }
         }
@@ -168,15 +186,15 @@ void ReceiveModem::searchPreamble() {
 }
 
 bool ReceiveModem::estimatePreambleTiming(
-        std::uint64_t start, double& refinedStart,
+        std::uint64_t start, std::size_t symbolCount, double& refinedStart,
         double& refinedPeriod) const {
-    constexpr std::size_t kBoundaryCount = kHeaderSymbols - 1;
-    std::array<double, kBoundaryCount> boundaries{};
+    const std::size_t boundaryCount = symbolCount - 1;
+    std::array<double, kHeaderSymbols - 1> boundaries{};
     const std::int64_t radius = static_cast<std::int64_t>(std::llround(
         symbolPeriodNominal_ * kPreambleBoundarySearchFraction));
 
     for (std::size_t boundaryIndex = 0;
-         boundaryIndex < kBoundaryCount; ++boundaryIndex) {
+         boundaryIndex < boundaryCount; ++boundaryIndex) {
         const std::size_t symbol = boundaryIndex + 1;
         const std::int64_t expected = static_cast<std::int64_t>(
             std::llround(static_cast<double>(start)
@@ -209,14 +227,14 @@ bool ReceiveModem::estimatePreambleTiming(
     double sumBoundary = 0.0;
     double sumIndexSquared = 0.0;
     double sumIndexBoundary = 0.0;
-    for (std::size_t index = 0; index < boundaries.size(); ++index) {
+    for (std::size_t index = 0; index < boundaryCount; ++index) {
         const double symbol = static_cast<double>(index + 1);
         sumIndex += symbol;
         sumBoundary += boundaries[index];
         sumIndexSquared += symbol * symbol;
         sumIndexBoundary += symbol * boundaries[index];
     }
-    const double count = static_cast<double>(boundaries.size());
+    const double count = static_cast<double>(boundaryCount);
     const double denominator =
         count * sumIndexSquared - sumIndex * sumIndex;
     refinedPeriod =
@@ -224,7 +242,7 @@ bool ReceiveModem::estimatePreambleTiming(
     refinedStart = (sumBoundary - refinedPeriod * sumIndex) / count;
 
     double residualPower = 0.0;
-    for (std::size_t index = 0; index < boundaries.size(); ++index) {
+    for (std::size_t index = 0; index < boundaryCount; ++index) {
         const double predicted =
             refinedStart + (index + 1) * refinedPeriod;
         const double residual = boundaries[index] - predicted;
@@ -237,11 +255,13 @@ bool ReceiveModem::estimatePreambleTiming(
 }
 
 bool ReceiveModem::scorePreamble(double start, double period, bool reverse,
+                                std::size_t firstHeaderSymbol,
+                                std::size_t symbolCount,
                                 double& frequencyOffset,
                                 double& score) const {
     std::array<double, kHeaderSymbols> residuals{};
     double residualSum = 0.0;
-    for (std::size_t symbol = 0; symbol < kHeaderSymbols; ++symbol) {
+    for (std::size_t symbol = 0; symbol < symbolCount; ++symbol) {
         double frequency = 0.0;
         double magnitude = 0.0;
         const double symbolStart = start + symbol * period;
@@ -249,22 +269,23 @@ bool ReceiveModem::scorePreamble(double start, double period, bool reverse,
                 || magnitude < kMinimumMagnitude) {
             return false;
         }
+        const unsigned int headerTone =
+            kHeaderTones[firstHeaderSymbol + symbol];
         const unsigned int expectedTone = reverse
-            ? kToneCount - 1U - kHeaderTones[symbol]
-            : kHeaderTones[symbol];
+            ? kToneCount - 1U - headerTone : headerTone;
         const double expected =
             (static_cast<double>(expectedTone) - 8.5) * kToneSpacing;
         residuals[symbol] = frequency - expected;
         residualSum += residuals[symbol];
     }
 
-    frequencyOffset = residualSum / kHeaderSymbols;
+    frequencyOffset = residualSum / symbolCount;
     double errorPower = 0.0;
     for (const double residual : residuals) {
         const double error = residual - frequencyOffset;
         errorPower += error * error;
     }
-    score = std::sqrt(errorPower / kHeaderSymbols);
+    score = std::sqrt(errorPower / symbolCount);
     return true;
 }
 

@@ -88,7 +88,7 @@ void appendCharacter(std::vector<unsigned int>& tones,
 std::vector<float> makeFldigiStyleSignal(
         const std::string& text, double centerFrequency,
         double clockScale = 1.0, std::size_t leadingSilence = 1379,
-        bool reverse = false) {
+        bool reverse = false, std::size_t missingHeaderSymbols = 0) {
     using namespace rtty::modems::dominoex;
     std::vector<unsigned int> tones(kHeaderTones.begin(), kHeaderTones.end());
     unsigned int previousTone = kHeaderTones.back();
@@ -123,12 +123,17 @@ std::vector<float> makeFldigiStyleSignal(
             }
         }
     }
+    const std::size_t clippedSamples = static_cast<std::size_t>(
+        std::llround(missingHeaderSymbols * period));
+    std::fill_n(samples.begin() + static_cast<std::ptrdiff_t>(leadingSilence),
+                clippedSamples, 0.0F);
     return samples;
 }
 
 bool testReceiveSignal(const rtty::ModemDescriptor& modem,
                        const std::string& expected, double clockScale,
-                       double tuningOffset, bool reverse = false) {
+                       double tuningOffset, bool reverse = false,
+                       std::size_t missingHeaderSymbols = 0) {
     auto receiver = rtty::createReceiveModem(
         modem, {kSampleRate, modem.fixedBaudRate,
                 kCenterFrequency, 0.0, false});
@@ -138,7 +143,8 @@ bool testReceiveSignal(const rtty::ModemDescriptor& modem,
     });
 
     const auto signal = makeFldigiStyleSignal(
-        expected, kCenterFrequency + tuningOffset, clockScale, 1379, reverse);
+        expected, kCenterFrequency + tuningOffset, clockScale, 1379, reverse,
+        missingHeaderSymbols);
     for (std::size_t offset = 0; offset < signal.size(); offset += 257) {
         const std::size_t count = std::min<std::size_t>(
             257, signal.size() - offset);
@@ -180,6 +186,51 @@ bool testSilenceDoesNotLock(const rtty::ModemDescriptor& modem) {
             || static_cast<rtty::modems::dominoex::ReceiveModem&>(*receiver)
                    .synchronized()) {
         std::cerr << "DominoEX receiver decoded or locked on silence\n";
+        return false;
+    }
+    return true;
+}
+
+bool testNoiseBeforeSignal(const rtty::ModemDescriptor& modem) {
+    using Receiver = rtty::modems::dominoex::ReceiveModem;
+    auto receiver = rtty::createReceiveModem(
+        modem, {kSampleRate, modem.fixedBaudRate,
+                kCenterFrequency, 0.0, false});
+    std::string decoded;
+    receiver->setTextCallback([&decoded](char character) {
+        decoded.push_back(character);
+    });
+
+    std::vector<float> noise(static_cast<std::size_t>(kSampleRate * 5.0));
+    std::uint32_t state = 0x12345678U;
+    for (float& sample : noise) {
+        state = state * 1664525U + 1013904223U;
+        const auto value = static_cast<std::int32_t>(state >> 8U)
+            - 0x800000;
+        sample = static_cast<float>(value / 8388608.0 * 0.1);
+    }
+    for (std::size_t offset = 0; offset < noise.size(); offset += 257) {
+        const std::size_t count = std::min<std::size_t>(
+            257, noise.size() - offset);
+        receiver->process(noise.data() + offset, count);
+    }
+    if (static_cast<Receiver&>(*receiver).synchronized()) {
+        std::cerr << "DominoEX receiver locked on noise\n";
+        return false;
+    }
+
+    const std::string expected = "Fresh transmission after noise";
+    const auto signal = makeFldigiStyleSignal(
+        expected, kCenterFrequency, 1.0, 1379);
+    for (std::size_t offset = 0; offset < signal.size(); offset += 257) {
+        const std::size_t count = std::min<std::size_t>(
+            257, signal.size() - offset);
+        receiver->process(signal.data() + offset, count);
+    }
+    if (!static_cast<Receiver&>(*receiver).synchronized()
+            || decoded != expected) {
+        std::cerr << "DominoEX receiver failed to acquire after noise; got \""
+                  << decoded << "\"\n";
         return false;
     }
     return true;
@@ -260,11 +311,18 @@ int main() {
     }
     if (!testVaricode() || modem == nullptr
             || !testSilenceDoesNotLock(*modem)
+            || !testNoiseBeforeSignal(*modem)
             || !testReceiveSignal(*modem, "e t", 1.005, 2.0)
             || !testReceiveSignal(*modem, "DominoEX 11\nRX/TX test!",
                                   0.995, -3.0)
             || !testReceiveSignal(*modem, "Reverse tone order test", 1.0,
                                   1.5, true)
+            || !testReceiveSignal(
+                *modem, "Acquisition after one clipped symbol", 1.0, 0.0,
+                false, 1)
+            || !testReceiveSignal(
+                *modem, "Acquisition after clipped startup", 1.0, 0.0,
+                false, 2)
             || !testApplicationRoundTrip(
                 *modem, "DominoEX11: Aa Zz 0123!?.,\n")
             || !testApplicationRoundTrip(*modem, printableAscii)) {

@@ -127,7 +127,8 @@ coverage; external fldigi interoperability still needs testing.
 DominoEX11 uses fldigi-compatible 18-tone IFK+ frequency-step modulation at
 11025/1024 symbols per second, with matching tone spacing and DominoEX
 Varicode. The receiver automatically acquires normal or reversed tone order
-from the startup sequence and tracks symbol timing from tone transitions.
+from the startup sequence, tolerates up to two clipped initial header symbols,
+and tracks symbol timing from tone transitions.
 DominoEX FEC is not implemented; leave fldigi's optional FEC setting off. It
 has synthetic and application-loopback coverage; external fldigi audio testing
 is still needed.

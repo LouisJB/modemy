@@ -23,9 +23,12 @@ public:
 private:
     void processSample(float sample);
     void searchPreamble();
-    bool estimatePreambleTiming(std::uint64_t start, double& refinedStart,
+    bool estimatePreambleTiming(std::uint64_t start, std::size_t symbolCount,
+                                double& refinedStart,
                                 double& refinedPeriod) const;
     bool scorePreamble(double start, double period, bool reverse,
+                       std::size_t firstHeaderSymbol,
+                       std::size_t symbolCount,
                        double& frequencyOffset, double& score) const;
     bool meanFrequency(double start, double period, double& frequency,
                        double& magnitude) const;
