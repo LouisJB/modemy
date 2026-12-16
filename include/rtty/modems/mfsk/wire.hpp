@@ -9,10 +9,15 @@
 #include <string_view>
 #include <vector>
 
-namespace rtty::modems::mfsk16 {
+namespace rtty::modems::mfsk {
 
-inline constexpr double kBaudRate = 15.625;
-inline constexpr double kToneSpacing = 15.625;
+struct Parameters {
+    double baudRate;
+    double toneSpacing;
+};
+
+inline constexpr Parameters kMfsk16Parameters{15.625, 15.625};
+inline constexpr Parameters kMfsk32Parameters{31.25, 31.25};
 inline constexpr std::size_t kToneCount = 16;
 inline constexpr unsigned int kInterleaverDepth = 10;
 inline constexpr std::size_t kPreambleSymbols = 18;
@@ -242,4 +247,4 @@ private:
     std::deque<std::array<std::uint8_t, 64>> history_;
 };
 
-}  // namespace rtty::modems::mfsk16
+}  // namespace rtty::modems::mfsk

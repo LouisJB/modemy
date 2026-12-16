@@ -1,7 +1,7 @@
 #pragma once
 
 #include "rtty/modem.hpp"
-#include "rtty/modems/mfsk16/wire.hpp"
+#include "rtty/modems/mfsk/wire.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -9,11 +9,12 @@
 #include <string>
 #include <vector>
 
-namespace rtty::modems::mfsk16 {
+namespace rtty::modems::mfsk {
 
 class ReceiveModem : public ::rtty::ReceiveModem {
 public:
-    ReceiveModem(double sampleRate, double centerFrequency);
+    ReceiveModem(double sampleRate, double centerFrequency,
+                 Parameters parameters);
 
     void process(const float* samples, std::size_t count) override;
     void reset() override;
@@ -30,6 +31,7 @@ private:
 
     double sampleRate_;
     std::atomic<double> centerFrequency_;
+    Parameters parameters_;
     std::size_t symbolSamples_;
     std::size_t scanStep_;
     std::vector<float> samples_;
@@ -47,4 +49,4 @@ private:
     TextCallback textCallback_;
 };
 
-}  // namespace rtty::modems::mfsk16
+}  // namespace rtty::modems::mfsk

@@ -1,10 +1,10 @@
-#include "rtty/modems/mfsk16/transmit.hpp"
+#include "rtty/modems/mfsk/transmit.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <string_view>
 
-namespace rtty::modems::mfsk16 {
+namespace rtty::modems::mfsk {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -12,8 +12,10 @@ constexpr std::size_t kMaximumQueuedTones = 65536;
 
 }  // namespace
 
-TransmitModem::TransmitModem(double sampleRate, double centerFrequency)
-    : sampleRate_(sampleRate), centerFrequency_(centerFrequency) {
+TransmitModem::TransmitModem(double sampleRate, double centerFrequency,
+                             Parameters parameters)
+    : sampleRate_(sampleRate), centerFrequency_(centerFrequency),
+      parameters_(parameters) {
     tones_.insert(tones_.end(), kPreambleSymbols, 0);
     encodeCode(kCarriageReturnCode);
     encodeCode(kStartTextCode);
@@ -23,7 +25,7 @@ TransmitModem::TransmitModem(double sampleRate, double centerFrequency)
 bool TransmitModem::enqueueCharacter(char character, std::string& error) {
     std::string_view code;
     if (!varicode(character, code)) {
-        error = "Character is not available in MFSK16 varicode";
+        error = "Character is not available in MFSK varicode";
         return false;
     }
 
@@ -154,9 +156,9 @@ void TransmitModem::encodeIdle() {
 void TransmitModem::renderTone(float* samples, std::size_t count,
                                unsigned int tone) {
     const double lowestTone = centerFrequency_
-        - 7.5 * kToneSpacing;
+        - 7.5 * parameters_.toneSpacing;
     const double frequency = lowestTone
-        + static_cast<double>(tone) * kToneSpacing;
+        + static_cast<double>(tone) * parameters_.toneSpacing;
     const double phaseStep = 2.0 * kPi * frequency / sampleRate_;
     for (std::size_t i = 0; i < count; ++i) {
         samples[i] = static_cast<float>(std::sin(phase_));
@@ -169,11 +171,11 @@ void TransmitModem::renderTone(float* samples, std::size_t count,
 
 std::size_t TransmitModem::samplesForSymbol() {
     const auto before = static_cast<std::uint64_t>(
-        std::llround(totalSymbols_ * sampleRate_ / kBaudRate));
+        std::llround(totalSymbols_ * sampleRate_ / parameters_.baudRate));
     totalSymbols_ += 1.0;
     const auto after = static_cast<std::uint64_t>(
-        std::llround(totalSymbols_ * sampleRate_ / kBaudRate));
+        std::llround(totalSymbols_ * sampleRate_ / parameters_.baudRate));
     return static_cast<std::size_t>(after - before);
 }
 
-}  // namespace rtty::modems::mfsk16
+}  // namespace rtty::modems::mfsk

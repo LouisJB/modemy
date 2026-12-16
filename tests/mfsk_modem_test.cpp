@@ -1,5 +1,6 @@
-#include "rtty/modems/mfsk16/receive.hpp"
-#include "rtty/modems/mfsk16/transmit.hpp"
+#include "rtty/modem_catalog.hpp"
+#include "rtty/modems/mfsk/receive.hpp"
+#include "rtty/modems/mfsk/transmit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,9 +20,9 @@ bool testGrayCode() {
     };
     for (unsigned int value = 0; value < 16; ++value) {
         const unsigned int tone =
-            rtty::modems::mfsk16::mfskToneFromSymbol(value);
+            rtty::modems::mfsk::mfskToneFromSymbol(value);
         if (tone != fldigiToneMap[value]
-                || rtty::modems::mfsk16::mfskSymbolFromTone(tone) != value) {
+                || rtty::modems::mfsk::mfskSymbolFromTone(tone) != value) {
             std::cerr << "MFSK16 tone mapping differs from fldigi\n";
             return false;
         }
@@ -30,8 +31,8 @@ bool testGrayCode() {
 }
 
 bool testInterleaver() {
-    rtty::modems::mfsk16::DiagonalInterleaver tx(false);
-    rtty::modems::mfsk16::DiagonalInterleaver rx(true);
+    rtty::modems::mfsk::DiagonalInterleaver tx(false);
+    rtty::modems::mfsk::DiagonalInterleaver rx(true);
     std::vector<unsigned int> source;
     std::vector<unsigned int> encoded;
     for (unsigned int i = 0; i < 80; ++i) {
@@ -54,13 +55,13 @@ bool testInterleaver() {
 bool testFecRoundTrip() {
     std::vector<unsigned int> source;
     std::vector<unsigned int> decoded;
-    rtty::modems::mfsk16::ViterbiDecoder decoder;
+    rtty::modems::mfsk::ViterbiDecoder decoder;
     std::uint8_t encoderState = 0;
     for (unsigned int i = 0; i < 160; ++i) {
         const unsigned int bit = (i * 13U + i / 3U) & 1U;
         source.push_back(bit);
         const auto coded =
-            rtty::modems::mfsk16::convolutionalBits(encoderState, bit);
+            rtty::modems::mfsk::convolutionalBits(encoderState, bit);
         unsigned int recovered = 0;
         if (decoder.process(coded[0], coded[1], recovered)) {
             decoded.push_back(recovered);
@@ -81,7 +82,7 @@ bool testFldigiFecVector() {
     std::vector<unsigned int> encoded;
     for (const unsigned int bit : {1U, 0U, 0U, 0U, 0U, 0U, 0U}) {
         const auto pair =
-            rtty::modems::mfsk16::convolutionalBits(encoderState, bit);
+            rtty::modems::mfsk::convolutionalBits(encoderState, bit);
         encoded.insert(encoded.end(), pair.begin(), pair.end());
     }
     const std::vector<unsigned int> expected = {
@@ -95,7 +96,7 @@ bool testFldigiFecVector() {
 }
 
 bool testCodedBitPipeline() {
-    using namespace rtty::modems::mfsk16;
+    using namespace rtty::modems::mfsk;
     std::vector<unsigned int> sourceBits;
     std::vector<unsigned int> codedBits;
     std::uint8_t encoderState = 0;
@@ -152,49 +153,51 @@ bool testCodedBitPipeline() {
     return true;
 }
 
-bool testAudioRoundTrip() {
-    rtty::modems::mfsk16::TransmitModem transmitter(
-        kSampleRate, kCenterFrequency);
-    rtty::modems::mfsk16::ReceiveModem receiver(
-        kSampleRate, kCenterFrequency + 2.0);
+bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
+                        const std::string& expected) {
+    const rtty::ModemSettings settings{
+        kSampleRate, 45.45, kCenterFrequency, 170.0, false
+    };
+    auto transmitter = rtty::createTransmitModem(modem, settings);
+    auto receiver = rtty::createReceiveModem(
+        modem, {kSampleRate, 45.45, kCenterFrequency + 2.0, 170.0, false});
     std::string decoded;
-    receiver.setTextCallback([&decoded](char character) {
+    receiver->setTextCallback([&decoded](char character) {
         decoded.push_back(character);
     });
     const std::vector<float> leadingSilence(1537, 0.0F);
-    receiver.process(leadingSilence.data(), leadingSilence.size());
+    receiver->process(leadingSilence.data(), leadingSilence.size());
 
-    const std::string expected = "CQ test 123, MFSK16!\n";
     for (const char character : expected) {
         std::string error;
-        if (!transmitter.enqueueCharacter(character, error)) {
-            std::cerr << "MFSK16 encoder rejected text: " << error << '\n';
+        if (!transmitter->enqueueCharacter(character, error)) {
+            std::cerr << "MFSK encoder rejected text: " << error << '\n';
             return false;
         }
     }
-    transmitter.finishAfterQueue();
+    transmitter->finishAfterQueue();
 
     std::vector<float> buffer(512);
     bool finished = false;
     std::size_t generatedSamples = 0;
     while (!finished && generatedSamples < 1000000) {
-        finished = transmitter.render(buffer.data(), buffer.size());
-        receiver.process(buffer.data(), buffer.size());
+        finished = transmitter->render(buffer.data(), buffer.size());
+        receiver->process(buffer.data(), buffer.size());
         generatedSamples += buffer.size();
     }
     if (!finished) {
-        std::cerr << "MFSK16 transmitter did not finish its queue\n";
+        std::cerr << "MFSK transmitter did not finish its queue\n";
         return false;
     }
     if (decoded != expected) {
-        std::cerr << "MFSK16 audio round-trip expected \"" << expected
+        std::cerr << "MFSK audio round-trip expected \"" << expected
                   << "\", got \"" << decoded << "\"\n";
         return false;
     }
     const std::vector<float> idleSilence(480000, 0.0F);
-    receiver.process(idleSilence.data(), idleSilence.size());
+    receiver->process(idleSilence.data(), idleSilence.size());
     if (decoded != expected) {
-        std::cerr << "MFSK16 receiver decoded silence during idle\n";
+        std::cerr << "MFSK receiver decoded silence during idle\n";
         return false;
     }
     return true;
@@ -203,9 +206,20 @@ bool testAudioRoundTrip() {
 }  // namespace
 
 int main() {
+    const auto& modems = rtty::modemCatalog();
+    const auto mfsk16 = std::find_if(
+        modems.begin(), modems.end(), [](const rtty::ModemDescriptor& modem) {
+            return modem.name == "MFSK16";
+        });
+    const auto mfsk32 = std::find_if(
+        modems.begin(), modems.end(), [](const rtty::ModemDescriptor& modem) {
+            return modem.name == "MFSK32";
+        });
     if (!testGrayCode() || !testInterleaver() || !testFecRoundTrip()
             || !testFldigiFecVector() || !testCodedBitPipeline()
-            || !testAudioRoundTrip()) {
+            || mfsk16 == modems.end() || mfsk32 == modems.end()
+            || !testAudioRoundTrip(*mfsk16, "CQ test 123, MFSK16!\n")
+            || !testAudioRoundTrip(*mfsk32, "CQ test 123, MFSK32!\n")) {
         return 1;
     }
     return 0;

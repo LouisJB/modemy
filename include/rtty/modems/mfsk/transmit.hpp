@@ -1,7 +1,7 @@
 #pragma once
 
 #include "rtty/modem.hpp"
-#include "rtty/modems/mfsk16/wire.hpp"
+#include "rtty/modems/mfsk/wire.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -9,11 +9,12 @@
 #include <mutex>
 #include <string>
 
-namespace rtty::modems::mfsk16 {
+namespace rtty::modems::mfsk {
 
 class TransmitModem : public ::rtty::TransmitModem {
 public:
-    explicit TransmitModem(double sampleRate, double centerFrequency);
+    TransmitModem(double sampleRate, double centerFrequency,
+                  Parameters parameters);
 
     bool enqueueCharacter(char character, std::string& error) override;
     void finishAfterQueue() override;
@@ -29,6 +30,7 @@ private:
 
     double sampleRate_;
     double centerFrequency_;
+    Parameters parameters_;
     double phase_ = 0.0;
     std::uint8_t encoderState_ = 0;
     unsigned int pendingBits_ = 0;
@@ -45,4 +47,4 @@ private:
     double totalSymbols_ = 0.0;
 };
 
-}  // namespace rtty::modems::mfsk16
+}  // namespace rtty::modems::mfsk

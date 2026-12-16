@@ -1,0 +1,45 @@
+#pragma once
+
+#include "rtty/modem.hpp"
+#include "rtty/modems/mfsk/wire.hpp"
+
+#include <array>
+#include <memory>
+#include <string_view>
+
+namespace rtty {
+
+enum class ModemFamily {
+    Rtty,
+    Mfsk
+};
+
+struct ModemDescriptor {
+    std::string_view name;
+    std::string_view receiveTitle;
+    std::string_view transmitTitle;
+    std::string_view signalDescription;
+    std::string_view detectorDescription;
+    ModemFamily family;
+    bool adjustableBaud;
+    bool adjustablePolarity;
+    double fixedBaudRate;
+    double fixedToneSpacing;
+};
+
+struct ModemSettings {
+    double sampleRate;
+    double baudRate;
+    double centerFrequency;
+    double shift;
+    bool reversePolarity;
+};
+
+const std::array<ModemDescriptor, 3>& modemCatalog();
+double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
+std::unique_ptr<ReceiveModem> createReceiveModem(
+    const ModemDescriptor& modem, const ModemSettings& settings);
+std::unique_ptr<TransmitModem> createTransmitModem(
+    const ModemDescriptor& modem, const ModemSettings& settings);
+
+}  // namespace rtty

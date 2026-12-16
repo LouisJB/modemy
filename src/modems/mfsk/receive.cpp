@@ -1,4 +1,4 @@
-#include "rtty/modems/mfsk16/receive.hpp"
+#include "rtty/modems/mfsk/receive.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +6,7 @@
 #include <string_view>
 #include <utility>
 
-namespace rtty::modems::mfsk16 {
+namespace rtty::modems::mfsk {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -47,11 +47,13 @@ bool decodeVaricode(std::string_view bits, char& character) {
 
 }  // namespace
 
-ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency)
+ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency,
+                           Parameters parameters)
     : sampleRate_(sampleRate),
       centerFrequency_(centerFrequency),
+      parameters_(parameters),
       symbolSamples_(static_cast<std::size_t>(
-          std::llround(sampleRate / kBaudRate))),
+          std::llround(sampleRate / parameters.baudRate))),
       scanStep_(std::max<std::size_t>(1, symbolSamples_ / 4)) {}
 
 void ReceiveModem::process(const float* samples, std::size_t count) {
@@ -123,7 +125,7 @@ void ReceiveModem::reset() {
 
 void ReceiveModem::setCenterFrequency(double centerFrequency) {
     if (std::isfinite(centerFrequency)
-            && centerFrequency > 8.0 * kToneSpacing) {
+            && centerFrequency > 8.0 * parameters_.toneSpacing) {
         centerFrequency_.store(centerFrequency);
     }
 }
@@ -140,10 +142,10 @@ std::array<double, kToneCount> ReceiveModem::analyze(
         std::uint64_t start) const {
     std::array<double, kToneCount> powers{};
     const double lowestTone = centerFrequency_.load()
-        - 7.5 * kToneSpacing;
+        - 7.5 * parameters_.toneSpacing;
     for (std::size_t tone = 0; tone < kToneCount; ++tone) {
         const double frequency = lowestTone
-            + static_cast<double>(tone) * kToneSpacing;
+            + static_cast<double>(tone) * parameters_.toneSpacing;
         const double coefficient = 2.0 * std::cos(
             2.0 * kPi * frequency / sampleRate_);
         double previous = 0.0;
@@ -260,4 +262,4 @@ void ReceiveModem::pruneSamples() {
     samplesBase_ += discard;
 }
 
-}  // namespace rtty::modems::mfsk16
+}  // namespace rtty::modems::mfsk

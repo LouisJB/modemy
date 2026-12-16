@@ -76,7 +76,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
-- `F12`: Select RTTY or MFSK16
+- `F12`: Select RTTY, MFSK16, or MFSK32
 
 ## Transmitter controls
 
@@ -90,27 +90,31 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
-- `F12`: Select RTTY or MFSK16 (while stopped)
+- `F12`: Select RTTY, MFSK16, or MFSK32 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
-lowercase letters as uppercase. MFSK16 preserves printable ASCII case.
+lowercase letters as uppercase. MFSK16 and MFSK32 preserve printable ASCII case.
 Unsupported characters are reported rather than silently substituted.
 
 The TX output level defaults to 35% and is applied after modulation. 100% is
-full-scale audio and may clip depending on the output device. RTTY and MFSK16
-implement the same receive/transmit interfaces, independently of PortAudio.
-Their source and mode-specific coding live under `include/rtty/modems/` and
-`src/modems/`.
+full-scale audio and may clip depending on the output device. Each mode
+implements the shared receive/transmit interfaces, independently of
+PortAudio. Mode metadata and construction are centralized in the modem
+catalog; modem implementations and mode-specific coding live under
+`include/rtty/modems/` and `src/modems/`.
 
 MFSK16 uses 16 tones at 15.625 baud with 15.625 Hz tone spacing, Gray mapping,
 the MFSK varicode, a rate-1/2 constraint-length-7 convolutional code,
 10-stage diagonal interleaving, and soft-decision Viterbi decoding. Its baud
-rate and spacing are fixed by the mode. Tune the displayed center frequency
-to the middle of the 16-tone range. It uses fldigi's MFSK16 convolutional-code
-polynomials and text framing, with an 18-symbol lowest-tone preamble for
-acquisition. Reception acquires symbol timing from this preamble. F5 baud and
-F6 polarity controls apply only to RTTY.
+rate and spacing are fixed by the mode. MFSK32 uses the same protocol and
+coding at 31.25 baud with 31.25 Hz tone spacing. Tune the displayed center
+frequency to the middle of the 16-tone range. MFSK16 uses fldigi's
+convolutional-code polynomials and text framing, with an 18-symbol
+lowest-tone preamble for acquisition. Reception acquires symbol timing from
+this preamble. Both MFSK modes share the parameterized implementation; F5 baud
+and F6 polarity controls apply only to RTTY. MFSK32 has been verified with
+clean application loopback, but has not yet been cross-tested against fldigi.
 
 Set the initial TX level from the command line if desired:
 

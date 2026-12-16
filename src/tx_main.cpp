@@ -1,6 +1,5 @@
 #include "rtty/audio_playback.hpp"
-#include "rtty/modems/mfsk16/transmit.hpp"
-#include "rtty/modems/rtty/transmit.hpp"
+#include "rtty/modem_catalog.hpp"
 #include "rtty/modem_menu.hpp"
 
 #include <curses.h>
@@ -254,7 +253,8 @@ bool enqueueTextCharacter(rtty::TransmitModem& modem, char character,
 }
 
 void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
-            int selectedDevice, bool rttyMode, double baudRate,
+            int selectedDevice, const rtty::ModemDescriptor& modem,
+            double baudRate,
             double centerFrequency, double shift,
             bool reversePolarity, float outputLevel, bool colorsEnabled,
             const std::string& message) {
@@ -267,9 +267,7 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     };
 
     attron(style(kPairTitle, A_BOLD));
-    const std::string title = rttyMode
-        ? "RTTY TX  |  ITA2  |  audio only"
-        : "MFSK16 TX  |  16-FSK + FEC  |  audio only";
+    const std::string title(modem.transmitTitle);
     mvaddnstr(0, 2, title.c_str(), std::max(0, columns - 4));
     attroff(style(kPairTitle, A_BOLD));
 
@@ -294,6 +292,7 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(3, 11, "Baud");
     mvaddstr(3, 23, "Center");
+    const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
     mvaddstr(3, 36, rttyMode ? "Shift" : "Spacing");
     mvaddstr(3, 48, "Rev");
     mvaddstr(3, 57, "Out");
@@ -302,8 +301,8 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     mvprintw(3, 16, "%.2f", baudRate);
     mvprintw(3, 30, "%.0f", centerFrequency);
     mvprintw(3, 42, "%.0f", shift);
-    mvprintw(3, 52, "%s",
-             rttyMode ? (reversePolarity ? "On" : "Off") : "N/A");
+    mvprintw(3, 52, "%s", modem.adjustablePolarity
+        ? (reversePolarity ? "On" : "Off") : "N/A");
     attroff(style(kPairActive, A_BOLD));
     const short outputLevelPair = outputLevel >= 1.0F ? kPairError
         : (outputLevel >= 0.9F ? kPairWarning : kPairActive);
@@ -336,12 +335,12 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
 
     mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
-    mvaddnstr(rows - 3, 2,
-              rttyMode
-                  ? "F1/9 Level F2 Start/Abort F3 Clear F4 Dev F5 Baud "
-                    "F6 Rev F7/8 Tune F12 Mode"
-                  : "F1/9 Level F2 Start/Abort F3 Clear F4 Dev F7/8 Tune "
-                    "F12 Mode",
+    const std::string controls = std::string(
+        "F1/9 Level F2 Start/Abort F3 Clear F4 Dev ")
+        + (modem.adjustableBaud ? "F5 Baud " : "")
+        + (modem.adjustablePolarity ? "F6 Rev " : "")
+        + "F7/8 Tune F12 Mode";
+    mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
               "Ctrl+T Start Ctrl+R Finish queued text F10 Quit",
@@ -422,7 +421,8 @@ int main(int argc, char** argv) {
     std::unique_ptr<rtty::TransmitModem> encoder;
     std::string text;
     std::string message =
-        "Type a message; F12 selects RTTY or MFSK16";
+        "Type a message; F12 selects a modem";
+    const auto& modems = rtty::modemCatalog();
     double baudRate = options.baudRate;
     double centerFrequency = options.centerFrequency;
     bool reversePolarity = options.reversePolarity;
@@ -458,12 +458,13 @@ int main(int argc, char** argv) {
                 message = playback.error();
             }
         }
-        const bool rttyMode = selectedModem == 0;
+        const auto& modem = modems[static_cast<std::size_t>(selectedModem)];
+        const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
         const double activeBaudRate = rttyMode
-            ? baudRate : rtty::modems::mfsk16::kBaudRate;
+            ? baudRate : modem.fixedBaudRate;
         const double activeSpacing = rttyMode
-            ? options.shift : rtty::modems::mfsk16::kToneSpacing;
-        drawUi(text, playback, selectedDevice, rttyMode, activeBaudRate,
+            ? options.shift : modem.fixedToneSpacing;
+        drawUi(text, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeSpacing, reversePolarity,
                playback.outputLevel(),
                colorsEnabled, message);
@@ -474,22 +475,24 @@ int main(int argc, char** argv) {
             if (playback.requested() || playback.active()) {
                 message = "Stop transmission before changing modem";
             } else {
+                std::vector<std::string> modemNames;
+                for (const auto& entry : modems) {
+                    modemNames.emplace_back(entry.name);
+                }
                 const int selection =
-                    rtty::tui::chooseModem(
-                        {"RTTY", "MFSK16"}, selectedModem);
+                    rtty::tui::chooseModem(modemNames, selectedModem);
                 if (selection >= 0) {
-                    const double halfSpan = selection == 0
-                        ? options.shift / 2.0
-                        : 7.5 * rtty::modems::mfsk16::kToneSpacing;
+                    const auto& selected =
+                        modems[static_cast<std::size_t>(selection)];
+                    const double halfSpan =
+                        rtty::modemHalfSpan(selected, options.shift);
                     if (centerFrequency - halfSpan <= 0.0
                             || centerFrequency + halfSpan
                                 >= kSampleRate / 2.0) {
                         message = "Selected modem tone range is outside audio limits";
                     } else {
                         selectedModem = selection;
-                        message = selection == 0
-                            ? "RTTY modem selected"
-                            : "MFSK16 selected (15.625 baud, 15.625 Hz spacing)";
+                        message = std::string(selected.name) + " selected";
                     }
                 }
             }
@@ -520,17 +523,11 @@ int main(int argc, char** argv) {
                     message = "Transmission stopped; unsent queued text discarded";
                 }
             } else {
-                std::unique_ptr<rtty::TransmitModem> nextEncoder;
-                if (selectedModem == 0) {
-                    nextEncoder = std::make_unique<
-                        rtty::modems::rtty::RttyTransmitModem>(
-                        kSampleRate, baudRate, centerFrequency,
-                        options.shift, reversePolarity);
-                } else {
-                    nextEncoder = std::make_unique<
-                        rtty::modems::mfsk16::TransmitModem>(
-                        kSampleRate, centerFrequency);
-                }
+                const auto& selected =
+                    modems[static_cast<std::size_t>(selectedModem)];
+                auto nextEncoder = rtty::createTransmitModem(
+                    selected, {kSampleRate, baudRate, centerFrequency,
+                               options.shift, reversePolarity});
                 std::string encodeError;
                 bool encoded = true;
                 for (const char character : text) {
@@ -564,8 +561,9 @@ int main(int argc, char** argv) {
                 message = "Selected " + deviceLabel(selectedDevice);
             }
         } else if (key == KEY_F(5)) {
-            if (selectedModem != 0) {
-                message = "MFSK16 uses its fixed 15.625 baud rate";
+            if (!modem.adjustableBaud) {
+                message = std::string(modem.name) + " uses its fixed "
+                    + std::to_string(modem.fixedBaudRate) + " baud rate";
             } else if (playback.requested() || playback.active()) {
                 message = "Stop transmission before changing baud rate";
             } else {
@@ -574,8 +572,9 @@ int main(int argc, char** argv) {
                 message = "Baud rate changed";
             }
         } else if (key == KEY_F(6)) {
-            if (selectedModem != 0) {
-                message = "Polarity reversal is not available for MFSK16";
+            if (!modem.adjustablePolarity) {
+                message = "Polarity reversal is not available for "
+                    + std::string(modem.name);
             } else if (playback.requested() || playback.active()) {
                 message = "Stop transmission before changing polarity";
             } else {
@@ -589,9 +588,8 @@ int main(int argc, char** argv) {
             } else {
                 const double direction = key == KEY_F(8) ? 1.0 : -1.0;
                 const double candidate = centerFrequency + direction * 10.0;
-                const double halfSpan = selectedModem == 0
-                    ? options.shift / 2.0
-                    : 7.5 * rtty::modems::mfsk16::kToneSpacing;
+                const double halfSpan =
+                    rtty::modemHalfSpan(modem, options.shift);
                 const double lowerTone = candidate - halfSpan;
                 const double upperTone = candidate + halfSpan;
                 if (lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
