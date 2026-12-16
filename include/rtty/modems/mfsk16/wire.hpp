@@ -15,6 +15,7 @@ inline constexpr double kBaudRate = 15.625;
 inline constexpr double kToneSpacing = 15.625;
 inline constexpr std::size_t kToneCount = 16;
 inline constexpr unsigned int kInterleaverDepth = 10;
+inline constexpr std::size_t kPreambleSymbols = 18;
 
 struct VaricodeEntry {
     char character;
@@ -61,6 +62,8 @@ inline constexpr std::array<VaricodeEntry, 95> kVaricode = {{
 inline constexpr std::string_view kCarriageReturnCode = "10101100";
 inline constexpr std::string_view kLineFeedCode = "11110100000";
 inline constexpr std::string_view kNullCode = "11101011100";
+inline constexpr std::string_view kStartTextCode = "11101101000";
+inline constexpr std::string_view kEndTextCode = "11101110000";
 
 inline bool varicode(char character, std::string_view& bits) {
     if (character == '\r') {
@@ -92,8 +95,8 @@ inline std::array<unsigned int, 2> convolutionalBits(
     const std::uint8_t reg = static_cast<std::uint8_t>(
         ((state << 1) | (bit & 1U)) & 0x7fU);
     state = static_cast<std::uint8_t>(reg & 0x3fU);
-    return {parity(static_cast<std::uint8_t>(reg & 0x5bU)),
-            parity(static_cast<std::uint8_t>(reg & 0x79U))};
+    return {parity(static_cast<std::uint8_t>(reg & 0x6dU)),
+            parity(static_cast<std::uint8_t>(reg & 0x4fU))};
 }
 
 inline unsigned int grayEncode(unsigned int value) {

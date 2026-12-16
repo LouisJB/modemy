@@ -42,6 +42,8 @@ private:
     DiagonalInterleaver deinterleaver_{true};
     ViterbiDecoder decoder_;
     std::string varicodeBuffer_;
+    bool pendingCarriageReturn_ = false;
+    bool suppressNextCarriageReturn_ = false;
     TextCallback textCallback_;
 };
 

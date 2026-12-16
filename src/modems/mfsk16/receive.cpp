@@ -26,6 +26,14 @@ bool decodeVaricode(std::string_view bits, char& character) {
         character = '\n';
         return true;
     }
+    if (bits == kStartTextCode) {
+        character = '\x02';
+        return true;
+    }
+    if (bits == kEndTextCode) {
+        character = '\x04';
+        return true;
+    }
     const auto found = std::find_if(
         kVaricode.begin(), kVaricode.end(),
         [bits](const VaricodeEntry& entry) { return entry.bits == bits; });
@@ -108,6 +116,8 @@ void ReceiveModem::reset() {
     deinterleaver_ = DiagonalInterleaver(true);
     decoder_.reset();
     varicodeBuffer_.clear();
+    pendingCarriageReturn_ = false;
+    suppressNextCarriageReturn_ = false;
 }
 
 void ReceiveModem::setCenterFrequency(double centerFrequency) {
@@ -193,6 +203,30 @@ void ReceiveModem::decodeBit(unsigned int bit) {
         varicodeBuffer_.data(), varicodeBuffer_.size() - 1);
     char character = '\0';
     if (decodeVaricode(characterCode, character)) {
+        if (character == '\x02' || character == '\x04') {
+            pendingCarriageReturn_ = false;
+            suppressNextCarriageReturn_ = true;
+            varicodeBuffer_ = "1";
+            return;
+        }
+        if (character == '\r') {
+            if (suppressNextCarriageReturn_) {
+                suppressNextCarriageReturn_ = false;
+                varicodeBuffer_ = "1";
+                return;
+            }
+            if (pendingCarriageReturn_) {
+                emitCodepoint('\r');
+            }
+            pendingCarriageReturn_ = true;
+            varicodeBuffer_ = "1";
+            return;
+        }
+        suppressNextCarriageReturn_ = false;
+        if (pendingCarriageReturn_) {
+            emitCodepoint('\r');
+            pendingCarriageReturn_ = false;
+        }
         emitCodepoint(character);
     }
     varicodeBuffer_ = "1";

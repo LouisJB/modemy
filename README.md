@@ -107,8 +107,9 @@ MFSK16 uses 16 tones at 15.625 baud with 15.625 Hz tone spacing, Gray mapping,
 the MFSK varicode, a rate-1/2 constraint-length-7 convolutional code,
 10-stage diagonal interleaving, and soft-decision Viterbi decoding. Its baud
 rate and spacing are fixed by the mode. Tune the displayed center frequency
-to the middle of the 16-tone range; reception acquires symbol timing from the
-lowest-tone tuning preamble sent at the start of a transmission. F5 baud and
+to the middle of the 16-tone range. It uses fldigi's MFSK16 convolutional-code
+polynomials and text framing, with an 18-symbol lowest-tone preamble for
+acquisition. Reception acquires symbol timing from this preamble. F5 baud and
 F6 polarity controls apply only to RTTY.
 
 Set the initial TX level from the command line if desired:

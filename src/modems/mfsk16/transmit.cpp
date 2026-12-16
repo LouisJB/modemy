@@ -14,7 +14,10 @@ constexpr std::size_t kMaximumQueuedTones = 65536;
 
 TransmitModem::TransmitModem(double sampleRate, double centerFrequency)
     : sampleRate_(sampleRate), centerFrequency_(centerFrequency) {
-    tones_.insert(tones_.end(), 8, 0);
+    tones_.insert(tones_.end(), kPreambleSymbols, 0);
+    encodeCode(kCarriageReturnCode);
+    encodeCode(kStartTextCode);
+    encodeCode(kCarriageReturnCode);
 }
 
 bool TransmitModem::enqueueCharacter(char character, std::string& error) {
@@ -43,6 +46,9 @@ void TransmitModem::finishAfterQueue() {
         return;
     }
     finishRequested_ = true;
+    encodeCode(kCarriageReturnCode);
+    encodeCode(kEndTextCode);
+    encodeCode(kCarriageReturnCode);
     encodeBit(1);
     for (unsigned int i = 0; i < 107; ++i) {
         encodeBit(0);

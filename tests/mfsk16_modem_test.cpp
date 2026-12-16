@@ -71,6 +71,24 @@ bool testFecRoundTrip() {
     return true;
 }
 
+bool testFldigiFecVector() {
+    std::uint8_t encoderState = 0;
+    std::vector<unsigned int> encoded;
+    for (const unsigned int bit : {1U, 0U, 0U, 0U, 0U, 0U, 0U}) {
+        const auto pair =
+            rtty::modems::mfsk16::convolutionalBits(encoderState, bit);
+        encoded.insert(encoded.end(), pair.begin(), pair.end());
+    }
+    const std::vector<unsigned int> expected = {
+        1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0, 1, 1
+    };
+    if (encoded != expected) {
+        std::cerr << "MFSK16 convolutional code differs from fldigi vector\n";
+        return false;
+    }
+    return true;
+}
+
 bool testCodedBitPipeline() {
     using namespace rtty::modems::mfsk16;
     std::vector<unsigned int> sourceBits;
@@ -180,7 +198,8 @@ bool testAudioRoundTrip() {
 
 int main() {
     if (!testGrayCode() || !testInterleaver() || !testFecRoundTrip()
-            || !testCodedBitPipeline() || !testAudioRoundTrip()) {
+            || !testFldigiFecVector() || !testCodedBitPipeline()
+            || !testAudioRoundTrip()) {
         return 1;
     }
     return 0;
