@@ -18,6 +18,7 @@ public:
     virtual ~TransmitModem() = default;
 
     virtual bool enqueueCharacter(char character, std::string& error) = 0;
+    virtual void finishAfterQueue() = 0;
     virtual void requestStop() = 0;
     virtual bool render(float* samples, std::size_t count) = 0;
 };

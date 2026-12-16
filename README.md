@@ -51,11 +51,12 @@ terminal windows or `tmux` panes:
 ./run-tx.sh
 ```
 
-Type a message and press `F2` to open the audio output and send the buffer.
-While it is transmitting, additional typed characters are queued and sent
-live. Press `F2` again to stop; any queued characters are discarded and a
-short mark tail is sent before the output stream closes. `F4` selects an output
-device. `F10` exits. TX sends audio only; it does not control radio PTT.
+Type a message and press `F2` or `Ctrl+T` to open the audio output and send the
+buffer. While it is transmitting, additional typed characters are queued and
+sent live. `Ctrl+R` finishes the text already queued, then closes the audio
+output after a short mark tail and clears the TX buffer. Pressing `F2` during
+transmission stops immediately and discards queued characters. `F4` selects an
+output device. `F10` exits. TX sends audio only; it does not control radio PTT.
 
 ## Controls
 
@@ -79,7 +80,9 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 
 ## Transmitter controls
 
-- `F2`: Start or stop transmission
+- `F2`: Start or immediately stop transmission (discards unsent queued text)
+- `Ctrl+T`: Start transmission
+- `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
 - `F3`: Clear the composed buffer (while stopped)
 - `F4`: Select an audio output device (while stopped)
 - `F5`: Cycle baud rates (45.45, 50, 75) (while stopped)

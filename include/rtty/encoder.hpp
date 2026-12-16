@@ -17,6 +17,7 @@ public:
                 double shift, bool reversePolarity = false);
 
     bool enqueueCharacter(char character, std::string& error) override;
+    void finishAfterQueue() override;
     void requestStop() override;
     bool render(float* samples, std::size_t count) override;
 
@@ -41,6 +42,7 @@ private:
     std::deque<Symbol> symbols_;
     std::mutex mutex_;
     bool stopRequested_ = false;
+    bool finishRequested_ = false;
 
     std::uint64_t totalHalfBits_ = 0;
     std::size_t preambleSamplesRemaining_;

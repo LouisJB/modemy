@@ -18,6 +18,8 @@
 namespace {
 
 constexpr double kSampleRate = 48000.0;
+constexpr int kCtrlR = 18;
+constexpr int kCtrlT = 20;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
 constexpr short kPairActive = 3;
@@ -310,7 +312,7 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     mvaddstr(5, 2, "TX TEXT");
     attroff(style(kPairActive, A_BOLD));
     const int textTop = 7;
-    const int textBottom = std::max(textTop, rows - 3);
+    const int textBottom = std::max(textTop, rows - 4);
     const int textWidth = std::max(1, columns - 4);
     const auto lines = wrappedLines(text + "_", textWidth);
     const std::size_t visibleCount = static_cast<std::size_t>(
@@ -327,19 +329,26 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
         attroff(style(kPairActive, A_BOLD));
     }
 
-    mvhline(rows - 3, 0, ACS_HLINE, columns);
+    mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
+    mvaddnstr(rows - 3, 2,
+              "F1/9 Level F2 Start/Abort F3 Clear F4 Dev F5 Baud F6 Rev "
+              "F7/8 Tune F12 Mode",
+              std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              "F1/F9 Level F2 TX F3 Clear F4 Dev F5 Baud F6 Rev "
-              "F7/8 Tune F10 Quit F12 Mode",
+              "Ctrl+T Start Ctrl+R Finish queued text F10 Quit",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
     const std::string status = !playbackError.empty() ? playbackError
-        : (active ? "Audio output open - transmitting; typed text is sent live"
-                  : message);
+        : (playback.finishing()
+            ? "Finishing queued text; TX audio will close"
+            : (active
+                ? "Audio output open - transmitting; typed text is sent live"
+                : message));
     const short statusPair = !playbackError.empty() ? kPairError
-        : (active ? kPairActive : kPairWarning);
+        : (playback.finishing() ? kPairWarning
+            : (active ? kPairActive : kPairWarning));
     attron(style(statusPair));
     mvaddnstr(rows - 1, 2, status.c_str(), std::max(0, columns - 4));
     attroff(style(statusPair));
@@ -404,7 +413,7 @@ int main(int argc, char** argv) {
     }
     std::unique_ptr<rtty::TransmitModem> encoder;
     std::string text;
-    std::string message = "Type a message, then press F2 to start";
+    std::string message = "Type a message, then press F2 or Ctrl+T to start";
     double baudRate = options.baudRate;
     double centerFrequency = options.centerFrequency;
     bool reversePolarity = options.reversePolarity;
@@ -427,7 +436,19 @@ int main(int argc, char** argv) {
 
     bool quit = false;
     int selectedModem = 0;
+    bool returnAfterQueue = false;
     while (!quit) {
+        if (returnAfterQueue && !playback.requested()) {
+            playback.stop();
+            encoder.reset();
+            returnAfterQueue = false;
+            if (playback.error().empty()) {
+                text.clear();
+                message = "Transmission finished; audio output closed";
+            } else {
+                message = playback.error();
+            }
+        }
         drawUi(text, playback, selectedDevice, baudRate, centerFrequency,
                options.shift, reversePolarity, playback.outputLevel(),
                colorsEnabled, message);
@@ -456,11 +477,21 @@ int main(int argc, char** argv) {
             } else {
                 message = "Could not set TX output level";
             }
-        } else if (key == KEY_F(2)) {
+        } else if (key == kCtrlR) {
+            if (playback.finishAfterQueue()) {
+                returnAfterQueue = true;
+                message = "Finishing queued text before stopping TX";
+            } else {
+                message = "No active transmission to finish";
+            }
+        } else if (key == KEY_F(2) || key == kCtrlT) {
             if (playback.requested() || playback.active()) {
-                playback.stop();
-                encoder.reset();
-                message = "Transmission stopped; unsent queued text discarded";
+                if (key == KEY_F(2)) {
+                    playback.stop();
+                    encoder.reset();
+                    returnAfterQueue = false;
+                    message = "Transmission stopped; unsent queued text discarded";
+                }
             } else {
                 auto nextEncoder = std::make_unique<rtty::RttyEncoder>(
                     kSampleRate, baudRate, centerFrequency, options.shift,
@@ -478,6 +509,7 @@ int main(int argc, char** argv) {
                     message = "Cannot transmit buffer: " + encodeError;
                 } else {
                     encoder = std::move(nextEncoder);
+                    returnAfterQueue = false;
                     playback.start(selectedDevice, *encoder);
                     message = "Opening audio output...";
                 }

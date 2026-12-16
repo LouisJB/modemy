@@ -24,6 +24,7 @@ void AudioPlayback::start(int deviceIndex, TransmitModem& modem) {
     }
     setError("");
     modem_ = &modem;
+    finishing_.store(false);
     requested_.store(true);
     thread_ = std::thread(&AudioPlayback::run, this, deviceIndex,
                           std::ref(modem));
@@ -36,6 +37,16 @@ void AudioPlayback::stop() {
     }
     modem_ = nullptr;
     active_.store(false);
+    finishing_.store(false);
+}
+
+bool AudioPlayback::finishAfterQueue() {
+    if (!requested_.load() || modem_ == nullptr) {
+        return false;
+    }
+    modem_->finishAfterQueue();
+    finishing_.store(true);
+    return true;
 }
 
 bool AudioPlayback::requested() const {
@@ -44,6 +55,10 @@ bool AudioPlayback::requested() const {
 
 bool AudioPlayback::active() const {
     return active_.load();
+}
+
+bool AudioPlayback::finishing() const {
+    return finishing_.load();
 }
 
 bool AudioPlayback::setOutputLevel(float level) {

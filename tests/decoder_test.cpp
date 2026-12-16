@@ -188,6 +188,34 @@ bool testEncoderErrorsAndStop() {
     return true;
 }
 
+bool testEncoderFinishAfterQueue() {
+    rtty::RttyEncoder encoder(
+        kSampleRate, kBaudRate, 2210.0, kShift);
+    std::string error;
+    if (!encoder.enqueueCharacter('A', error)) {
+        std::cerr << "Encoder rejected supported character: " << error << '\n';
+        return false;
+    }
+    encoder.finishAfterQueue();
+    if (encoder.enqueueCharacter('B', error)) {
+        std::cerr << "Encoder accepted text after finish was requested\n";
+        return false;
+    }
+
+    std::vector<float> samples(30000);
+    if (!encoder.render(samples.data(), samples.size())) {
+        std::cerr << "Encoder did not finish after draining queued text\n";
+        return false;
+    }
+    const std::string decoded = decodeSamples(samples, false);
+    if (decoded != "A") {
+        std::cerr << "Expected queued text \"A\" before finish, got \""
+                  << decoded << "\"\n";
+        return false;
+    }
+    return true;
+}
+
 bool testOutputLevelRamp() {
     std::array<float, 4> samples = {1.0F, 1.0F, 1.0F, 1.0F};
     rtty::applyOutputLevel(samples.data(), samples.size(), 0.2F, 0.6F);
@@ -206,7 +234,8 @@ bool testOutputLevelRamp() {
 int main() {
     if (!testText(false) || !testText(true) || !testRetunedToneDetection()
             || !testEncoderRoundTrip(false) || !testEncoderRoundTrip(true)
-            || !testEncoderErrorsAndStop() || !testOutputLevelRamp()) {
+            || !testEncoderErrorsAndStop() || !testEncoderFinishAfterQueue()
+            || !testOutputLevelRamp()) {
         return 1;
     }
     std::cout << "ITA2, TX level, and retuning tests passed\n";

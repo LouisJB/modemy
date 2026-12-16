@@ -53,6 +53,10 @@ bool RttyEncoder::enqueueCharacter(char character, std::string& error) {
         error = "Transmission is stopping";
         return false;
     }
+    if (finishRequested_) {
+        error = "Transmission is finishing";
+        return false;
+    }
 
     std::uint8_t code = 0;
     bool targetFigures = figuresMode_;
@@ -92,7 +96,15 @@ void RttyEncoder::enqueueFrame(std::uint8_t code) {
 void RttyEncoder::requestStop() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopRequested_ = true;
+    finishRequested_ = false;
     symbols_.clear();
+}
+
+void RttyEncoder::finishAfterQueue() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!stopRequested_) {
+        finishRequested_ = true;
+    }
 }
 
 std::size_t RttyEncoder::samplesForHalfBits(unsigned int halfBits) {
@@ -170,9 +182,16 @@ bool RttyEncoder::render(float* samples, std::size_t count) {
                     symbol = symbols_.front();
                     symbols_.pop_front();
                     haveSymbol = true;
+                } else if (finishRequested_) {
+                    stopTailSamplesRemaining_ = static_cast<std::size_t>(
+                        std::round(2.0 * sampleRate_ / baudRate_));
+                    stopTailStarted_ = true;
                 }
             }
             if (!haveSymbol) {
+                if (stopTailStarted_) {
+                    continue;
+                }
                 renderTone(samples + offset, count - offset, true);
                 return false;
             }

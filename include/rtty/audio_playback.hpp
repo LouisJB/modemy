@@ -19,8 +19,10 @@ public:
 
     void start(int deviceIndex, TransmitModem& modem);
     void stop();
+    bool finishAfterQueue();
     bool requested() const;
     bool active() const;
+    bool finishing() const;
     bool setOutputLevel(float level);
     float outputLevel() const;
     std::string error() const;
@@ -33,6 +35,7 @@ private:
     TransmitModem* modem_ = nullptr;
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
+    std::atomic<bool> finishing_{false};
     std::atomic<float> outputLevel_{0.35F};
     std::thread thread_;
     mutable std::mutex errorMutex_;
