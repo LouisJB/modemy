@@ -9,9 +9,12 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(PORTAUDIO REQUIRED IMPORTED_TARGET portaudio-2.0)
 find_package(Curses REQUIRED)
 
-add_library(rtty_codec src/decoder.cpp src/encoder.cpp)
-target_include_directories(rtty_codec PUBLIC include)
-target_compile_options(rtty_codec PRIVATE -Wall -Wextra -Wpedantic)
+add_library(modem_rtty
+    src/modems/rtty/receive.cpp
+    src/modems/rtty/transmit.cpp
+)
+target_include_directories(modem_rtty PUBLIC include)
+target_compile_options(modem_rtty PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(rtty-rx
     src/audio_capture.cpp
@@ -20,7 +23,7 @@ add_executable(rtty-rx
 target_include_directories(rtty-rx PRIVATE ${CURSES_INCLUDE_DIRS})
 target_compile_options(rtty-rx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(rtty-rx PRIVATE
-    rtty_codec
+    modem_rtty
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
@@ -32,16 +35,16 @@ add_executable(rtty-tx
 target_include_directories(rtty-tx PRIVATE ${CURSES_INCLUDE_DIRS})
 target_compile_options(rtty-tx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(rtty-tx PRIVATE
-    rtty_codec
+    modem_rtty
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
 
 enable_testing()
-add_executable(decoder_test tests/decoder_test.cpp)
-target_link_libraries(decoder_test PRIVATE rtty_codec)
-target_compile_options(decoder_test PRIVATE -Wall -Wextra -Wpedantic)
-add_test(NAME decoder_test COMMAND decoder_test)
+add_executable(rtty_modem_test tests/rtty_modem_test.cpp)
+target_link_libraries(rtty_modem_test PRIVATE modem_rtty)
+target_compile_options(rtty_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME rtty_modem_test COMMAND rtty_modem_test)
 
 add_executable(audio_playback_test
     src/audio_playback.cpp

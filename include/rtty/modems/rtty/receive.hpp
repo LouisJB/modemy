@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace rtty {
+namespace rtty::modems::rtty {
 
 enum class Tone {
     None,
@@ -25,13 +25,13 @@ struct SignalStatus {
     double spacePower = 0.0;
 };
 
-class RttyDecoder : public ReceiveModem {
+class RttyReceiveModem : public ::rtty::ReceiveModem {
 public:
     using TextCallback = std::function<void(char)>;
     using SignalCallback = std::function<void(const SignalStatus&)>;
 
-    RttyDecoder(double sampleRate, double baudRate, double markFrequency,
-                double shift, bool reversePolarity = false);
+    RttyReceiveModem(double sampleRate, double baudRate, double markFrequency,
+                     double shift, bool reversePolarity = false);
 
     void process(const float* samples, std::size_t count) override;
     void reset() override;
@@ -84,4 +84,4 @@ private:
     SignalCallback signalCallback_;
 };
 
-}  // namespace rtty
+}  // namespace rtty::modems::rtty

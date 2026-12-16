@@ -1,13 +1,13 @@
-#include "rtty/encoder.hpp"
+#include "rtty/modems/rtty/transmit.hpp"
 
-#include "rtty/ita2.hpp"
+#include "rtty/modems/rtty/ita2.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <vector>
 
-namespace rtty {
+namespace rtty::modems::rtty {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -16,9 +16,9 @@ constexpr std::size_t kMaximumQueuedSymbols = 262144;
 
 }  // namespace
 
-RttyEncoder::RttyEncoder(double sampleRate, double baudRate,
-                         double centerFrequency, double shift,
-                         bool reversePolarity)
+RttyTransmitModem::RttyTransmitModem(double sampleRate, double baudRate,
+                                     double centerFrequency, double shift,
+                                     bool reversePolarity)
     : sampleRate_(sampleRate),
       baudRate_(baudRate),
       lowerFrequency_(centerFrequency - shift / 2.0),
@@ -27,8 +27,8 @@ RttyEncoder::RttyEncoder(double sampleRate, double baudRate,
       preambleSamplesRemaining_(static_cast<std::size_t>(
           std::round(sampleRate * 0.25))) {}
 
-bool RttyEncoder::findCode(const std::array<char, 32>& table,
-                           char character, std::uint8_t& code) {
+bool RttyTransmitModem::findCode(const std::array<char, 32>& table,
+                                 char character, std::uint8_t& code) {
     for (std::size_t i = 0; i < table.size(); ++i) {
         if (table[i] == character && table[i] != '\0') {
             code = static_cast<std::uint8_t>(i);
@@ -38,7 +38,7 @@ bool RttyEncoder::findCode(const std::array<char, 32>& table,
     return false;
 }
 
-bool RttyEncoder::enqueueCharacter(char character, std::string& error) {
+bool RttyTransmitModem::enqueueCharacter(char character, std::string& error) {
     const unsigned char input = static_cast<unsigned char>(character);
     if (input > 127) {
         error = "Only ASCII characters can be sent in ITA2";
@@ -85,7 +85,7 @@ bool RttyEncoder::enqueueCharacter(char character, std::string& error) {
     return true;
 }
 
-void RttyEncoder::enqueueFrame(std::uint8_t code) {
+void RttyTransmitModem::enqueueFrame(std::uint8_t code) {
     symbols_.push_back({false, 2});
     for (unsigned int bit = 0; bit < 5; ++bit) {
         symbols_.push_back({((code >> bit) & 1U) != 0, 2});
@@ -93,21 +93,21 @@ void RttyEncoder::enqueueFrame(std::uint8_t code) {
     symbols_.push_back({true, 3});
 }
 
-void RttyEncoder::requestStop() {
+void RttyTransmitModem::requestStop() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopRequested_ = true;
     finishRequested_ = false;
     symbols_.clear();
 }
 
-void RttyEncoder::finishAfterQueue() {
+void RttyTransmitModem::finishAfterQueue() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!stopRequested_) {
         finishRequested_ = true;
     }
 }
 
-std::size_t RttyEncoder::samplesForHalfBits(unsigned int halfBits) {
+std::size_t RttyTransmitModem::samplesForHalfBits(unsigned int halfBits) {
     const double samplesPerHalfBit = sampleRate_ / (2.0 * baudRate_);
     const auto before = static_cast<std::uint64_t>(
         std::llround(totalHalfBits_ * samplesPerHalfBit));
@@ -117,7 +117,8 @@ std::size_t RttyEncoder::samplesForHalfBits(unsigned int halfBits) {
     return static_cast<std::size_t>(after - before);
 }
 
-void RttyEncoder::renderTone(float* samples, std::size_t count, bool mark) {
+void RttyTransmitModem::renderTone(float* samples, std::size_t count,
+                                   bool mark) {
     const bool useLowerFrequency = mark != reversePolarity_;
     const double frequency =
         useLowerFrequency ? lowerFrequency_ : upperFrequency_;
@@ -131,7 +132,7 @@ void RttyEncoder::renderTone(float* samples, std::size_t count, bool mark) {
     }
 }
 
-bool RttyEncoder::render(float* samples, std::size_t count) {
+bool RttyTransmitModem::render(float* samples, std::size_t count) {
     if (samples == nullptr || count == 0 || finished_) {
         return finished_;
     }
@@ -208,4 +209,4 @@ bool RttyEncoder::render(float* samples, std::size_t count) {
     return false;
 }
 
-}  // namespace rtty
+}  // namespace rtty::modems::rtty

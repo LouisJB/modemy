@@ -9,12 +9,13 @@
 #include <mutex>
 #include <string>
 
-namespace rtty {
+namespace rtty::modems::rtty {
 
-class RttyEncoder : public TransmitModem {
+class RttyTransmitModem : public ::rtty::TransmitModem {
 public:
-    RttyEncoder(double sampleRate, double baudRate, double centerFrequency,
-                double shift, bool reversePolarity = false);
+    RttyTransmitModem(double sampleRate, double baudRate,
+                      double centerFrequency, double shift,
+                      bool reversePolarity = false);
 
     bool enqueueCharacter(char character, std::string& error) override;
     void finishAfterQueue() override;
@@ -54,4 +55,4 @@ private:
     double phase_ = 0.0;
 };
 
-}  // namespace rtty
+}  // namespace rtty::modems::rtty

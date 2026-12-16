@@ -2,7 +2,7 @@
 
 #include <array>
 
-namespace rtty::ita2 {
+namespace rtty::modems::rtty::ita2 {
 
 inline constexpr std::array<char, 32> letters = {
     '\0', 'E', '\n', 'A', ' ', 'S', 'I', 'U',
@@ -18,4 +18,4 @@ inline constexpr std::array<char, 32> figures = {
     '9', '?', '&', '\0', '.', '/', ';', '\0'
 };
 
-}  // namespace rtty::ita2
+}  // namespace rtty::modems::rtty::ita2

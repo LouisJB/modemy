@@ -1,5 +1,5 @@
-#include "rtty/decoder.hpp"
-#include "rtty/encoder.hpp"
+#include "rtty/modems/rtty/receive.hpp"
+#include "rtty/modems/rtty/transmit.hpp"
 #include "rtty/audio_level.hpp"
 
 #include <algorithm>
@@ -50,7 +50,7 @@ void appendCharacter(std::vector<float>& samples, std::uint8_t code,
 }
 
 std::string decodeSamples(const std::vector<float>& samples, bool reverse) {
-    rtty::RttyDecoder decoder(
+    rtty::modems::rtty::RttyReceiveModem decoder(
         kSampleRate, kBaudRate, kMarkFrequency, kShift, reverse);
     std::string output;
     decoder.setTextCallback([&output](char character) {
@@ -94,24 +94,27 @@ bool testText(bool reverse) {
 bool testRetunedToneDetection() {
     constexpr double adjustedMark = 2135.0;
     constexpr double adjustedSpace = 2305.0;
-    rtty::RttyDecoder decoder(
+    rtty::modems::rtty::RttyReceiveModem decoder(
         kSampleRate, kBaudRate, kMarkFrequency, kShift);
     if (!decoder.setToneFrequencies(adjustedMark, adjustedSpace)) {
         std::cerr << "Could not update decoder tone frequencies\n";
         return false;
     }
 
-    rtty::SignalStatus latestSignal;
-    decoder.setSignalCallback([&latestSignal](const rtty::SignalStatus& signal) {
-        latestSignal = signal;
-    });
+    rtty::modems::rtty::SignalStatus latestSignal;
+    decoder.setSignalCallback(
+        [&latestSignal](
+            const rtty::modems::rtty::SignalStatus& signal) {
+            latestSignal = signal;
+        });
 
     std::vector<float> samples;
     double phase = 0.0;
     appendTone(samples, adjustedMark, 12000, phase);
     decoder.process(samples.data(), samples.size());
 
-    if (!latestSignal.detected || latestSignal.tone != rtty::Tone::Mark) {
+    if (!latestSignal.detected
+            || latestSignal.tone != rtty::modems::rtty::Tone::Mark) {
         std::cerr << "Decoder did not detect the adjusted mark tone\n";
         return false;
     }
@@ -126,7 +129,7 @@ bool testRetunedToneDetection() {
 bool testEncoderRoundTrip(bool reverse) {
     constexpr double centerFrequency = 2210.0;
     const std::string expected = "CQ1B TEST 123\r\n";
-    rtty::RttyEncoder encoder(
+    rtty::modems::rtty::RttyTransmitModem encoder(
         kSampleRate, kBaudRate, centerFrequency, kShift, reverse);
     for (const char character : expected) {
         std::string error;
@@ -149,7 +152,7 @@ bool testEncoderRoundTrip(bool reverse) {
 }
 
 bool testEncoderErrorsAndStop() {
-    rtty::RttyEncoder encoder(
+    rtty::modems::rtty::RttyTransmitModem encoder(
         kSampleRate, kBaudRate, 2210.0, kShift);
     std::string error;
     if (encoder.enqueueCharacter('@', error)
@@ -189,7 +192,7 @@ bool testEncoderErrorsAndStop() {
 }
 
 bool testEncoderFinishAfterQueue() {
-    rtty::RttyEncoder encoder(
+    rtty::modems::rtty::RttyTransmitModem encoder(
         kSampleRate, kBaudRate, 2210.0, kShift);
     std::string error;
     if (!encoder.enqueueCharacter('A', error)) {

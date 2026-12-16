@@ -100,9 +100,11 @@ rather than silently substituted.
 The TX output level defaults to 35% and is applied after modulation. 100% is
 full-scale audio and may clip depending on the output device. RX and TX audio
 workers depend on separate modem interfaces; the current RTTY modem provides
-the implementations, leaving room for future modes such as MFSK or PSK
-without coupling their sample processing to PortAudio. The front-end controls
-remain RTTY-specific until another mode is implemented.
+the implementations, leaving room for future modes without coupling their
+sample processing to PortAudio. RTTY receive, transmit, and ITA2 code is
+grouped under `include/rtty/modems/rtty/` and `src/modems/rtty/`; additional
+modems can live beside it. The front-end controls remain RTTY-specific until
+another mode is implemented.
 
 Set the initial TX level from the command line if desired:
 

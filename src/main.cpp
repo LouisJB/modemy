@@ -1,5 +1,5 @@
 #include "rtty/audio_capture.hpp"
-#include "rtty/decoder.hpp"
+#include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modem_menu.hpp"
 
 #include <curses.h>
@@ -56,13 +56,13 @@ struct InputDevice {
 struct UiSnapshot {
     std::string text;
     std::string status;
-    rtty::SignalStatus signal;
+    rtty::modems::rtty::SignalStatus signal;
 };
 
 struct SharedState {
     mutable std::mutex mutex;
     std::string decodedText;
-    rtty::SignalStatus signal;
+    rtty::modems::rtty::SignalStatus signal;
     std::string message = "Opening audio input...";
 };
 
@@ -447,8 +447,10 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
              centerFrequency + shift / 2.0);
     attroff(style(kPairActive, A_BOLD));
 
-    const char* tone = current.signal.tone == rtty::Tone::Mark ? "MARK"
-        : (current.signal.tone == rtty::Tone::Space ? "SPACE" : "NONE");
+    const char* tone = current.signal.tone
+            == rtty::modems::rtty::Tone::Mark ? "MARK"
+        : (current.signal.tone == rtty::modems::rtty::Tone::Space
+            ? "SPACE" : "NONE");
     const short signalPair = current.signal.detected
         ? kPairActive : kPairWarning;
     attron(style(signalPair, A_BOLD));
@@ -457,9 +459,10 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     attroff(style(signalPair, A_BOLD));
     mvprintw(5, 23, "Mark/space power %.6f / %.6f",
              current.signal.markPower, current.signal.spacePower);
-    const short tonePair = current.signal.tone == rtty::Tone::Mark
+    const short tonePair =
+        current.signal.tone == rtty::modems::rtty::Tone::Mark
         ? kPairActive
-        : (current.signal.tone == rtty::Tone::Space
+        : (current.signal.tone == rtty::modems::rtty::Tone::Space
             ? kPairInfo : kPairWarning);
     attron(style(tonePair, A_BOLD));
     mvprintw(6, 11, "%s", tone);
@@ -557,7 +560,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    rtty::RttyDecoder decoder(
+    rtty::modems::rtty::RttyReceiveModem decoder(
         kSampleRate, options.baudRate,
         options.centerFrequency - options.shift / 2.0, options.shift,
         options.reversePolarity);
@@ -571,10 +574,11 @@ int main(int argc, char** argv) {
                 0, shared.decodedText.size() - maximumTextLength);
         }
     });
-    decoder.setSignalCallback([&shared](const rtty::SignalStatus& signal) {
-        std::lock_guard<std::mutex> lock(shared.mutex);
-        shared.signal = signal;
-    });
+    decoder.setSignalCallback(
+        [&shared](const rtty::modems::rtty::SignalStatus& signal) {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.signal = signal;
+        });
 
     rtty::AudioCapture capture(decoder, kSampleRate);
     initscr();

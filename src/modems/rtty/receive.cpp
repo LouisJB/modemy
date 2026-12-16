@@ -1,11 +1,11 @@
-#include "rtty/decoder.hpp"
-#include "rtty/ita2.hpp"
+#include "rtty/modems/rtty/receive.hpp"
+#include "rtty/modems/rtty/ita2.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <string_view>
 
-namespace rtty {
+namespace rtty::modems::rtty {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -37,9 +37,9 @@ double goertzelPower(const std::vector<float>& samples, std::size_t offset,
 
 }  // namespace
 
-RttyDecoder::RttyDecoder(double sampleRate, double baudRate,
-                         double markFrequency, double shift,
-                         bool reversePolarity)
+RttyReceiveModem::RttyReceiveModem(double sampleRate, double baudRate,
+                                   double markFrequency, double shift,
+                                   bool reversePolarity)
     : sampleRate_(sampleRate),
       windowSize_(static_cast<std::size_t>(std::round(sampleRate * 0.012))),
       hopSize_(static_cast<std::size_t>(std::round(sampleRate * 0.005))),
@@ -56,7 +56,7 @@ RttyDecoder::RttyDecoder(double sampleRate, double baudRate,
     reset();
 }
 
-void RttyDecoder::process(const float* samples, std::size_t count) {
+void RttyReceiveModem::process(const float* samples, std::size_t count) {
     if (samples == nullptr || count == 0) {
         return;
     }
@@ -99,7 +99,7 @@ void RttyDecoder::process(const float* samples, std::size_t count) {
     }
 }
 
-void RttyDecoder::reset() {
+void RttyReceiveModem::reset() {
     samples_.clear();
     bufferStartSample_ = 0;
     totalSamples_ = 0;
@@ -114,14 +114,14 @@ void RttyDecoder::reset() {
     figuresMode_ = false;
 }
 
-void RttyDecoder::setBaudRate(double baudRate) {
+void RttyReceiveModem::setBaudRate(double baudRate) {
     if (baudRate > 0.0) {
         baudRate_.store(baudRate, std::memory_order_relaxed);
     }
 }
 
-bool RttyDecoder::setToneFrequencies(double markFrequency,
-                                     double spaceFrequency) {
+bool RttyReceiveModem::setToneFrequencies(double markFrequency,
+                                          double spaceFrequency) {
     if (!std::isfinite(markFrequency) || !std::isfinite(spaceFrequency)
             || markFrequency <= 0.0 || spaceFrequency <= markFrequency
             || spaceFrequency >= sampleRate_ / 2.0) {
@@ -138,27 +138,27 @@ bool RttyDecoder::setToneFrequencies(double markFrequency,
     return true;
 }
 
-void RttyDecoder::setReversePolarity(bool reverse) {
+void RttyReceiveModem::setReversePolarity(bool reverse) {
     reversePolarity_.store(reverse, std::memory_order_relaxed);
 }
 
-double RttyDecoder::baudRate() const {
+double RttyReceiveModem::baudRate() const {
     return baudRate_.load(std::memory_order_relaxed);
 }
 
-bool RttyDecoder::reversePolarity() const {
+bool RttyReceiveModem::reversePolarity() const {
     return reversePolarity_.load(std::memory_order_relaxed);
 }
 
-void RttyDecoder::setTextCallback(TextCallback callback) {
+void RttyReceiveModem::setTextCallback(TextCallback callback) {
     textCallback_ = std::move(callback);
 }
 
-void RttyDecoder::setSignalCallback(SignalCallback callback) {
+void RttyReceiveModem::setSignalCallback(SignalCallback callback) {
     signalCallback_ = std::move(callback);
 }
 
-SignalStatus RttyDecoder::analyzeWindow(std::size_t offset) const {
+SignalStatus RttyReceiveModem::analyzeWindow(std::size_t offset) const {
     SignalStatus result;
     double markCoefficient;
     double spaceCoefficient;
@@ -183,7 +183,7 @@ SignalStatus RttyDecoder::analyzeWindow(std::size_t offset) const {
     return result;
 }
 
-void RttyDecoder::consumeTone(Tone tone, double centerSample) {
+void RttyReceiveModem::consumeTone(Tone tone, double centerSample) {
     if (frameState_ == FrameState::Idle) {
         if (previousTone_ == Tone::Mark && tone == Tone::Space) {
             frameState_ = FrameState::Start;
@@ -230,7 +230,7 @@ void RttyDecoder::consumeTone(Tone tone, double centerSample) {
     }
 }
 
-void RttyDecoder::decodeCharacter(std::uint8_t code) {
+void RttyReceiveModem::decodeCharacter(std::uint8_t code) {
     if (code == 27) {
         figuresMode_ = true;
         return;
@@ -247,10 +247,10 @@ void RttyDecoder::decodeCharacter(std::uint8_t code) {
     }
 }
 
-void RttyDecoder::emitCharacter(char character) {
+void RttyReceiveModem::emitCharacter(char character) {
     if (textCallback_) {
         textCallback_(character);
     }
 }
 
-}  // namespace rtty
+}  // namespace rtty::modems::rtty

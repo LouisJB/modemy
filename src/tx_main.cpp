@@ -1,5 +1,5 @@
 #include "rtty/audio_playback.hpp"
-#include "rtty/encoder.hpp"
+#include "rtty/modems/rtty/transmit.hpp"
 #include "rtty/modem_menu.hpp"
 
 #include <curses.h>
@@ -493,7 +493,9 @@ int main(int argc, char** argv) {
                     message = "Transmission stopped; unsent queued text discarded";
                 }
             } else {
-                auto nextEncoder = std::make_unique<rtty::RttyEncoder>(
+                auto nextEncoder =
+                    std::make_unique<
+                        rtty::modems::rtty::RttyTransmitModem>(
                     kSampleRate, baudRate, centerFrequency, options.shift,
                     reversePolarity);
                 std::string encodeError;
