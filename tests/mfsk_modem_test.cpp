@@ -154,9 +154,12 @@ bool testCodedBitPipeline() {
 }
 
 bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
-                        const std::string& expected) {
+                        const std::string& expected,
+                        double transmitterSampleRate = kSampleRate) {
+    const double frequencyScale = transmitterSampleRate / kSampleRate;
     const rtty::ModemSettings settings{
-        kSampleRate, 45.45, kCenterFrequency, 170.0, false
+        transmitterSampleRate, 45.45, kCenterFrequency * frequencyScale,
+        170.0, false
     };
     auto transmitter = rtty::createTransmitModem(modem, settings);
     auto receiver = rtty::createReceiveModem(
@@ -180,7 +183,7 @@ bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
     std::vector<float> buffer(512);
     bool finished = false;
     std::size_t generatedSamples = 0;
-    while (!finished && generatedSamples < 1000000) {
+    while (!finished && generatedSamples < 2000000) {
         finished = transmitter->render(buffer.data(), buffer.size());
         receiver->process(buffer.data(), buffer.size());
         generatedSamples += buffer.size();
@@ -203,6 +206,107 @@ bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
     return true;
 }
 
+std::vector<float> makeFldigiMFSK32Signal(
+        const rtty::ModemDescriptor& modem, const std::string& text,
+        double clockScale) {
+    using namespace rtty::modems::mfsk;
+
+    std::vector<unsigned int> tones(kPreambleSymbols, 0);
+    DiagonalInterleaver interleaver(false);
+    std::uint8_t encoderState = 0;
+    unsigned int pendingBits = 0;
+    unsigned int pendingBitCount = 0;
+    auto sendBit = [&](unsigned int bit) {
+        const auto coded = convolutionalBits(encoderState, bit);
+        for (const unsigned int codedBit : coded) {
+            pendingBits = ((pendingBits << 1) | codedBit) & 0x0fU;
+            if (++pendingBitCount == 4) {
+                tones.push_back(mfskToneFromSymbol(
+                    interleaver.process(pendingBits)));
+                pendingBits = 0;
+                pendingBitCount = 0;
+            }
+        }
+    };
+    const auto sendCode = [&](std::string_view code) {
+        for (const char bit : code) {
+            sendBit(static_cast<unsigned int>(bit == '1'));
+        }
+    };
+    const auto sendCharacter = [&](char character) {
+        std::string_view code;
+        if (varicode(character, code)) {
+            sendCode(code);
+        }
+    };
+
+    sendCharacter('\r');
+    sendCode(kStartTextCode);
+    sendCharacter('\r');
+    for (const char character : text) {
+        sendCharacter(character);
+    }
+    sendCharacter('\r');
+    sendCode(kEndTextCode);
+    sendCharacter('\r');
+    sendBit(1);
+    for (unsigned int bit = 0; bit < 107; ++bit) {
+        sendBit(0);
+    }
+
+    const double baudRate = modem.fixedBaudRate / clockScale;
+    const double toneSpacing = modem.fixedToneSpacing / clockScale;
+    const double lowestTone = kCenterFrequency - 7.5 * toneSpacing;
+    double phase = 0.0;
+    double totalSymbols = 0.0;
+    std::vector<float> samples(1379, 0.0F);
+    for (const unsigned int tone : tones) {
+        const auto before = static_cast<std::size_t>(
+            std::llround(totalSymbols * kSampleRate / baudRate));
+        totalSymbols += 1.0;
+        const auto after = static_cast<std::size_t>(
+            std::llround(totalSymbols * kSampleRate / baudRate));
+        const double frequency = lowestTone
+            + static_cast<double>(tone) * toneSpacing;
+        const double phaseStep = 2.0 * 3.14159265358979323846
+            * frequency / kSampleRate;
+        for (std::size_t i = before; i < after; ++i) {
+            samples.push_back(static_cast<float>(std::cos(phase)));
+            phase += phaseStep;
+            if (phase >= 2.0 * 3.14159265358979323846) {
+                phase = std::fmod(phase, 2.0 * 3.14159265358979323846);
+            }
+        }
+    }
+    samples.insert(samples.end(), 24000, 0.0F);
+    return samples;
+}
+
+bool testFldigiMFSK32Receive(const rtty::ModemDescriptor& modem,
+                             const std::string& expected,
+                             double clockScale) {
+    auto receiver = rtty::createReceiveModem(
+        modem, {kSampleRate, modem.fixedBaudRate,
+                kCenterFrequency + 2.0, 170.0, false});
+    std::string decoded;
+    receiver->setTextCallback([&decoded](char character) {
+        decoded.push_back(character);
+    });
+
+    const auto signal = makeFldigiMFSK32Signal(modem, expected, clockScale);
+    for (std::size_t offset = 0; offset < signal.size(); offset += 512) {
+        const std::size_t count = std::min<std::size_t>(
+            512, signal.size() - offset);
+        receiver->process(signal.data() + offset, count);
+    }
+    if (decoded != expected) {
+        std::cerr << "fldigi-style MFSK32 receive expected \"" << expected
+                  << "\", got \"" << decoded << "\"\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -215,11 +319,22 @@ int main() {
         modems.begin(), modems.end(), [](const rtty::ModemDescriptor& modem) {
             return modem.name == "MFSK32";
         });
+    std::string mfsk32LongMessage;
+    for (unsigned int repetition = 0; repetition < 6; ++repetition) {
+        mfsk32LongMessage += "MFSK32 timing drift test 123.\n";
+    }
+    constexpr double kClockScale = 1.002;
     if (!testGrayCode() || !testInterleaver() || !testFecRoundTrip()
             || !testFldigiFecVector() || !testCodedBitPipeline()
             || mfsk16 == modems.end() || mfsk32 == modems.end()
             || !testAudioRoundTrip(*mfsk16, "CQ test 123, MFSK16!\n")
-            || !testAudioRoundTrip(*mfsk32, "CQ test 123, MFSK32!\n")) {
+            || !testAudioRoundTrip(*mfsk32, "CQ test 123, MFSK32!\n")
+            || !testAudioRoundTrip(
+                *mfsk32, mfsk32LongMessage, kSampleRate * kClockScale)
+            || !testFldigiMFSK32Receive(
+                *mfsk32, "CQ test 123, MFSK32!\n", 1.0)
+            || !testFldigiMFSK32Receive(
+                *mfsk32, mfsk32LongMessage, kClockScale)) {
         return 1;
     }
     return 0;

@@ -24,7 +24,8 @@ public:
 
 private:
     std::array<double, kToneCount> analyze(std::uint64_t start) const;
-    void processSymbol(std::uint64_t start);
+    double tonePower(std::uint64_t start, unsigned int tone) const;
+    unsigned int processSymbol(std::uint64_t start);
     void decodeBit(unsigned int bit);
     void emitCodepoint(char character);
     void pruneSamples();
@@ -38,9 +39,12 @@ private:
     std::uint64_t samplesBase_ = 0;
     std::uint64_t totalSamples_ = 0;
     std::uint64_t nextScanStart_ = 0;
-    std::uint64_t nextSymbolStart_ = 0;
+    double nextSymbolStart_ = 0.0;
     std::uint64_t lowToneRunSamples_ = 0;
+    double symbolPeriodSamples_ = 0.0;
     std::atomic<bool> synchronized_{false};
+    unsigned int previousTone_ = 0;
+    bool hasPreviousTone_ = false;
     DiagonalInterleaver deinterleaver_{true};
     ViterbiDecoder decoder_;
     std::string varicodeBuffer_;

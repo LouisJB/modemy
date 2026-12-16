@@ -54,7 +54,8 @@ ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency,
       parameters_(parameters),
       symbolSamples_(static_cast<std::size_t>(
           std::llround(sampleRate / parameters.baudRate))),
-      scanStep_(std::max<std::size_t>(1, symbolSamples_ / 4)) {}
+      scanStep_(std::max<std::size_t>(1, symbolSamples_ / 4)),
+      symbolPeriodSamples_(static_cast<double>(symbolSamples_)) {}
 
 void ReceiveModem::process(const float* samples, std::size_t count) {
     if (samples == nullptr || count == 0) {
@@ -82,28 +83,103 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
                 nextScanStart_ + scanStep_;
             const std::size_t refinementStep =
                 std::max<std::size_t>(1, symbolSamples_ / 64);
-            nextSymbolStart_ = nextScanStart_ + symbolSamples_ / 2
-                - scanStep_;
+            nextSymbolStart_ = static_cast<double>(
+                nextScanStart_ + symbolSamples_ / 2 - scanStep_);
             for (std::uint64_t candidate = firstCandidate;
                  candidate <= lastCandidate
                      && candidate + symbolSamples_ <= totalSamples_;
                  candidate += refinementStep) {
                 if (strongestTone(analyze(candidate)) != 0) {
-                    nextSymbolStart_ = candidate + symbolSamples_ / 2
-                        - refinementStep / 2;
+                    nextSymbolStart_ = static_cast<double>(
+                        candidate + symbolSamples_ / 2
+                        - refinementStep / 2);
                     break;
                 }
             }
+            previousTone_ = 0;
+            hasPreviousTone_ = true;
         } else {
             lowToneRunSamples_ = 0;
         }
         nextScanStart_ += scanStep_;
     }
 
-    while (synchronized_.load()
-            && nextSymbolStart_ + symbolSamples_ <= totalSamples_) {
-        processSymbol(nextSymbolStart_);
-        nextSymbolStart_ += symbolSamples_;
+    const std::size_t timingSearchRadius = symbolSamples_ / 8;
+    while (synchronized_.load()) {
+        const auto expectedStart = static_cast<std::uint64_t>(
+            std::llround(nextSymbolStart_));
+        if (expectedStart + symbolSamples_ + timingSearchRadius
+                > totalSamples_) {
+            break;
+        }
+
+        unsigned int currentTone = strongestTone(analyze(expectedStart));
+        std::uint64_t symbolStart = expectedStart;
+        if (hasPreviousTone_ && currentTone != previousTone_) {
+            // Adjacent tone energies peak when the analysis windows meet at
+            // the actual symbol boundary.
+            const std::size_t searchStep =
+                std::max<std::size_t>(1, timingSearchRadius / 4);
+            const auto firstCandidate = static_cast<std::int64_t>(
+                expectedStart) - static_cast<std::int64_t>(
+                    timingSearchRadius);
+            const auto lastCandidate = static_cast<std::int64_t>(
+                expectedStart) + static_cast<std::int64_t>(
+                    timingSearchRadius);
+            std::array<double, 9> scores{};
+            double bestScore = -1.0;
+            std::size_t bestIndex = 0;
+            std::size_t index = 0;
+            for (std::int64_t candidate = firstCandidate;
+                 candidate <= lastCandidate;
+                 candidate += static_cast<std::int64_t>(searchStep)) {
+                if (candidate < static_cast<std::int64_t>(
+                                    samplesBase_ + symbolSamples_)) {
+                    ++index;
+                    continue;
+                }
+                const auto boundary = static_cast<std::uint64_t>(candidate);
+                const double previousMagnitude = std::sqrt(tonePower(
+                    boundary - symbolSamples_, previousTone_));
+                const double currentMagnitude =
+                    std::sqrt(tonePower(boundary, currentTone));
+                const double score = previousMagnitude + currentMagnitude;
+                scores[index] = score;
+                if (score > bestScore) {
+                    bestScore = score;
+                    symbolStart = boundary;
+                    bestIndex = index;
+                }
+                ++index;
+            }
+            if (bestIndex > 0 && bestIndex + 1 < index) {
+                const double left = scores[bestIndex - 1];
+                const double middle = scores[bestIndex];
+                const double right = scores[bestIndex + 1];
+                const double curvature = left - 2.0 * middle + right;
+                if (curvature < -1.0e-12) {
+                    const double fraction = std::clamp(
+                        0.5 * (left - right) / curvature, -1.0, 1.0);
+                    const auto correction = static_cast<std::int64_t>(
+                        std::llround(fraction * searchStep));
+                    symbolStart = static_cast<std::uint64_t>(
+                        static_cast<std::int64_t>(symbolStart) + correction);
+                }
+            }
+
+            const double timingError =
+                static_cast<double>(symbolStart) - nextSymbolStart_;
+            symbolPeriodSamples_ += 0.05 * timingError;
+            symbolPeriodSamples_ = std::clamp(
+                symbolPeriodSamples_,
+                static_cast<double>(symbolSamples_) * 0.98,
+                static_cast<double>(symbolSamples_) * 1.02);
+        }
+        currentTone = processSymbol(symbolStart);
+        previousTone_ = currentTone;
+        hasPreviousTone_ = true;
+        nextSymbolStart_ =
+            static_cast<double>(symbolStart) + symbolPeriodSamples_;
     }
     pruneSamples();
 }
@@ -115,7 +191,10 @@ void ReceiveModem::reset() {
     nextScanStart_ = 0;
     nextSymbolStart_ = 0;
     lowToneRunSamples_ = 0;
+    symbolPeriodSamples_ = static_cast<double>(symbolSamples_);
     synchronized_.store(false);
+    previousTone_ = 0;
+    hasPreviousTone_ = false;
     deinterleaver_ = DiagonalInterleaver(true);
     decoder_.reset();
     varicodeBuffer_.clear();
@@ -141,31 +220,37 @@ bool ReceiveModem::synchronized() const {
 std::array<double, kToneCount> ReceiveModem::analyze(
         std::uint64_t start) const {
     std::array<double, kToneCount> powers{};
-    const double lowestTone = centerFrequency_.load()
-        - 7.5 * parameters_.toneSpacing;
     for (std::size_t tone = 0; tone < kToneCount; ++tone) {
-        const double frequency = lowestTone
-            + static_cast<double>(tone) * parameters_.toneSpacing;
-        const double coefficient = 2.0 * std::cos(
-            2.0 * kPi * frequency / sampleRate_);
-        double previous = 0.0;
-        double previousPrevious = 0.0;
-        const std::uint64_t offset = start - samplesBase_;
-        for (std::size_t i = 0; i < symbolSamples_; ++i) {
-            const double current = samples_[static_cast<std::size_t>(
-                offset + i)] + coefficient * previous - previousPrevious;
-            previousPrevious = previous;
-            previous = current;
-        }
-        powers[tone] = std::max(0.0,
-            previous * previous + previousPrevious * previousPrevious
-            - coefficient * previous * previousPrevious);
+        powers[tone] = tonePower(start, static_cast<unsigned int>(tone));
     }
     return powers;
 }
 
-void ReceiveModem::processSymbol(std::uint64_t start) {
+double ReceiveModem::tonePower(std::uint64_t start,
+                               unsigned int tone) const {
+    const double lowestTone = centerFrequency_.load()
+        - 7.5 * parameters_.toneSpacing;
+    const double frequency = lowestTone
+        + static_cast<double>(tone) * parameters_.toneSpacing;
+    const double coefficient = 2.0 * std::cos(
+        2.0 * kPi * frequency / sampleRate_);
+    double previous = 0.0;
+    double previousPrevious = 0.0;
+    const std::uint64_t offset = start - samplesBase_;
+    for (std::size_t i = 0; i < symbolSamples_; ++i) {
+        const double current = samples_[static_cast<std::size_t>(
+            offset + i)] + coefficient * previous - previousPrevious;
+        previousPrevious = previous;
+        previous = current;
+    }
+    return std::max(0.0,
+        previous * previous + previousPrevious * previousPrevious
+        - coefficient * previous * previousPrevious);
+}
+
+unsigned int ReceiveModem::processSymbol(std::uint64_t start) {
     const auto powers = analyze(start);
+    const unsigned int tone = strongestTone(powers);
     std::array<float, 4> softBits{};
     double totalMagnitude = 0.0;
     double maximumMagnitude = 0.0;
@@ -201,6 +286,7 @@ void ReceiveModem::processSymbol(std::uint64_t start) {
             decodeBit(bit);
         }
     }
+    return tone;
 }
 
 void ReceiveModem::decodeBit(unsigned int bit) {
@@ -251,7 +337,9 @@ void ReceiveModem::emitCodepoint(char character) {
 
 void ReceiveModem::pruneSamples() {
     const std::uint64_t keepFrom = synchronized_.load()
-        ? nextSymbolStart_ : nextScanStart_;
+        ? static_cast<std::uint64_t>(std::max(0.0, std::floor(
+              nextSymbolStart_)))
+        : nextScanStart_;
     if (keepFrom <= samplesBase_ + sampleRate_) {
         return;
     }
