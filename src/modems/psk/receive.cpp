@@ -14,6 +14,9 @@ constexpr double kLowPassCutoffHz = 120.0;
 constexpr double kMinimumPowerRatio = 0.18;
 constexpr double kBitZeroThreshold = 0.35;
 constexpr double kSignalPresenceRatio = 0.05;
+constexpr double kSymbolWindowHalfWidth = 0.4;
+constexpr double kTimingShapeGain = 0.4;
+constexpr std::uint64_t kTimingMetricDecimation = 16;
 
 }  // namespace
 
@@ -89,16 +92,30 @@ void ReceiveModem::processSample(float sample, std::uint64_t sampleIndex) {
     }
 
     if (synchronized_.load()) {
-        const double halfWindow = symbolPeriodSamples_ * 0.12;
+        const double halfWindow =
+            symbolPeriodSamples_ * kSymbolWindowHalfWidth;
         if (!symbolWindowActive_
                 && static_cast<double>(sampleIndex)
                     >= nextSymbolCenter_ - halfWindow) {
             symbolWindowActive_ = true;
+            windowLeftAmplitude_ = 0.0;
+            windowRightAmplitude_ = 0.0;
+            windowLeftSamples_ = 0;
+            windowRightSamples_ = 0;
             windowMinimumPower_ = power;
             windowMaximumPower_ = power;
             windowMinimumSample_ = sampleIndex;
         }
         if (symbolWindowActive_) {
+            if (sampleIndex % kTimingMetricDecimation == 0) {
+                if (static_cast<double>(sampleIndex) < nextSymbolCenter_) {
+                    windowLeftAmplitude_ += std::sqrt(power);
+                    ++windowLeftSamples_;
+                } else {
+                    windowRightAmplitude_ += std::sqrt(power);
+                    ++windowRightSamples_;
+                }
+            }
             if (power < windowMinimumPower_) {
                 windowMinimumPower_ = power;
                 windowMinimumSample_ = sampleIndex;
@@ -181,6 +198,13 @@ void ReceiveModem::finishSymbolWindow() {
         ? 0U : 1U;
     const double predictedCenter = nextSymbolCenter_;
     const std::uint64_t actualCenter = windowMinimumSample_;
+    const double leftMean = windowLeftSamples_ == 0 ? 0.0
+        : windowLeftAmplitude_ / windowLeftSamples_;
+    const double rightMean = windowRightSamples_ == 0 ? 0.0
+        : windowRightAmplitude_ / windowRightSamples_;
+    const double meanSum = leftMean + rightMean;
+    const double envelopeTimingError = meanSum > 1.0e-12
+        ? (rightMean - leftMean) / meanSum : 0.0;
 
     if (bit == 0) {
         if (haveLastDataZero_ && symbolIndex_ > lastDataZeroSymbol_) {
@@ -202,8 +226,12 @@ void ReceiveModem::finishSymbolWindow() {
 
     decodeBit(bit);
     ++symbolIndex_;
+    const double minimumTimingError =
+        static_cast<double>(actualCenter) - predictedCenter;
     const double timingCorrection = bit == 0
-        ? 0.35 * (static_cast<double>(actualCenter) - predictedCenter)
+        ? 0.35 * (0.5 * minimumTimingError
+            + 0.5 * kTimingShapeGain * symbolPeriodSamples_
+                * envelopeTimingError)
         : 0.0;
     nextSymbolCenter_ = predictedCenter + symbolPeriodSamples_
         + timingCorrection;
@@ -257,6 +285,10 @@ void ReceiveModem::resetSignalState() {
     lastDataZeroSample_ = 0;
     lastDataZeroSymbol_ = 0;
     haveLastDataZero_ = false;
+    windowLeftAmplitude_ = 0.0;
+    windowRightAmplitude_ = 0.0;
+    windowLeftSamples_ = 0;
+    windowRightSamples_ = 0;
     windowMinimumPower_ = 0.0;
     windowMaximumPower_ = 0.0;
     windowMinimumSample_ = 0;

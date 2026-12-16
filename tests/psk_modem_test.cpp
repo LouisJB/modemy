@@ -93,11 +93,10 @@ std::vector<float> makePskSignal(const std::string& text, double centerFrequency
             bits[symbol] == 0 ? -previousLevel : previousLevel;
         const std::size_t count = end - start;
         for (std::size_t position = 0; position < count; ++position) {
-            const double progress = static_cast<double>(position + 1) / count;
-            const double transition =
-                0.5 - 0.5 * std::cos(3.14159265358979323846 * progress);
-            const double level = previousLevel
-                + (targetLevel - previousLevel) * transition;
+            const double shapeA = 0.5 * std::cos(
+                3.14159265358979323846 * position / count) + 0.5;
+            const double level = shapeA * previousLevel
+                + (1.0 - shapeA) * targetLevel;
             samples.push_back(static_cast<float>(level * std::cos(phase)));
             phase += 2.0 * 3.14159265358979323846 * centerFrequency
                 / kSampleRate;
@@ -111,10 +110,11 @@ std::vector<float> makePskSignal(const std::string& text, double centerFrequency
 }
 
 bool testReceiveSignal(const rtty::ModemDescriptor& modem,
-                       const std::string& expected, double clockScale) {
+                       const std::string& expected, double clockScale,
+                       double tuningOffset = 2.0) {
     auto receiver = rtty::createReceiveModem(
         modem, {kSampleRate, rtty::modems::psk::kBaudRate,
-                kCenterFrequency + 2.0, 0.0, false});
+                kCenterFrequency + tuningOffset, 0.0, false});
     std::string decoded;
     receiver->setTextCallback([&decoded](char character) {
         decoded.push_back(character);
@@ -227,7 +227,9 @@ int main() {
             || !testApplicationRoundTrip(*modem, printableAscii)
             || !testApplicationRoundTrip(*modem, longText)
             || !testReceiveSignal(*modem, text, 1.0)
-            || !testReceiveSignal(*modem, longText, kClockScale)) {
+            || !testReceiveSignal(*modem, longText, kClockScale)
+            || !testReceiveSignal(*modem, longText, 1.005, 5.0)
+            || !testReceiveSignal(*modem, longText, 0.995, -5.0)) {
         return 1;
     }
     return 0;

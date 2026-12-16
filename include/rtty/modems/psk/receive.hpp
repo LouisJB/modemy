@@ -47,6 +47,10 @@ private:
     std::uint64_t lastDataZeroSample_ = 0;
     std::uint64_t lastDataZeroSymbol_ = 0;
     bool haveLastDataZero_ = false;
+    double windowLeftAmplitude_ = 0.0;
+    double windowRightAmplitude_ = 0.0;
+    std::size_t windowLeftSamples_ = 0;
+    std::size_t windowRightSamples_ = 0;
     double windowMinimumPower_ = 0.0;
     double windowMaximumPower_ = 0.0;
     std::uint64_t windowMinimumSample_ = 0;
