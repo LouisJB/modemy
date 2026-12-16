@@ -25,7 +25,7 @@ private:
     void searchPreamble();
     bool estimatePreambleTiming(std::uint64_t start, double& refinedStart,
                                 double& refinedPeriod) const;
-    bool scorePreamble(double start, double period,
+    bool scorePreamble(double start, double period, bool reverse,
                        double& frequencyOffset, double& score) const;
     bool meanFrequency(double start, double period, double& frequency,
                        double& magnitude) const;
@@ -58,6 +58,7 @@ private:
     std::uint64_t nextSearchStart_ = 0;
     double nextSymbolStart_ = 0.0;
     unsigned int previousTone_ = 0;
+    bool reverse_ = false;
     std::uint64_t lowSignalSamples_ = 0;
     std::atomic<bool> synchronized_{false};
     std::string varicodeBuffer_;

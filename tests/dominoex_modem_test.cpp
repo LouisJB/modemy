@@ -87,7 +87,8 @@ void appendCharacter(std::vector<unsigned int>& tones,
 
 std::vector<float> makeFldigiStyleSignal(
         const std::string& text, double centerFrequency,
-        double clockScale = 1.0, std::size_t leadingSilence = 1379) {
+        double clockScale = 1.0, std::size_t leadingSilence = 1379,
+        bool reverse = false) {
     using namespace rtty::modems::dominoex;
     std::vector<unsigned int> tones(kHeaderTones.begin(), kHeaderTones.end());
     unsigned int previousTone = kHeaderTones.back();
@@ -109,8 +110,10 @@ std::vector<float> makeFldigiStyleSignal(
             std::llround(static_cast<double>(symbol) * period));
         const auto end = static_cast<std::size_t>(
             std::llround(static_cast<double>(symbol + 1) * period));
+        const unsigned int transmittedTone = reverse
+            ? kToneCount - 1U - tones[symbol] : tones[symbol];
         const double frequency = centerFrequency
-            + (static_cast<double>(tones[symbol]) - 8.5) * kToneSpacing;
+            + (static_cast<double>(transmittedTone) - 8.5) * kToneSpacing;
         const double phaseStep = 2.0 * kPi * frequency / kSampleRate;
         for (std::size_t sample = start; sample < end; ++sample) {
             samples.push_back(static_cast<float>(std::cos(phase)));
@@ -125,7 +128,7 @@ std::vector<float> makeFldigiStyleSignal(
 
 bool testReceiveSignal(const rtty::ModemDescriptor& modem,
                        const std::string& expected, double clockScale,
-                       double tuningOffset) {
+                       double tuningOffset, bool reverse = false) {
     auto receiver = rtty::createReceiveModem(
         modem, {kSampleRate, modem.fixedBaudRate,
                 kCenterFrequency, 0.0, false});
@@ -135,7 +138,7 @@ bool testReceiveSignal(const rtty::ModemDescriptor& modem,
     });
 
     const auto signal = makeFldigiStyleSignal(
-        expected, kCenterFrequency + tuningOffset, clockScale);
+        expected, kCenterFrequency + tuningOffset, clockScale, 1379, reverse);
     for (std::size_t offset = 0; offset < signal.size(); offset += 257) {
         const std::size_t count = std::min<std::size_t>(
             257, signal.size() - offset);
@@ -260,6 +263,8 @@ int main() {
             || !testReceiveSignal(*modem, "e t", 1.005, 2.0)
             || !testReceiveSignal(*modem, "DominoEX 11\nRX/TX test!",
                                   0.995, -3.0)
+            || !testReceiveSignal(*modem, "Reverse tone order test", 1.0,
+                                  1.5, true)
             || !testApplicationRoundTrip(
                 *modem, "DominoEX11: Aa Zz 0123!?.,\n")
             || !testApplicationRoundTrip(*modem, printableAscii)) {

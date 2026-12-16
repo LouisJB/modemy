@@ -131,31 +131,36 @@ void ReceiveModem::searchPreamble() {
         1, static_cast<std::uint64_t>(std::llround(
                symbolPeriodNominal_ / 16.0)));
     while (nextSearchStart_ + symbolSpan <= totalSamples_) {
-        double coarseOffset = 0.0;
-        double coarseScore = 0.0;
-        if (scorePreamble(static_cast<double>(nextSearchStart_),
-                          symbolPeriodNominal_, coarseOffset, coarseScore)
-                && coarseScore <= kToneSpacing * kPreambleTolerance) {
-            double refinedStart = 0.0;
-            double refinedPeriod = 0.0;
-            double refinedOffset = 0.0;
-            double refinedScore = 0.0;
-            if (estimatePreambleTiming(nextSearchStart_, refinedStart,
-                                       refinedPeriod)
-                    && scorePreamble(refinedStart, refinedPeriod,
-                                     refinedOffset, refinedScore)
-                    && refinedScore <= kToneSpacing * kPreambleTolerance) {
-                frequencyOffset_ = refinedOffset;
-                symbolPeriod_ = refinedPeriod;
-                nextSymbolStart_ =
-                    refinedStart + kHeaderSymbols * symbolPeriod_;
-                previousTone_ = kHeaderTones.back();
-                varicodeBuffer_.clear();
-                pendingCarriageReturn_ = false;
-                suppressNextCarriageReturn_ = false;
-                lowSignalSamples_ = 0;
-                synchronized_.store(true);
-                return;
+        for (const bool reverse : {false, true}) {
+            double coarseOffset = 0.0;
+            double coarseScore = 0.0;
+            if (scorePreamble(static_cast<double>(nextSearchStart_),
+                              symbolPeriodNominal_, reverse,
+                              coarseOffset, coarseScore)
+                    && coarseScore <= kToneSpacing * kPreambleTolerance) {
+                double refinedStart = 0.0;
+                double refinedPeriod = 0.0;
+                double refinedOffset = 0.0;
+                double refinedScore = 0.0;
+                if (estimatePreambleTiming(nextSearchStart_, refinedStart,
+                                           refinedPeriod)
+                        && scorePreamble(refinedStart, refinedPeriod,
+                                         reverse, refinedOffset, refinedScore)
+                        && refinedScore
+                            <= kToneSpacing * kPreambleTolerance) {
+                    frequencyOffset_ = refinedOffset;
+                    symbolPeriod_ = refinedPeriod;
+                    nextSymbolStart_ =
+                        refinedStart + kHeaderSymbols * symbolPeriod_;
+                    previousTone_ = kHeaderTones.back();
+                    reverse_ = reverse;
+                    varicodeBuffer_.clear();
+                    pendingCarriageReturn_ = false;
+                    suppressNextCarriageReturn_ = false;
+                    lowSignalSamples_ = 0;
+                    synchronized_.store(true);
+                    return;
+                }
             }
         }
         nextSearchStart_ += scanStep;
@@ -231,7 +236,7 @@ bool ReceiveModem::estimatePreambleTiming(
         && rmsResidual <= symbolPeriodNominal_ * 0.03;
 }
 
-bool ReceiveModem::scorePreamble(double start, double period,
+bool ReceiveModem::scorePreamble(double start, double period, bool reverse,
                                 double& frequencyOffset,
                                 double& score) const {
     std::array<double, kHeaderSymbols> residuals{};
@@ -244,8 +249,11 @@ bool ReceiveModem::scorePreamble(double start, double period,
                 || magnitude < kMinimumMagnitude) {
             return false;
         }
+        const unsigned int expectedTone = reverse
+            ? kToneCount - 1U - kHeaderTones[symbol]
+            : kHeaderTones[symbol];
         const double expected =
-            (static_cast<double>(kHeaderTones[symbol]) - 8.5) * kToneSpacing;
+            (static_cast<double>(expectedTone) - 8.5) * kToneSpacing;
         residuals[symbol] = frequency - expected;
         residualSum += residuals[symbol];
     }
@@ -293,7 +301,9 @@ void ReceiveModem::decodeAvailableSymbols() {
     while (synchronized_.load()
             && nextSymbolStart_ + symbolPeriod_ <= totalSamples_) {
         const double symbolStart = nextSymbolStart_;
-        const unsigned int currentTone = decodeSymbol(symbolStart);
+        const unsigned int measuredTone = decodeSymbol(symbolStart);
+        const unsigned int currentTone = reverse_
+            ? kToneCount - 1U - measuredTone : measuredTone;
         const unsigned int symbol = symbolFromTones(previousTone_, currentTone);
         if (symbol < 16U) {
             decodeNibble(symbol);
@@ -414,6 +424,7 @@ void ReceiveModem::resetSignalState() {
     nextSymbolStart_ = 0.0;
     symbolPeriod_ = symbolPeriodNominal_;
     previousTone_ = 0;
+    reverse_ = false;
     lowSignalSamples_ = 0;
     synchronized_.store(false);
     varicodeBuffer_.clear();

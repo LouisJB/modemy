@@ -76,7 +76,7 @@ constexpr std::array<ModemDescriptor, 5> kModems = {{
         "DominoEX11 RX  |  IFK+  |  Varicode",
         "DominoEX11 TX  |  IFK+  |  audio only",
         "18-tone IFK+; 10.77 symbols/s",
-        "Preamble frequency steps + varicode",
+        "Auto normal/reverse header lock",
         "BW",
         ModemFamily::DominoEx,
         false,
