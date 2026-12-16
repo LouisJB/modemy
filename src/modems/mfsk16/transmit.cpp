@@ -130,7 +130,7 @@ void TransmitModem::encodeBit(unsigned int bit) {
         ++pendingBitCount_;
         if (pendingBitCount_ == 4) {
             const unsigned int interleaved = interleaver_.process(pendingBits_);
-            tones_.push_back(grayEncode(interleaved));
+            tones_.push_back(mfskToneFromSymbol(interleaved));
             pendingBits_ = 0;
             pendingBitCount_ = 0;
         }

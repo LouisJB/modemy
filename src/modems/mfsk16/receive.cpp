@@ -11,6 +11,7 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMinimumTonePower = 1.0e-12;
+constexpr double kMinimumToneDominance = 0.2;
 
 unsigned int strongestTone(const std::array<double, kToneCount>& powers) {
     return static_cast<unsigned int>(
@@ -164,22 +165,30 @@ std::array<double, kToneCount> ReceiveModem::analyze(
 void ReceiveModem::processSymbol(std::uint64_t start) {
     const auto powers = analyze(start);
     std::array<float, 4> softBits{};
-    for (unsigned int bitPosition = 0; bitPosition < softBits.size();
-         ++bitPosition) {
-        double zeroPower = 0.0;
-        double onePower = 0.0;
-        for (unsigned int tone = 0; tone < kToneCount; ++tone) {
-            const unsigned int nibble = grayDecode(tone);
-            const bool bit = ((nibble >> (3U - bitPosition)) & 1U) != 0;
-            if (bit) {
-                onePower = std::max(onePower, powers[tone]);
-            } else {
-                zeroPower = std::max(zeroPower, powers[tone]);
+    double totalMagnitude = 0.0;
+    double maximumMagnitude = 0.0;
+    std::array<double, kToneCount> magnitudes{};
+    for (std::size_t tone = 0; tone < powers.size(); ++tone) {
+        magnitudes[tone] = std::sqrt(powers[tone]);
+        totalMagnitude += magnitudes[tone];
+        maximumMagnitude = std::max(maximumMagnitude, magnitudes[tone]);
+    }
+    if (totalMagnitude <= std::sqrt(kMinimumTonePower)
+            || maximumMagnitude / totalMagnitude < kMinimumToneDominance) {
+        softBits.fill(0.0F);
+    } else {
+        for (unsigned int bitPosition = 0; bitPosition < softBits.size();
+             ++bitPosition) {
+            double decision = 0.0;
+            const unsigned int bitMask = 1U << (3U - bitPosition);
+            for (unsigned int tone = 0; tone < kToneCount; ++tone) {
+                const unsigned int nibble = mfskSymbolFromTone(tone);
+                decision += (nibble & bitMask) != 0
+                    ? magnitudes[tone] : -magnitudes[tone];
             }
+            softBits[bitPosition] = static_cast<float>(
+                decision / totalMagnitude);
         }
-        const double denominator = zeroPower + onePower + kMinimumTonePower;
-        softBits[bitPosition] = static_cast<float>(
-            (onePower - zeroPower) / denominator);
     }
     const auto decodedBits = deinterleaver_.processSoft(softBits);
     for (unsigned int pair = 0; pair < 2; ++pair) {

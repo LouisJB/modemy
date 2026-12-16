@@ -99,16 +99,16 @@ inline std::array<unsigned int, 2> convolutionalBits(
             parity(static_cast<std::uint8_t>(reg & 0x4fU))};
 }
 
-inline unsigned int grayEncode(unsigned int value) {
-    return value ^ (value >> 1);
+inline unsigned int mfskToneFromSymbol(unsigned int value) {
+    unsigned int tone = value;
+    for (unsigned int shift = value >> 1; shift != 0; shift >>= 1) {
+        tone ^= shift;
+    }
+    return tone;
 }
 
-inline unsigned int grayDecode(unsigned int value) {
-    unsigned int decoded = value;
-    for (unsigned int shift = value >> 1; shift != 0; shift >>= 1) {
-        decoded ^= shift;
-    }
-    return decoded;
+inline unsigned int mfskSymbolFromTone(unsigned int tone) {
+    return tone ^ (tone >> 1);
 }
 
 class DiagonalInterleaver {
@@ -170,7 +170,7 @@ public:
     bool process(float first, float second,
                  unsigned int& decodedBit) {
         constexpr unsigned int kStates = 64;
-        constexpr unsigned int kTraceback = 42;
+        constexpr unsigned int kTraceback = 45;
         constexpr float kInfinity = std::numeric_limits<float>::max() / 4.0F;
 
         std::array<float, kStates> nextMetrics;

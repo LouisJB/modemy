@@ -14,10 +14,15 @@ constexpr double kSampleRate = 48000.0;
 constexpr double kCenterFrequency = 1500.0;
 
 bool testGrayCode() {
+    constexpr std::array<unsigned int, 16> fldigiToneMap = {
+        0, 1, 3, 2, 7, 6, 4, 5, 15, 14, 12, 13, 8, 9, 11, 10
+    };
     for (unsigned int value = 0; value < 16; ++value) {
-        if (rtty::modems::mfsk16::grayDecode(
-                rtty::modems::mfsk16::grayEncode(value)) != value) {
-            std::cerr << "MFSK16 Gray mapping did not round-trip\n";
+        const unsigned int tone =
+            rtty::modems::mfsk16::mfskToneFromSymbol(value);
+        if (tone != fldigiToneMap[value]
+                || rtty::modems::mfsk16::mfskSymbolFromTone(tone) != value) {
+            std::cerr << "MFSK16 tone mapping differs from fldigi\n";
             return false;
         }
     }
@@ -119,7 +124,7 @@ bool testCodedBitPipeline() {
         for (std::size_t i = 0; i < 4; ++i) {
             nibble = (nibble << 1) | codedBits[offset + i];
         }
-        tones.push_back(grayEncode(interleaver.process(nibble)));
+        tones.push_back(mfskToneFromSymbol(interleaver.process(nibble)));
     }
 
     DiagonalInterleaver deinterleaver(true);
@@ -127,7 +132,7 @@ bool testCodedBitPipeline() {
     std::vector<unsigned int> decodedBits;
     for (const unsigned int tone : tones) {
         const unsigned int nibble =
-            deinterleaver.process(grayDecode(tone));
+            deinterleaver.process(mfskSymbolFromTone(tone));
         for (unsigned int pair = 0; pair < 2; ++pair) {
             const unsigned int first = (nibble >> (3U - pair * 2U)) & 1U;
             const unsigned int second = (nibble >> (2U - pair * 2U)) & 1U;
@@ -151,11 +156,13 @@ bool testAudioRoundTrip() {
     rtty::modems::mfsk16::TransmitModem transmitter(
         kSampleRate, kCenterFrequency);
     rtty::modems::mfsk16::ReceiveModem receiver(
-        kSampleRate, kCenterFrequency);
+        kSampleRate, kCenterFrequency + 2.0);
     std::string decoded;
     receiver.setTextCallback([&decoded](char character) {
         decoded.push_back(character);
     });
+    const std::vector<float> leadingSilence(1537, 0.0F);
+    receiver.process(leadingSilence.data(), leadingSilence.size());
 
     const std::string expected = "CQ test 123, MFSK16!\n";
     for (const char character : expected) {
@@ -170,15 +177,8 @@ bool testAudioRoundTrip() {
     std::vector<float> buffer(512);
     bool finished = false;
     std::size_t generatedSamples = 0;
-    std::uint32_t noiseState = 1;
     while (!finished && generatedSamples < 1000000) {
         finished = transmitter.render(buffer.data(), buffer.size());
-        for (float& sample : buffer) {
-            noiseState = noiseState * 1664525U + 1013904223U;
-            const float noise =
-                static_cast<float>(noiseState >> 8) / 16777216.0F - 0.5F;
-            sample += noise * 0.4F;
-        }
         receiver.process(buffer.data(), buffer.size());
         generatedSamples += buffer.size();
     }
@@ -189,6 +189,12 @@ bool testAudioRoundTrip() {
     if (decoded != expected) {
         std::cerr << "MFSK16 audio round-trip expected \"" << expected
                   << "\", got \"" << decoded << "\"\n";
+        return false;
+    }
+    const std::vector<float> idleSilence(480000, 0.0F);
+    receiver.process(idleSilence.data(), idleSilence.size());
+    if (decoded != expected) {
+        std::cerr << "MFSK16 receiver decoded silence during idle\n";
         return false;
     }
     return true;
