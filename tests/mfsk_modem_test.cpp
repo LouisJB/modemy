@@ -255,7 +255,7 @@ std::vector<float> makeFldigiMFSK32Signal(
     }
 
     const double baudRate = modem.fixedBaudRate / clockScale;
-    const double toneSpacing = modem.fixedToneSpacing / clockScale;
+    const double toneSpacing = modem.fixedRangeValue / clockScale;
     const double lowestTone = kCenterFrequency - 7.5 * toneSpacing;
     double phase = 0.0;
     double totalSymbols = 0.0;

@@ -1,0 +1,46 @@
+#pragma once
+
+#include "rtty/modem.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <string_view>
+
+namespace rtty::modems::psk {
+
+class TransmitModem : public ::rtty::TransmitModem {
+public:
+    TransmitModem(double sampleRate, double centerFrequency);
+
+    bool enqueueCharacter(char character, std::string& error) override;
+    void finishAfterQueue() override;
+    void requestStop() override;
+    bool render(float* samples, std::size_t count) override;
+
+private:
+    void encodeCode(std::string_view code);
+    std::size_t samplesForSymbol();
+    bool startNextSymbol();
+
+    double sampleRate_;
+    double centerFrequency_;
+    double phase_ = 0.0;
+    double previousLevel_ = 1.0;
+    double symbolStartLevel_ = 1.0;
+    double symbolTargetLevel_ = 1.0;
+    std::uint64_t totalSymbols_ = 0;
+    std::deque<unsigned char> bits_;
+    mutable std::mutex mutex_;
+    bool finishRequested_ = false;
+    bool stopRequested_ = false;
+    bool finished_ = false;
+    unsigned int tailBitsRemaining_ = 0;
+    std::size_t symbolSamplesRemaining_ = 0;
+    std::size_t symbolSamplesTotal_ = 0;
+    std::size_t symbolSamplePosition_ = 0;
+};
+
+}  // namespace rtty::modems::psk

@@ -76,7 +76,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
-- `F12`: Select RTTY, MFSK16, or MFSK32
+- `F12`: Select RTTY, MFSK16, MFSK32, or BPSK31
 
 ## Transmitter controls
 
@@ -90,12 +90,13 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
-- `F12`: Select RTTY, MFSK16, or MFSK32 (while stopped)
+- `F12`: Select RTTY, MFSK16, MFSK32, or BPSK31 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
-lowercase letters as uppercase. MFSK16 and MFSK32 preserve printable ASCII case.
-Unsupported characters are reported rather than silently substituted.
+lowercase letters as uppercase. MFSK16, MFSK32, and BPSK31 preserve printable
+ASCII case. Unsupported characters are reported rather than silently
+substituted.
 
 The TX output level defaults to 35% and is applied after modulation. 100% is
 full-scale audio and may clip depending on the output device. Each mode
@@ -115,6 +116,13 @@ lowest-tone preamble for acquisition. Reception acquires symbol timing from
 this preamble. Both MFSK modes share the parameterized implementation; F5 baud
 and F6 polarity controls apply only to RTTY. MFSK32 has been verified with
 clean application loopback, but has not yet been cross-tested against fldigi.
+
+BPSK31 uses differential binary phase-shift keying at 31.25 baud, raised-cosine
+phase transitions, and PSK31 Varicode with two zero delimiter bits per
+character. Its dedicated receiver acquires timing from the alternating-phase
+preamble and detects the shaped transitions. PSK31 has no forward-error
+correction. It has clean application loopback and synthetic tuning/clock-offset
+coverage; external fldigi interoperability still needs testing.
 
 Set the initial TX level from the command line if desired:
 

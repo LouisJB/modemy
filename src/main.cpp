@@ -1,6 +1,7 @@
 #include "rtty/audio_capture.hpp"
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
+#include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modem_menu.hpp"
 
@@ -379,9 +380,9 @@ UiSnapshot snapshot(const SharedState& state) {
 
 void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             int selectedDevice, const rtty::ModemDescriptor& modem,
-            bool mfskSynchronized,
+            bool signalLocked,
             double baudRate, double centerFrequency,
-            double shift,
+            double rangeValue,
             bool reversePolarity, bool colorsEnabled) {
     const UiSnapshot current = snapshot(state);
     erase();
@@ -452,7 +453,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "INPUT");
     mvaddstr(3, 2, "MODE");
-    mvaddstr(4, 2, "TONES");
+    mvaddstr(4, 2, modem.family == rtty::ModemFamily::Psk ? "RANGE" : "TONES");
     mvaddstr(5, 2, "SIGNAL");
     mvaddstr(6, 2, "DETECTOR");
     attroff(style(kPairInfo, A_BOLD));
@@ -464,16 +465,17 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddstr(3, 11, "Baud");
     mvaddstr(3, 23, "Center");
     const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
-    mvaddstr(3, 36, rttyMode ? "Shift" : "Spacing");
+    mvaddnstr(3, 36, modem.rangeLabel.data(), 8);
     mvaddstr(3, 48, "Rev");
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairActive, A_BOLD));
     mvprintw(3, 16, "%.2f", baudRate);
     mvprintw(3, 30, "%.0f", centerFrequency);
-    mvprintw(3, 42, "%.0f", shift);
+    mvprintw(3, 42, modem.family == rtty::ModemFamily::Psk
+        ? "%.1f" : "%.0f", rangeValue);
     mvprintw(3, 52, "%s",
              rttyMode ? (reversePolarity ? "On" : "Off") : "N/A");
-    const double halfSpan = rtty::modemHalfSpan(modem, shift);
+    const double halfSpan = rtty::modemHalfSpan(modem, rangeValue);
     mvprintw(4, 11, "%.1f - %.1f Hz",
              centerFrequency - halfSpan, centerFrequency + halfSpan);
     attroff(style(kPairActive, A_BOLD));
@@ -483,13 +485,16 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         : (current.signal.tone == rtty::modems::rtty::Tone::Space
             ? "SPACE" : "NONE");
     const bool signalDetected = rttyMode
-        ? current.signal.detected : mfskSynchronized;
+        ? current.signal.detected : signalLocked;
     const short signalPair = signalDetected
         ? kPairActive : kPairWarning;
     attron(style(signalPair, A_BOLD));
     mvprintw(5, 11, "%s", rttyMode
         ? (current.signal.detected ? "DETECTED" : "NO SIGNAL")
-        : (mfskSynchronized ? "SYNC LOCKED" : "WAITING FOR PREAMBLE"));
+        : (signalLocked
+            ? (modem.family == rtty::ModemFamily::Psk
+                ? "CARRIER LOCKED" : "SYNC LOCKED")
+            : "WAITING FOR PREAMBLE"));
     attroff(style(signalPair, A_BOLD));
     if (rttyMode) {
         mvprintw(5, 23, "Mark/space power %.6f / %.6f",
@@ -658,13 +663,16 @@ int main(int argc, char** argv) {
             ? static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
                   .baudRate()
             : modem.fixedBaudRate;
-        const bool mfskSynchronized = !rttyMode
-            && static_cast<rtty::modems::mfsk::ReceiveModem&>(*decoder)
-                   .synchronized();
-        drawUi(shared, *capture, selectedDevice, modem, mfskSynchronized,
+        const bool signalLocked = modem.family == rtty::ModemFamily::Mfsk
+            ? static_cast<rtty::modems::mfsk::ReceiveModem&>(*decoder)
+                  .synchronized()
+            : (modem.family == rtty::ModemFamily::Psk
+                && static_cast<rtty::modems::psk::ReceiveModem&>(*decoder)
+                       .synchronized());
+        drawUi(shared, *capture, selectedDevice, modem, signalLocked,
                baudRate,
                centerFrequency,
-               rttyMode ? options.shift : modem.fixedToneSpacing,
+               rttyMode ? options.shift : modem.fixedRangeValue,
                reversePolarity, colorsEnabled);
         const int key = getch();
         switch (key) {
@@ -786,7 +794,9 @@ int main(int argc, char** argv) {
                     shared.message = std::string(selected.name)
                         + (selected.family == rtty::ModemFamily::Rtty
                             ? " modem selected"
-                            : " selected; waiting for tuning preamble");
+                            : (selected.family == rtty::ModemFamily::Psk
+                                ? " selected; waiting for PSK31 preamble"
+                                : " selected; waiting for tuning preamble"));
                 }
             }
             break;

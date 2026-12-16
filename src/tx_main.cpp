@@ -255,7 +255,7 @@ bool enqueueTextCharacter(rtty::TransmitModem& modem, char character,
 void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
             int selectedDevice, const rtty::ModemDescriptor& modem,
             double baudRate,
-            double centerFrequency, double shift,
+            double centerFrequency, double rangeValue,
             bool reversePolarity, float outputLevel, bool colorsEnabled,
             const std::string& message) {
     erase();
@@ -292,15 +292,15 @@ void drawUi(const std::string& text, const rtty::AudioPlayback& playback,
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(3, 11, "Baud");
     mvaddstr(3, 23, "Center");
-    const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
-    mvaddstr(3, 36, rttyMode ? "Shift" : "Spacing");
+    mvaddnstr(3, 36, modem.rangeLabel.data(), 8);
     mvaddstr(3, 48, "Rev");
     mvaddstr(3, 57, "Out");
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairActive, A_BOLD));
     mvprintw(3, 16, "%.2f", baudRate);
     mvprintw(3, 30, "%.0f", centerFrequency);
-    mvprintw(3, 42, "%.0f", shift);
+    mvprintw(3, 42, modem.family == rtty::ModemFamily::Psk
+        ? "%.1f" : "%.0f", rangeValue);
     mvprintw(3, 52, "%s", modem.adjustablePolarity
         ? (reversePolarity ? "On" : "Off") : "N/A");
     attroff(style(kPairActive, A_BOLD));
@@ -462,10 +462,10 @@ int main(int argc, char** argv) {
         const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
         const double activeBaudRate = rttyMode
             ? baudRate : modem.fixedBaudRate;
-        const double activeSpacing = rttyMode
-            ? options.shift : modem.fixedToneSpacing;
+        const double activeRangeValue = rttyMode
+            ? options.shift : modem.fixedRangeValue;
         drawUi(text, playback, selectedDevice, modem, activeBaudRate,
-               centerFrequency, activeSpacing, reversePolarity,
+               centerFrequency, activeRangeValue, reversePolarity,
                playback.outputLevel(),
                colorsEnabled, message);
         const int key = getch();

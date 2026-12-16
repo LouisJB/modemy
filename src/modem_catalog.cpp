@@ -2,22 +2,27 @@
 
 #include "rtty/modems/mfsk/receive.hpp"
 #include "rtty/modems/mfsk/transmit.hpp"
+#include "rtty/modems/psk/receive.hpp"
+#include "rtty/modems/psk/transmit.hpp"
+#include "rtty/modems/psk/wire.hpp"
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modems/rtty/transmit.hpp"
 
 namespace rtty {
 namespace {
 
-constexpr std::array<ModemDescriptor, 3> kModems = {{
+constexpr std::array<ModemDescriptor, 4> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
         "RTTY TX  |  ITA2  |  audio only",
         "Mark/space power",
         "Tone state",
+        "Shift",
         ModemFamily::Rtty,
         true,
         true,
+        0.0,
         0.0,
         0.0
     },
@@ -27,11 +32,13 @@ constexpr std::array<ModemDescriptor, 3> kModems = {{
         "MFSK16 TX  |  16-FSK + FEC  |  audio only",
         "16 tones; soft-noise resistant FEC",
         "Varicode + Viterbi FEC",
+        "Spacing",
         ModemFamily::Mfsk,
         false,
         false,
         modems::mfsk::kMfsk16Parameters.baudRate,
-        modems::mfsk::kMfsk16Parameters.toneSpacing
+        modems::mfsk::kMfsk16Parameters.toneSpacing,
+        7.5 * modems::mfsk::kMfsk16Parameters.toneSpacing
     },
     {
         "MFSK32",
@@ -39,23 +46,39 @@ constexpr std::array<ModemDescriptor, 3> kModems = {{
         "MFSK32 TX  |  16-FSK + FEC  |  audio only",
         "16 tones; soft-noise resistant FEC",
         "Varicode + Viterbi FEC",
+        "Spacing",
         ModemFamily::Mfsk,
         false,
         false,
         modems::mfsk::kMfsk32Parameters.baudRate,
-        modems::mfsk::kMfsk32Parameters.toneSpacing
+        modems::mfsk::kMfsk32Parameters.toneSpacing,
+        7.5 * modems::mfsk::kMfsk32Parameters.toneSpacing
+    },
+    {
+        "BPSK31",
+        "BPSK31 RX  |  Differential BPSK  |  Varicode",
+        "BPSK31 TX  |  Differential BPSK  |  audio only",
+        "31.25 baud; raised-cosine phase shaping",
+        "Preamble timing + envelope detector",
+        "BW",
+        ModemFamily::Psk,
+        false,
+        false,
+        modems::psk::kBaudRate,
+        modems::psk::kBandwidth,
+        modems::psk::kBandwidth / 2.0
     }
 }};
 
 }  // namespace
 
-const std::array<ModemDescriptor, 3>& modemCatalog() {
+const std::array<ModemDescriptor, 4>& modemCatalog() {
     return kModems;
 }
 
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift) {
     return modem.family == ModemFamily::Rtty
-        ? rttyShift / 2.0 : 7.5 * modem.fixedToneSpacing;
+        ? rttyShift / 2.0 : modem.fixedHalfSpan;
 }
 
 std::unique_ptr<ReceiveModem> createReceiveModem(
@@ -66,11 +89,15 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
             settings.centerFrequency - settings.shift / 2.0,
             settings.shift, settings.reversePolarity);
     }
-    const modems::mfsk::Parameters parameters{
-        modem.fixedBaudRate, modem.fixedToneSpacing
-    };
-    return std::make_unique<modems::mfsk::ReceiveModem>(
-        settings.sampleRate, settings.centerFrequency, parameters);
+    if (modem.family == ModemFamily::Mfsk) {
+        const modems::mfsk::Parameters parameters{
+            modem.fixedBaudRate, modem.fixedRangeValue
+        };
+        return std::make_unique<modems::mfsk::ReceiveModem>(
+            settings.sampleRate, settings.centerFrequency, parameters);
+    }
+    return std::make_unique<modems::psk::ReceiveModem>(
+        settings.sampleRate, settings.centerFrequency);
 }
 
 std::unique_ptr<TransmitModem> createTransmitModem(
@@ -81,11 +108,15 @@ std::unique_ptr<TransmitModem> createTransmitModem(
             settings.centerFrequency, settings.shift,
             settings.reversePolarity);
     }
-    const modems::mfsk::Parameters parameters{
-        modem.fixedBaudRate, modem.fixedToneSpacing
-    };
-    return std::make_unique<modems::mfsk::TransmitModem>(
-        settings.sampleRate, settings.centerFrequency, parameters);
+    if (modem.family == ModemFamily::Mfsk) {
+        const modems::mfsk::Parameters parameters{
+            modem.fixedBaudRate, modem.fixedRangeValue
+        };
+        return std::make_unique<modems::mfsk::TransmitModem>(
+            settings.sampleRate, settings.centerFrequency, parameters);
+    }
+    return std::make_unique<modems::psk::TransmitModem>(
+        settings.sampleRate, settings.centerFrequency);
 }
 
 }  // namespace rtty

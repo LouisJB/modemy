@@ -23,10 +23,17 @@ add_library(modem_mfsk
 target_include_directories(modem_mfsk PUBLIC include)
 target_compile_options(modem_mfsk PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_psk
+    src/modems/psk/receive.cpp
+    src/modems/psk/transmit.cpp
+)
+target_include_directories(modem_psk PUBLIC include)
+target_compile_options(modem_psk PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(modem_catalog PUBLIC modem_rtty modem_mfsk)
+target_link_libraries(modem_catalog PUBLIC modem_rtty modem_mfsk modem_psk)
 
 add_executable(rtty-rx
     src/audio_capture.cpp
@@ -62,6 +69,11 @@ add_executable(mfsk_modem_test tests/mfsk_modem_test.cpp)
 target_link_libraries(mfsk_modem_test PRIVATE modem_catalog)
 target_compile_options(mfsk_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME mfsk_modem_test COMMAND mfsk_modem_test)
+
+add_executable(psk_modem_test tests/psk_modem_test.cpp)
+target_link_libraries(psk_modem_test PRIVATE modem_catalog)
+target_compile_options(psk_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME psk_modem_test COMMAND psk_modem_test)
 
 add_executable(audio_playback_test
     src/audio_playback.cpp
