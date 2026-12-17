@@ -802,7 +802,7 @@ int main(int argc, char** argv) {
                         + (selected.family == rtty::ModemFamily::Rtty
                             ? " modem selected"
                             : (selected.family == rtty::ModemFamily::Psk
-                                ? " selected; waiting for PSK31 preamble"
+                                ? " selected; waiting for PSK preamble"
                                 : (selected.family == rtty::ModemFamily::DominoEx
                                     ? " selected; waiting for DominoEX header"
                                     : " selected; waiting for tuning preamble")));

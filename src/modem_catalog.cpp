@@ -14,7 +14,7 @@
 namespace rtty {
 namespace {
 
-constexpr std::array<ModemDescriptor, 6> kModems = {{
+constexpr std::array<ModemDescriptor, 7> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -86,6 +86,20 @@ constexpr std::array<ModemDescriptor, 6> kModems = {{
         modems::psk::kBandwidth / 2.0
     },
     {
+        "BPSK63",
+        "BPSK63 RX  |  Differential BPSK  |  Varicode",
+        "BPSK63 TX  |  Differential BPSK  |  audio only",
+        "62.50 baud; raised-cosine phase shaping",
+        "Preamble timing + envelope detector",
+        "BW",
+        ModemFamily::Psk,
+        false,
+        false,
+        modems::psk::kBpsk63BaudRate,
+        modems::psk::kBpsk63BaudRate,
+        modems::psk::kBpsk63BaudRate / 2.0
+    },
+    {
         "DominoEX11",
         "DominoEX11 RX  |  IFK+  |  Varicode",
         "DominoEX11 TX  |  IFK+  |  audio only",
@@ -103,7 +117,7 @@ constexpr std::array<ModemDescriptor, 6> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 6>& modemCatalog() {
+const std::array<ModemDescriptor, 7>& modemCatalog() {
     return kModems;
 }
 
@@ -140,7 +154,7 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
             settings.sampleRate, settings.centerFrequency);
     }
     return std::make_unique<modems::psk::ReceiveModem>(
-        settings.sampleRate, settings.centerFrequency);
+        settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);
 }
 
 std::unique_ptr<TransmitModem> createTransmitModem(
@@ -165,7 +179,7 @@ std::unique_ptr<TransmitModem> createTransmitModem(
             settings.sampleRate, settings.centerFrequency);
     }
     return std::make_unique<modems::psk::TransmitModem>(
-        settings.sampleRate, settings.centerFrequency);
+        settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);
 }
 
 }  // namespace rtty

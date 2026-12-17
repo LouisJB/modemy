@@ -82,7 +82,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
-- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, or DominoEX11
+- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, or DominoEX11
 
 ## Transmitter controls
 
@@ -96,16 +96,16 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
-- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, or DominoEX11 (while stopped)
+- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, or DominoEX11 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
-lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, and DominoEX11
+lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, and DominoEX11
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
 
 Backspace edits the unsent TX buffer in every mode. During transmission,
-MFSK16/32, BPSK31, and DominoEX11 queue a backspace after any already queued
+MFSK16/32, BPSK31/63, and DominoEX11 queue a backspace after any already queued
 text; RTTY/ITA2 does not support it. Backspace cannot cross a line break.
 The receiver applies supported backspaces to the current displayed line.
 
@@ -134,12 +134,13 @@ this preamble. Both MFSK modes share the parameterized implementation; F5 baud
 and F6 polarity controls apply only to RTTY. MFSK32 has been verified with
 clean application loopback, but has not yet been cross-tested against fldigi.
 
-BPSK31 uses differential binary phase-shift keying at 31.25 baud, raised-cosine
-phase transitions, and PSK31 Varicode with two zero delimiter bits per
-character. Its dedicated receiver acquires timing from the alternating-phase
-preamble and detects the shaped transitions. PSK31 has no forward-error
-correction. It has clean application loopback and synthetic tuning/clock-offset
-coverage; external fldigi interoperability still needs testing.
+BPSK31 and BPSK63 use differential binary phase-shift keying at 31.25 and
+62.5 baud respectively, raised-cosine phase transitions, and PSK31 Varicode
+with two zero delimiter bits per character. Their receiver acquires timing
+from the alternating-phase preamble and detects the shaped transitions.
+Neither mode has forward-error correction. Both have application loopback and
+synthetic tuning/clock-offset coverage; external fldigi interoperability
+still needs testing.
 
 DominoEX11 uses fldigi-compatible 18-tone IFK+ frequency-step modulation at
 11025/1024 symbols per second, with matching tone spacing and DominoEX

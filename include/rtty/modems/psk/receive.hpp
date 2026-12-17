@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rtty/modem.hpp"
+#include "rtty/modems/psk/wire.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -11,7 +12,8 @@ namespace rtty::modems::psk {
 
 class ReceiveModem : public ::rtty::ReceiveModem {
 public:
-    ReceiveModem(double sampleRate, double centerFrequency);
+    ReceiveModem(double sampleRate, double centerFrequency,
+                 double baudRate = kBaudRate);
 
     void process(const float* samples, std::size_t count) override;
     void reset() override;
@@ -27,6 +29,7 @@ private:
     void resetSignalState();
 
     double sampleRate_;
+    double baudRate_;
     std::atomic<double> centerFrequency_;
     double activeCenterFrequency_;
     double mixerPhase_ = 0.0;

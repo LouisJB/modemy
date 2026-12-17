@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rtty/modem.hpp"
+#include "rtty/modems/psk/wire.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +14,8 @@ namespace rtty::modems::psk {
 
 class TransmitModem : public ::rtty::TransmitModem {
 public:
-    TransmitModem(double sampleRate, double centerFrequency);
+    TransmitModem(double sampleRate, double centerFrequency,
+                  double baudRate = kBaudRate);
 
     bool enqueueCharacter(char character, std::string& error) override;
     void finishAfterQueue() override;
@@ -26,6 +28,7 @@ private:
     bool startNextSymbol();
 
     double sampleRate_;
+    double baudRate_;
     double centerFrequency_;
     double phase_ = 0.0;
     double previousLevel_ = 1.0;

@@ -20,8 +20,10 @@ constexpr std::uint64_t kTimingMetricDecimation = 16;
 
 }  // namespace
 
-ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency)
+ReceiveModem::ReceiveModem(
+        double sampleRate, double centerFrequency, double baudRate)
     : sampleRate_(sampleRate),
+      baudRate_(baudRate),
       centerFrequency_(centerFrequency),
       activeCenterFrequency_(centerFrequency),
       lowPassAlpha_(1.0 - std::exp(
@@ -148,7 +150,7 @@ void ReceiveModem::detectPreambleMinimum(
     }
 
     const std::uint64_t minimumSample = sampleIndex - 1;
-    const double nominalPeriod = sampleRate_ / kBaudRate;
+    const double nominalPeriod = sampleRate_ / baudRate_;
     if (preambleMinimumCount_ == 0) {
         preambleMinimumCount_ = 1;
         preamblePeriodSamples_ = nominalPeriod;
@@ -212,7 +214,7 @@ void ReceiveModem::finishSymbolWindow() {
                 symbolIndex_ - lastDataZeroSymbol_;
             const double measuredPeriod = static_cast<double>(
                 actualCenter - lastDataZeroSample_) / symbolDistance;
-            const double nominalPeriod = sampleRate_ / kBaudRate;
+            const double nominalPeriod = sampleRate_ / baudRate_;
             if (measuredPeriod > nominalPeriod * 0.8
                     && measuredPeriod < nominalPeriod * 1.2) {
                 symbolPeriodSamples_ = 0.9 * symbolPeriodSamples_
@@ -278,7 +280,7 @@ void ReceiveModem::resetSignalState() {
     totalSamples_ = 0;
     lastPreambleMinimum_ = 0;
     preambleMinimumCount_ = 0;
-    preamblePeriodSamples_ = sampleRate_ / kBaudRate;
+    preamblePeriodSamples_ = sampleRate_ / baudRate_;
     symbolPeriodSamples_ = preamblePeriodSamples_;
     nextSymbolCenter_ = 0.0;
     symbolIndex_ = 0;

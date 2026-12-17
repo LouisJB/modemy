@@ -39,7 +39,7 @@ struct ModemSettings {
     bool reversePolarity;
 };
 
-const std::array<ModemDescriptor, 6>& modemCatalog();
+const std::array<ModemDescriptor, 7>& modemCatalog();
 double modemRangeValue(const ModemDescriptor& modem, double rttyShift);
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
 std::unique_ptr<ReceiveModem> createReceiveModem(

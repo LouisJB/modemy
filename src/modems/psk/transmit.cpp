@@ -14,8 +14,10 @@ constexpr std::size_t kMaximumQueuedBits = 65536;
 
 }  // namespace
 
-TransmitModem::TransmitModem(double sampleRate, double centerFrequency)
-    : sampleRate_(sampleRate), centerFrequency_(centerFrequency) {
+TransmitModem::TransmitModem(
+        double sampleRate, double centerFrequency, double baudRate)
+    : sampleRate_(sampleRate), baudRate_(baudRate),
+      centerFrequency_(centerFrequency) {
     bits_.insert(bits_.end(), kPreambleBits, 0);
     progress_.appendUnits(kPreambleBits);
 }
@@ -115,11 +117,11 @@ void TransmitModem::encodeCode(std::string_view code) {
 std::size_t TransmitModem::samplesForSymbol() {
     const auto before = static_cast<std::uint64_t>(
         std::llround(static_cast<double>(totalSymbols_) * sampleRate_
-                     / kBaudRate));
+                     / baudRate_));
     ++totalSymbols_;
     const auto after = static_cast<std::uint64_t>(
         std::llround(static_cast<double>(totalSymbols_) * sampleRate_
-                     / kBaudRate));
+                     / baudRate_));
     return static_cast<std::size_t>(after - before);
 }
 

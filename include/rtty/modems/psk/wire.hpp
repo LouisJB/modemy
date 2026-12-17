@@ -7,6 +7,7 @@ namespace rtty::modems::psk {
 
 inline constexpr double kBaudRate = 31.25;
 inline constexpr double kBandwidth = 31.25;
+inline constexpr double kBpsk63BaudRate = 62.5;
 inline constexpr unsigned int kPreambleBits = 32;
 inline constexpr unsigned int kTailBits = 32;
 
