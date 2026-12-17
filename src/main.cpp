@@ -7,7 +7,9 @@
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modem_menu.hpp"
+#include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
+#include "rtty/waterfall.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -29,6 +31,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -397,24 +400,23 @@ UiSnapshot snapshot(const SharedState& state) {
 void drawWaterfall(const rtty::AudioSpectrum::History& history,
                    int top, int height, int width, double lowHz, double highHz,
                    double centerHz, double halfSpan, bool colorsEnabled) {
-    constexpr char levels[] = " .:-=+*#%@";
-    const attr_t signalStyle = colorsEnabled ? COLOR_PAIR(kPairActive) : 0;
+    constexpr short colorPairs[] = {
+        kPairInfo, kPairActive, kPairWarning, kPairError
+    };
     for (int row = 0; row < height; ++row) {
-        std::string line(static_cast<std::size_t>(width), ' ');
+        std::vector<float> magnitudes(static_cast<std::size_t>(width), -100.0F);
         if (static_cast<std::size_t>(row) < history.size()) {
-            const auto magnitudes = rtty::spectrumColumns(
+            magnitudes = rtty::spectrumColumns(
                 history[static_cast<std::size_t>(row)], kSampleRate,
                 lowHz, highHz, static_cast<std::size_t>(width));
-            for (std::size_t column = 0; column < magnitudes.size(); ++column) {
-                const int level = std::clamp(
-                    static_cast<int>((magnitudes[column] + 75.0F) * 9.0F / 60.0F),
-                    0, 9);
-                line[column] = levels[level];
-            }
         }
-        attron(signalStyle);
-        mvaddnstr(top + row, 2, line.c_str(), width);
-        attroff(signalStyle);
+        for (std::size_t column = 0; column < magnitudes.size(); ++column) {
+            const auto cell = rtty::tui::waterfallCell(magnitudes[column]);
+            const attr_t color = colorsEnabled
+                ? COLOR_PAIR(colorPairs[static_cast<std::size_t>(cell.color)]) : 0;
+            mvaddch(top + row, 2 + static_cast<int>(column),
+                    static_cast<chtype>(cell.glyph) | color);
+        }
     }
     if (height == 0) {
         return;
@@ -661,10 +663,11 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         + "F2 RX F3 Clear F4 Input "
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
-        + "F7/8 10Hz Arrows 100Hz";
+        + "F7/8 10Hz";
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
-    mvaddnstr(rows - 2, 2, "F9 Copy F10 Quit F11 Save F12 Mode",
+    mvaddnstr(rows - 2, 2,
+              "F9 Copy F10 Quit F11 Save F12 Mode  Arrows 10 Shift 1 Ctrl 100",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
@@ -797,6 +800,20 @@ int main(int argc, char** argv) {
     noecho();
     const bool colorsEnabled = initializeColors();
     keypad(stdscr, TRUE);
+    const std::array<std::pair<const char*, int>, 4> modifiedArrows = {{
+        {"\033[1;2D", KEY_SLEFT}, {"\033[1;2C", KEY_SRIGHT},
+        {"\033[1;5D", rtty::tui::kControlLeft},
+        {"\033[1;5C", rtty::tui::kControlRight}
+    }};
+    bool modifiedArrowsAvailable = true;
+    for (const auto& binding : modifiedArrows) {
+        if (define_key(binding.first, binding.second) == ERR) {
+            modifiedArrowsAvailable = false;
+        }
+    }
+    if (!modifiedArrowsAvailable) {
+        shared.message = "Some modified arrow keys are unavailable in this terminal";
+    }
     curs_set(0);
     timeout(100);
 
@@ -869,6 +886,11 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lock(shared.mutex);
             shared.saveMessage = false;
         }
+        const int tuningStep = rtty::tui::tuningStep(key);
+        if (tuningStep != 0) {
+            adjustCenter(tuningStep);
+            continue;
+        }
         switch (key) {
         case KEY_F(1):
             if (rttyMode) {
@@ -931,18 +953,6 @@ int main(int argc, char** argv) {
                         << modem.fixedBaudRate << " baud rate";
                 shared.message = message.str();
             }
-            break;
-        case KEY_F(8):
-            adjustCenter(10.0);
-            break;
-        case KEY_F(7):
-            adjustCenter(-10.0);
-            break;
-        case KEY_RIGHT:
-            adjustCenter(100.0);
-            break;
-        case KEY_LEFT:
-            adjustCenter(-100.0);
             break;
         case KEY_F(6):
             if (modem.adjustablePolarity) {

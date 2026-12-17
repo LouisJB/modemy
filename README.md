@@ -85,7 +85,9 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F5`: Cycle RTTY baud rates (45.45, 50, 75)
 - `F6`: Toggle RTTY reverse polarity
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
-- Left / Right arrows: Decrease/increase audio center by 100 Hz
+- Left / Right arrows: Decrease/increase audio center by 10 Hz
+- Shift + Left / Right: Decrease/increase audio center by 1 Hz
+- Ctrl + Left / Right: Decrease/increase audio center by 100 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
 - `F11`: Save the current RX buffer to a timestamped text file
@@ -146,10 +148,14 @@ capture, changing modes, or disabling AFC retains the corrected center and
 starts a new correction range there. AFC affects RX audio tuning only.
 
 The RX waterfall shows a 0-3000 Hz overview and a 500 Hz detail view around
-the current audio center. Brighter characters indicate stronger audio; `|`
+the current audio center. On color terminals, weak signals are cyan, followed
+by green, yellow, and red as the level increases. Character intensity also
+indicates signal level on monochrome terminals. `|`
 marks the center and `[` / `]` mark the modem's displayed range. Newest rows
-are at the top. Use the arrow keys for coarse tuning, F7/F8 for 10 Hz steps,
-then optionally F1 for RTTY/RTTY WX AFC. The overview covers the voice band,
+are at the top. Use Ctrl+arrows for coarse tuning, arrows for 10 Hz steps,
+Shift+arrows for 1 Hz steps, then optionally F1 for RTTY/RTTY WX AFC.
+Modified arrow keys require a terminal that forwards them distinctly; F7/F8
+remain available for 10 Hz tuning. The overview covers the voice band,
 not the entire audio device range; the detail view follows the selected center
 even outside that band. The waterfall is hidden on terminals smaller than
 40 columns by 22 rows and while capture is stopped shows no history.

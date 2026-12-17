@@ -1,4 +1,5 @@
 #include "rtty/audio_spectrum.hpp"
+#include "rtty/waterfall.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -77,8 +78,27 @@ bool testProjectionEdges() {
     }
     return true;
 }
+
+bool testWaterfallLevels() {
+    using rtty::tui::WaterfallColor;
+    const auto weak = rtty::tui::waterfallCell(-65.0F);
+    const auto medium = rtty::tui::waterfallCell(-50.0F);
+    const auto strong = rtty::tui::waterfallCell(-28.0F);
+    const auto peak = rtty::tui::waterfallCell(-10.0F);
+    if (weak.color != WaterfallColor::Cyan
+            || medium.color != WaterfallColor::Green
+            || strong.color != WaterfallColor::Yellow
+            || peak.color != WaterfallColor::Red
+            || weak.glyph != '.' || medium.glyph != '-'
+            || strong.glyph != '#' || peak.glyph != '@') {
+        std::cerr << "Waterfall levels do not indicate signal strength\n";
+        return false;
+    }
+    return true;
+}
 }
 
 int main() {
-    return testFrequencyAndHistory() && testProjectionEdges() ? 0 : 1;
+    return testFrequencyAndHistory() && testProjectionEdges()
+        && testWaterfallLevels() ? 0 : 1;
 }

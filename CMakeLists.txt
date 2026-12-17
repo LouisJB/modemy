@@ -83,6 +83,11 @@ target_link_libraries(rtty-tx PRIVATE
 )
 
 enable_testing()
+add_executable(rx_tuning_test tests/rx_tuning_test.cpp)
+target_include_directories(rx_tuning_test PRIVATE include ${CURSES_INCLUDE_DIRS})
+target_compile_options(rx_tuning_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME rx_tuning_test COMMAND rx_tuning_test)
+
 add_executable(audio_spectrum_test
     src/audio_spectrum.cpp
     tests/audio_spectrum_test.cpp
