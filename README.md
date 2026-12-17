@@ -40,7 +40,8 @@ the receiver:
 ./run.sh
 ```
 
-The receiver opens the default input device and starts listening on launch.
+The receiver opens PortAudio input device 0 and starts listening on launch.
+If device 0 has no input, select another device with `--device INDEX`.
 Press `F4` to choose another input or `F2` to stop and restart listening.
 Grant microphone access if macOS asks.
 

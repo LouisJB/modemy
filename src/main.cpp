@@ -118,7 +118,7 @@ void printUsage(const char* executable) {
     std::cout
         << "Usage: " << executable << " [options]\n"
         << "  --list-devices       List available audio input devices\n"
-        << "  --device INDEX       Select a PortAudio input device\n"
+        << "  --device INDEX       Select a PortAudio input device (default 0)\n"
         << "  --baud RATE          Baud rate (default 45.45)\n"
         << "  --center HZ          Audio center frequency (default 2210)\n"
         << "  --shift HZ           Tone separation (default 170)\n"
@@ -598,12 +598,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    int selectedDevice = options.deviceIndex;
-    if (selectedDevice < 0) {
-        const PaDeviceIndex defaultDevice = Pa_GetDefaultInputDevice();
-        selectedDevice = defaultDevice == paNoDevice
-            ? devices.front().index : static_cast<int>(defaultDevice);
-    }
+    int selectedDevice = options.deviceIndex < 0 ? 0 : options.deviceIndex;
     const bool deviceAvailable = std::any_of(
         devices.begin(), devices.end(), [selectedDevice](const InputDevice& device) {
             return device.index == selectedDevice;
