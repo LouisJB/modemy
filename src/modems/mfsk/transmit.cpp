@@ -17,6 +17,7 @@ TransmitModem::TransmitModem(double sampleRate, double centerFrequency,
     : sampleRate_(sampleRate), centerFrequency_(centerFrequency),
       parameters_(parameters) {
     tones_.insert(tones_.end(), kPreambleSymbols, 0);
+    progress_.appendUnits(kPreambleSymbols);
     encodeCode(kCarriageReturnCode);
     encodeCode(kStartTextCode);
     encodeCode(kCarriageReturnCode);
@@ -39,6 +40,9 @@ bool TransmitModem::enqueueCharacter(char character, std::string& error) {
         return false;
     }
     encodeCode(code);
+    // Interleaving and convolutional memory spread a bit across later tones.
+    progress_.appendCharacter((pendingBitCount_ != 0 ? 1 : 0)
+                              + 3 * kInterleaverDepth + 3);
     return true;
 }
 
@@ -66,6 +70,7 @@ void TransmitModem::requestStop() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopRequested_ = true;
     finishRequested_ = false;
+    progress_.cancelPending();
     tones_.clear();
     tailSymbolsRemaining_ = 2;
 }
@@ -92,6 +97,7 @@ bool TransmitModem::render(float* samples, std::size_t count) {
                 currentTone_ = 0;
                 --tailSymbolsRemaining_;
                 symbolSamplesRemaining_ = samplesForSymbol();
+                progress_.appendUnits(1);
             } else if (!tones_.empty()) {
                 currentTone_ = tones_.front();
                 tones_.pop_front();
@@ -108,6 +114,7 @@ bool TransmitModem::render(float* samples, std::size_t count) {
                 }
                 currentTone_ = 0;
                 symbolSamplesRemaining_ = samplesForSymbol();
+                progress_.appendUnits(1);
             } else {
                 encodeIdle();
                 currentTone_ = tones_.front();
@@ -121,6 +128,9 @@ bool TransmitModem::render(float* samples, std::size_t count) {
         renderTone(samples + offset, generated, currentTone_);
         offset += generated;
         symbolSamplesRemaining_ -= generated;
+        if (symbolSamplesRemaining_ == 0) {
+            progress_.completeUnit();
+        }
     }
     return finished_;
 }
@@ -133,6 +143,7 @@ void TransmitModem::encodeBit(unsigned int bit) {
         if (pendingBitCount_ == 4) {
             const unsigned int interleaved = interleaver_.process(pendingBits_);
             tones_.push_back(mfskToneFromSymbol(interleaved));
+            progress_.appendUnits(1);
             pendingBits_ = 0;
             pendingBitCount_ = 0;
         }

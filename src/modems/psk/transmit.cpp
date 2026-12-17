@@ -17,6 +17,7 @@ constexpr std::size_t kMaximumQueuedBits = 65536;
 TransmitModem::TransmitModem(double sampleRate, double centerFrequency)
     : sampleRate_(sampleRate), centerFrequency_(centerFrequency) {
     bits_.insert(bits_.end(), kPreambleBits, 0);
+    progress_.appendUnits(kPreambleBits);
 }
 
 bool TransmitModem::enqueueCharacter(char character, std::string& error) {
@@ -38,6 +39,8 @@ bool TransmitModem::enqueueCharacter(char character, std::string& error) {
     encodeCode(code);
     bits_.push_back(0);
     bits_.push_back(0);
+    progress_.appendUnits(code.size() + 2);
+    progress_.appendCharacter();
     return true;
 }
 
@@ -54,6 +57,7 @@ void TransmitModem::requestStop() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopRequested_ = true;
     finishRequested_ = false;
+    progress_.cancelPending();
     bits_.clear();
     tailBitsRemaining_ = 2;
 }
@@ -96,6 +100,7 @@ bool TransmitModem::render(float* samples, std::size_t count) {
         symbolSamplesRemaining_ -= generated;
         if (symbolSamplesRemaining_ == 0) {
             previousLevel_ = symbolTargetLevel_;
+            progress_.completeUnit();
         }
     }
     return finished_;
@@ -130,6 +135,7 @@ bool TransmitModem::startNextSymbol() {
                 }
                 --tailBitsRemaining_;
                 bit = 1;
+                progress_.appendUnits(1);
             } else {
                 bit = bits_.front();
                 bits_.pop_front();
@@ -139,6 +145,7 @@ bool TransmitModem::startNextSymbol() {
             bits_.pop_front();
         } else {
             bit = 0;
+            progress_.appendUnits(1);
         }
     }
 

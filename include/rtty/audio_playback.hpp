@@ -23,6 +23,7 @@ public:
     bool requested() const;
     bool active() const;
     bool finishing() const;
+    std::uint64_t writtenCharacters() const;
     bool setOutputLevel(float level);
     float outputLevel() const;
     std::string error() const;
@@ -36,6 +37,7 @@ private:
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
     std::atomic<bool> finishing_{false};
+    std::atomic<std::uint64_t> writtenCharacters_{0};
     std::atomic<float> outputLevel_{0.35F};
     std::thread thread_;
     mutable std::mutex errorMutex_;

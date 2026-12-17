@@ -4,6 +4,8 @@
 #include <functional>
 #include <string>
 
+#include "rtty/transmit_progress.hpp"
+
 namespace rtty {
 
 class ReceiveModem {
@@ -27,6 +29,16 @@ public:
     virtual void finishAfterQueue() = 0;
     virtual void requestStop() = 0;
     virtual bool render(float* samples, std::size_t count) = 0;
+
+    std::uint64_t queuedCharacters() const {
+        return progress_.queuedCharacters();
+    }
+    std::uint64_t renderedCharacters() const {
+        return progress_.completedCharacters();
+    }
+
+protected:
+    TransmitProgress progress_;
 };
 
 }  // namespace rtty

@@ -153,6 +153,97 @@ bool testCodedBitPipeline() {
     return true;
 }
 
+bool testTransmitProgress(const rtty::ModemDescriptor& modem) {
+    auto transmitter = rtty::createTransmitModem(
+        modem, {kSampleRate, 45.45, kCenterFrequency, 170.0, false});
+    std::string error;
+    if (!transmitter->enqueueCharacter('A', error)
+            || transmitter->queuedCharacters() != 1
+            || transmitter->renderedCharacters() != 0) {
+        std::cerr << modem.name << " failed initial progress tracking\n";
+        return false;
+    }
+
+    std::vector<float> buffer(512);
+    transmitter->render(buffer.data(), 1);
+    if (transmitter->renderedCharacters() != 0) {
+        std::cerr << modem.name << " reported a character before its audio\n";
+        return false;
+    }
+    for (unsigned int i = 0;
+         i < 3000 && transmitter->renderedCharacters() == 0; ++i) {
+        transmitter->render(buffer.data(), buffer.size());
+    }
+    if (transmitter->renderedCharacters() != 1) {
+        std::cerr << modem.name << " did not report its first character\n";
+        return false;
+    }
+
+    if (!transmitter->enqueueCharacter('B', error)
+            || transmitter->queuedCharacters() != 2
+            || transmitter->renderedCharacters() != 1) {
+        std::cerr << modem.name << " failed live-queue progress tracking\n";
+        return false;
+    }
+    for (unsigned int i = 0;
+         i < 3000 && transmitter->renderedCharacters() < 2; ++i) {
+        transmitter->render(buffer.data(), buffer.size());
+    }
+    if (transmitter->renderedCharacters() != 2
+            || !transmitter->enqueueCharacter('C', error)) {
+        std::cerr << modem.name << " did not report its second character\n";
+        return false;
+    }
+    transmitter->requestStop();
+    for (unsigned int i = 0; i < 3000; ++i) {
+        if (transmitter->render(buffer.data(), buffer.size())) {
+            break;
+        }
+    }
+    if (transmitter->renderedCharacters() != 2) {
+        std::cerr << modem.name << " reported discarded text as output\n";
+        return false;
+    }
+    return true;
+}
+
+bool testCharacterCompletionBoundary(const rtty::ModemDescriptor& modem) {
+    if (modem.family == rtty::ModemFamily::Mfsk) {
+        return true;
+    }
+    auto transmitter = rtty::createTransmitModem(
+        modem, {kSampleRate, 45.45, kCenterFrequency, 170.0, false});
+    std::string error;
+    if (!transmitter->enqueueCharacter('e', error)) {
+        std::cerr << modem.name << " rejected progress test character\n";
+        return false;
+    }
+    std::size_t sampleCount = 0;
+    if (modem.family == rtty::ModemFamily::Rtty) {
+        sampleCount = static_cast<std::size_t>(std::llround(kSampleRate * 0.25))
+            + static_cast<std::size_t>(
+                std::llround(15.0 * kSampleRate / (2.0 * 45.45)));
+    } else if (modem.family == rtty::ModemFamily::Psk) {
+        sampleCount = static_cast<std::size_t>(
+            std::llround(36.0 * kSampleRate / modem.fixedBaudRate));
+    } else {
+        sampleCount = static_cast<std::size_t>(
+            std::llround(11.0 * kSampleRate / modem.fixedBaudRate));
+    }
+    std::vector<float> samples(sampleCount);
+    transmitter->render(samples.data(), sampleCount - 1);
+    if (transmitter->renderedCharacters() != 0) {
+        std::cerr << modem.name << " reported a partially rendered character\n";
+        return false;
+    }
+    transmitter->render(samples.data(), 1);
+    if (transmitter->renderedCharacters() != 1) {
+        std::cerr << modem.name << " missed the character completion boundary\n";
+        return false;
+    }
+    return true;
+}
+
 bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
                         const std::string& expected,
                         double transmitterSampleRate = kSampleRate,
@@ -318,6 +409,12 @@ bool testFldigiMFSK32Receive(const rtty::ModemDescriptor& modem,
 
 int main() {
     const auto& modems = rtty::modemCatalog();
+    for (const auto& modem : modems) {
+        if (!testTransmitProgress(modem)
+                || !testCharacterCompletionBoundary(modem)) {
+            return 1;
+        }
+    }
     const auto mfsk16 = std::find_if(
         modems.begin(), modems.end(), [](const rtty::ModemDescriptor& modem) {
             return modem.name == "MFSK16";

@@ -82,6 +82,7 @@ bool RttyTransmitModem::enqueueCharacter(char character, std::string& error) {
         figuresMode_ = targetFigures;
     }
     enqueueFrame(code);
+    progress_.appendCharacter();
     return true;
 }
 
@@ -91,12 +92,14 @@ void RttyTransmitModem::enqueueFrame(std::uint8_t code) {
         symbols_.push_back({((code >> bit) & 1U) != 0, 2});
     }
     symbols_.push_back({true, 3});
+    progress_.appendUnits(7);
 }
 
 void RttyTransmitModem::requestStop() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopRequested_ = true;
     finishRequested_ = false;
+    progress_.cancelPending();
     symbols_.clear();
 }
 
@@ -205,6 +208,9 @@ bool RttyTransmitModem::render(float* samples, std::size_t count) {
         renderTone(samples + offset, generated, currentSymbolMark_);
         offset += generated;
         symbolSamplesRemaining_ -= generated;
+        if (symbolSamplesRemaining_ == 0) {
+            progress_.completeUnit();
+        }
     }
     return false;
 }

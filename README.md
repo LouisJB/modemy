@@ -58,6 +58,9 @@ sent live. `Ctrl+R` finishes the text already queued, then closes the audio
 output after a short mark tail and clears the TX buffer. Pressing `F2` during
 transmission stops immediately and discards queued characters. `F4` selects an
 output device. `F10` exits. TX sends audio only; it does not control radio PTT.
+In the TX text view, bright green indicates text whose audio has been written
+to the output device; dim text has not yet reached it. Audio buffering can
+delay playback, and this indicator does not confirm reception by another station.
 
 ## Controls
 

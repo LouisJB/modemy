@@ -49,6 +49,7 @@ bool TransmitModem::enqueueCharacter(char character, std::string& error) {
         return false;
     }
     encodeCode(code);
+    progress_.appendCharacter();
     return true;
 }
 
@@ -74,6 +75,7 @@ void TransmitModem::requestStop() {
     std::lock_guard<std::mutex> lock(mutex_);
     stopRequested_ = true;
     finishRequested_ = false;
+    progress_.cancelPending();
     tones_.clear();
     tailSymbolsRemaining_ = 1;
 }
@@ -119,6 +121,9 @@ bool TransmitModem::render(float* samples, std::size_t count) {
         renderTone(samples + offset, generated, currentTone_);
         offset += generated;
         symbolSamplesRemaining_ -= generated;
+        if (symbolSamplesRemaining_ == 0) {
+            progress_.completeUnit();
+        }
     }
     return finished_;
 }
@@ -128,6 +133,7 @@ void TransmitModem::encodeCode(std::string_view symbols) {
         const unsigned int value = symbolValue(symbol);
         previousTone_ = toneFromSymbol(previousTone_, value);
         tones_.push_back(previousTone_);
+        progress_.appendUnits(1);
     }
 }
 

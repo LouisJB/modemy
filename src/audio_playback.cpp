@@ -24,6 +24,7 @@ void AudioPlayback::start(int deviceIndex, TransmitModem& modem) {
     }
     setError("");
     modem_ = &modem;
+    writtenCharacters_.store(0);
     finishing_.store(false);
     requested_.store(true);
     thread_ = std::thread(&AudioPlayback::run, this, deviceIndex,
@@ -59,6 +60,10 @@ bool AudioPlayback::active() const {
 
 bool AudioPlayback::finishing() const {
     return finishing_.load();
+}
+
+std::uint64_t AudioPlayback::writtenCharacters() const {
+    return writtenCharacters_.load();
 }
 
 bool AudioPlayback::setOutputLevel(float level) {
@@ -135,6 +140,7 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem) {
                      Pa_GetErrorText(error));
             break;
         }
+        writtenCharacters_.store(modem.renderedCharacters());
         if (finished) {
             break;
         }
