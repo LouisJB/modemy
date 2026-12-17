@@ -155,7 +155,8 @@ bool testCodedBitPipeline() {
 
 bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
                         const std::string& expected,
-                        double transmitterSampleRate = kSampleRate) {
+                        double transmitterSampleRate = kSampleRate,
+                        bool queueDuringRender = false) {
     const double frequencyScale = transmitterSampleRate / kSampleRate;
     const rtty::ModemSettings settings{
         transmitterSampleRate, 45.45, kCenterFrequency * frequencyScale,
@@ -170,6 +171,7 @@ bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
     });
     const std::vector<float> leadingSilence(1537, 0.0F);
     receiver->process(leadingSilence.data(), leadingSilence.size());
+    std::vector<float> buffer(512);
 
     for (const char character : expected) {
         std::string error;
@@ -177,10 +179,15 @@ bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
             std::cerr << "MFSK encoder rejected text: " << error << '\n';
             return false;
         }
+        if (queueDuringRender) {
+            for (int i = 0; i < 10; ++i) {
+                transmitter->render(buffer.data(), buffer.size());
+                receiver->process(buffer.data(), buffer.size());
+            }
+        }
     }
     transmitter->finishAfterQueue();
 
-    std::vector<float> buffer(512);
     bool finished = false;
     std::size_t generatedSamples = 0;
     while (!finished && generatedSamples < 2000000) {
@@ -324,11 +331,21 @@ int main() {
         mfsk32LongMessage += "MFSK32 timing drift test 123.\n";
     }
     constexpr double kClockScale = 1.002;
+    std::string_view backspaceCode;
+    if (!rtty::modems::mfsk::varicode('\b', backspaceCode)
+            || backspaceCode != "10101000") {
+        std::cerr << "MFSK backspace code differs from fldigi\n";
+        return 1;
+    }
     if (!testGrayCode() || !testInterleaver() || !testFecRoundTrip()
             || !testFldigiFecVector() || !testCodedBitPipeline()
             || mfsk16 == modems.end() || mfsk32 == modems.end()
             || !testAudioRoundTrip(*mfsk16, "CQ test 123, MFSK16!\n")
             || !testAudioRoundTrip(*mfsk32, "CQ test 123, MFSK32!\n")
+            || !testAudioRoundTrip(*mfsk16, "\babc\b\bde",
+                                   kSampleRate, true)
+            || !testAudioRoundTrip(*mfsk32, "\babc\b\bde",
+                                   kSampleRate, true)
             || !testAudioRoundTrip(
                 *mfsk32, mfsk32LongMessage, kSampleRate * kClockScale)
             || !testFldigiMFSK32Receive(

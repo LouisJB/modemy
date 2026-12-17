@@ -8,6 +8,7 @@ namespace rtty {
 
 class ReceiveModem {
 public:
+    // Text callbacks can include '\b' to erase a previous displayed character.
     using TextCallback = std::function<void(char)>;
 
     virtual ~ReceiveModem() = default;

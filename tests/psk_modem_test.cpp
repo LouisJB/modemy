@@ -1,6 +1,7 @@
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/psk/wire.hpp"
+#include "rtty/text_edit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -43,6 +44,7 @@ bool testVaricode() {
     }
 
     for (const auto& entry : {
+             std::pair<char, std::string_view>{'\b', "1011111111"},
              std::pair<char, std::string_view>{'\r', "11111"},
              std::pair<char, std::string_view>{'\n', "11101"}}) {
         std::string_view encoded;
@@ -53,6 +55,24 @@ bool testVaricode() {
             std::cerr << "PSK31 control-character varicode failed\n";
             return false;
         }
+    }
+    return true;
+}
+
+bool testBackspaceEditing() {
+    std::string text;
+    if (rtty::erasePreviousCharacter(text)) {
+        std::cerr << "Backspace erased an empty buffer\n";
+        return false;
+    }
+    text = "first\r\nabc";
+    if (!rtty::erasePreviousCharacter(text) || text != "first\r\nab"
+            || !rtty::erasePreviousCharacter(text)
+            || !rtty::erasePreviousCharacter(text)
+            || rtty::erasePreviousCharacter(text)
+            || text != "first\r\n") {
+        std::cerr << "Backspace crossed a line boundary\n";
+        return false;
     }
     return true;
 }
@@ -136,7 +156,8 @@ bool testReceiveSignal(const rtty::ModemDescriptor& modem,
 }
 
 bool testApplicationRoundTrip(const rtty::ModemDescriptor& modem,
-                              const std::string& expected) {
+                              const std::string& expected,
+                              bool queueDuringRender = false) {
     auto transmitter = rtty::createTransmitModem(
         modem, {kSampleRate, rtty::modems::psk::kBaudRate,
                 kCenterFrequency, 0.0, false});
@@ -150,6 +171,7 @@ bool testApplicationRoundTrip(const rtty::ModemDescriptor& modem,
 
     const std::vector<float> leadingSilence(1537, 0.0F);
     receiver->process(leadingSilence.data(), leadingSilence.size());
+    std::vector<float> buffer(512);
     std::string expectedDecoded;
     for (const char character : expected) {
         std::string error;
@@ -166,10 +188,15 @@ bool testApplicationRoundTrip(const rtty::ModemDescriptor& modem,
         } else {
             expectedDecoded.push_back(character);
         }
+        if (queueDuringRender) {
+            for (int i = 0; i < 10; ++i) {
+                transmitter->render(buffer.data(), buffer.size());
+                receiver->process(buffer.data(), buffer.size());
+            }
+        }
     }
     transmitter->finishAfterQueue();
 
-    std::vector<float> buffer(512);
     bool finished = false;
     std::size_t generatedSamples = 0;
     while (!finished && generatedSamples < 10000000) {
@@ -222,8 +249,9 @@ int main() {
     }
     constexpr double kClockScale = 1.002;
 
-    if (!testVaricode() || modem == nullptr
+    if (!testVaricode() || !testBackspaceEditing() || modem == nullptr
             || !testApplicationRoundTrip(*modem, text)
+            || !testApplicationRoundTrip(*modem, "\babc\b\bde", true)
             || !testApplicationRoundTrip(*modem, printableAscii)
             || !testApplicationRoundTrip(*modem, longText)
             || !testReceiveSignal(*modem, text, 1.0)

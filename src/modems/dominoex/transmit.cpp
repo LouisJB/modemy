@@ -32,7 +32,8 @@ bool TransmitModem::enqueueCharacter(char character, std::string& error) {
     std::string_view code;
     if (!varicode(character, code)
             || (static_cast<unsigned char>(character) < 32
-                && character != '\r' && character != '\n')) {
+                && character != '\r' && character != '\n'
+                && character != '\b')) {
         error = "Character is not available in DominoEX varicode";
         return false;
     }

@@ -19,6 +19,10 @@ unsigned int strongestTone(const std::array<double, kToneCount>& powers) {
 }
 
 bool decodeVaricode(std::string_view bits, char& character) {
+    if (bits == kBackspaceCode) {
+        character = '\b';
+        return true;
+    }
     if (bits == kCarriageReturnCode) {
         character = '\r';
         return true;

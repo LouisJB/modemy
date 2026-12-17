@@ -1,6 +1,7 @@
 #include "rtty/audio_playback.hpp"
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modem_menu.hpp"
+#include "rtty/text_edit.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -602,7 +603,21 @@ int main(int argc, char** argv) {
             }
         } else if (key == KEY_BACKSPACE || key == 127 || key == 8) {
             if (playback.requested() || playback.active()) {
-                message = "Backspace is unavailable while transmitting";
+                if (!text.empty()) {
+                    if (text.back() == '\n' || text.back() == '\r') {
+                        message = "Backspace cannot cross a transmitted line break";
+                    } else {
+                        std::string encodeError;
+                        if (encoder != nullptr
+                                && encoder->enqueueCharacter('\b', encodeError)) {
+                            rtty::erasePreviousCharacter(text);
+                        } else {
+                            message = "Could not queue backspace: "
+                                + (encoder ? encodeError
+                                           : "transmitter unavailable");
+                        }
+                    }
+                }
             } else if (!text.empty()) {
                 text.pop_back();
             }

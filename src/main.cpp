@@ -1,5 +1,6 @@
 #include "rtty/audio_capture.hpp"
 #include "rtty/modem_catalog.hpp"
+#include "rtty/text_edit.hpp"
 #include "rtty/modems/dominoex/receive.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
 #include "rtty/modems/psk/receive.hpp"
@@ -76,6 +77,10 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
                            const rtty::ModemDescriptor& descriptor) {
     modem.setTextCallback([&shared](char character) {
         std::lock_guard<std::mutex> lock(shared.mutex);
+        if (character == '\b') {
+            rtty::erasePreviousCharacter(shared.decodedText);
+            return;
+        }
         shared.decodedText.push_back(character);
         constexpr std::size_t maximumTextLength = 8192;
         if (shared.decodedText.size() > maximumTextLength) {

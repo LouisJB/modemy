@@ -45,12 +45,16 @@ bool testVaricode() {
              std::pair<char, std::string_view>{' ', "0"},
              std::pair<char, std::string_view>{'e', "1"},
              std::pair<char, std::string_view>{'t', "2"},
+             std::pair<char, std::string_view>{'\b', "2C"},
              std::pair<char, std::string_view>{'\n', "28A"},
              std::pair<char, std::string_view>{'\r', "2D"},
              std::pair<char, std::string_view>{'\x02', "1FB"},
              std::pair<char, std::string_view>{'\x04', "1FD"}}) {
         std::string_view encoded;
-        if (!varicode(entry.first, encoded) || encoded != entry.second) {
+        char decoded = '\0';
+        if (!varicode(entry.first, encoded) || encoded != entry.second
+                || !characterForVaricode(encoded, decoded)
+                || decoded != entry.first) {
             std::cerr << "DominoEX varicode differs from fldigi for ASCII "
                       << static_cast<int>(
                              static_cast<unsigned char>(entry.first))
@@ -237,7 +241,8 @@ bool testNoiseBeforeSignal(const rtty::ModemDescriptor& modem) {
 }
 
 bool testApplicationRoundTrip(const rtty::ModemDescriptor& modem,
-                              const std::string& text) {
+                              const std::string& text,
+                              bool queueDuringRender = false) {
     auto transmitter = rtty::createTransmitModem(
         modem, {kSampleRate, modem.fixedBaudRate,
                 kCenterFrequency, 0.0, false});
@@ -251,6 +256,7 @@ bool testApplicationRoundTrip(const rtty::ModemDescriptor& modem,
 
     const std::vector<float> leadingSilence(1537, 0.0F);
     receiver->process(leadingSilence.data(), leadingSilence.size());
+    std::vector<float> buffer(512);
     std::string expectedDecoded;
     for (const char character : text) {
         std::string error;
@@ -267,10 +273,15 @@ bool testApplicationRoundTrip(const rtty::ModemDescriptor& modem,
         } else {
             expectedDecoded.push_back(character);
         }
+        if (queueDuringRender) {
+            for (int i = 0; i < 10; ++i) {
+                transmitter->render(buffer.data(), buffer.size());
+                receiver->process(buffer.data(), buffer.size());
+            }
+        }
     }
     transmitter->finishAfterQueue();
 
-    std::vector<float> buffer(512);
     bool finished = false;
     std::size_t generatedSamples = 0;
     while (!finished && generatedSamples < 10000000) {
@@ -325,6 +336,7 @@ int main() {
                 false, 2)
             || !testApplicationRoundTrip(
                 *modem, "DominoEX11: Aa Zz 0123!?.,\n")
+            || !testApplicationRoundTrip(*modem, "\babc\b\bde", true)
             || !testApplicationRoundTrip(*modem, printableAscii)) {
         return 1;
     }

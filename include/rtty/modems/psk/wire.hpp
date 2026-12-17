@@ -53,6 +53,10 @@ inline constexpr std::array<VaricodeEntry, 95> kVaricode = {{
 }};
 
 inline bool varicode(char character, std::string_view& bits) {
+    if (character == '\b') {
+        bits = "1011111111";
+        return true;
+    }
     if (character == '\r') {
         bits = "11111";
         return true;
@@ -71,6 +75,10 @@ inline bool varicode(char character, std::string_view& bits) {
 }
 
 inline bool characterForVaricode(std::string_view bits, char& character) {
+    if (bits == "1011111111") {
+        character = '\b';
+        return true;
+    }
     if (bits == "11111") {
         character = '\r';
         return true;

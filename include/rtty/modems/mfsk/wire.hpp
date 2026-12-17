@@ -65,12 +65,17 @@ inline constexpr std::array<VaricodeEntry, 95> kVaricode = {{
 }};
 
 inline constexpr std::string_view kCarriageReturnCode = "10101100";
+inline constexpr std::string_view kBackspaceCode = "10101000";
 inline constexpr std::string_view kLineFeedCode = "11110100000";
 inline constexpr std::string_view kNullCode = "11101011100";
 inline constexpr std::string_view kStartTextCode = "11101101000";
 inline constexpr std::string_view kEndTextCode = "11101110000";
 
 inline bool varicode(char character, std::string_view& bits) {
+    if (character == '\b') {
+        bits = kBackspaceCode;
+        return true;
+    }
     if (character == '\r') {
         bits = kCarriageReturnCode;
         return true;

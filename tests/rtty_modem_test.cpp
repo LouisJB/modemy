@@ -168,6 +168,12 @@ bool testEncoderErrorsAndStop() {
         return false;
     }
 
+    error.clear();
+    if (encoder.enqueueCharacter('\b', error) || error.empty()) {
+        std::cerr << "ITA2 encoder accepted backspace\n";
+        return false;
+    }
+
     if (!encoder.enqueueCharacter('A', error)) {
         std::cerr << "Encoder rejected supported character: " << error << '\n';
         return false;

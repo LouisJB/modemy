@@ -98,6 +98,11 @@ lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, and DominoEX11
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
 
+Backspace edits the unsent TX buffer in every mode. During transmission,
+MFSK16/32, BPSK31, and DominoEX11 queue a backspace after any already queued
+text; RTTY/ITA2 does not support it. Backspace cannot cross a line break.
+The receiver applies supported backspaces to the current displayed line.
+
 The TX output level defaults to 35% and is applied after modulation. 100% is
 full-scale audio and may clip depending on the output device. Each mode
 implements the shared receive/transmit interfaces, independently of

@@ -21,8 +21,9 @@ struct VaricodeEntry {
     std::string_view symbols;
 };
 
-inline constexpr std::array<VaricodeEntry, 99> kVaricode = {{
-    {'\x02', "1FB"}, {'\x04', "1FD"}, {'\n', "28A"}, {'\r', "2D"},
+inline constexpr std::array<VaricodeEntry, 100> kVaricode = {{
+    {'\x02', "1FB"}, {'\x04', "1FD"}, {'\b', "2C"},
+    {'\n', "28A"}, {'\r', "2D"},
     {' ', "0"}, {'!', "7B"}, {'"', "08E"}, {'#', "0AB"},
     {'$', "09A"}, {'%', "099"}, {'&', "08F"}, {'\'', "7A"},
     {'(', "08C"}, {')', "08B"}, {'*', "09D"}, {'+', "088"},
