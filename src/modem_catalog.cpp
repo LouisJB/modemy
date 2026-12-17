@@ -5,6 +5,8 @@
 #include "rtty/modems/dominoex/wire.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
 #include "rtty/modems/mfsk/transmit.hpp"
+#include "rtty/modems/olivia/receive.hpp"
+#include "rtty/modems/olivia/transmit.hpp"
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/psk/transmit.hpp"
 #include "rtty/modems/psk/wire.hpp"
@@ -14,7 +16,7 @@
 namespace rtty {
 namespace {
 
-constexpr std::array<ModemDescriptor, 7> kModems = {{
+constexpr std::array<ModemDescriptor, 8> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -112,12 +114,26 @@ constexpr std::array<ModemDescriptor, 7> kModems = {{
         modems::dominoex::kBaudRate,
         modems::dominoex::kBandwidth,
         modems::dominoex::kHalfSpan
+    },
+    {
+        "Olivia 8/250",
+        "Olivia 8/250 RX  |  experimental",
+        "Olivia 8/250 TX  |  experimental",
+        "8 tones; 31.25 Hz spacing",
+        "Walsh FEC; block synchronization",
+        "BW",
+        ModemFamily::Olivia,
+        false,
+        false,
+        31.25,
+        250.0,
+        125.0
     }
 }};
 
 }  // namespace
 
-const std::array<ModemDescriptor, 7>& modemCatalog() {
+const std::array<ModemDescriptor, 8>& modemCatalog() {
     return kModems;
 }
 
@@ -153,6 +169,10 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
         return std::make_unique<modems::dominoex::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency);
     }
+    if (modem.family == ModemFamily::Olivia) {
+        return std::make_unique<modems::olivia::ReceiveModem>(
+            settings.sampleRate, settings.centerFrequency);
+    }
     return std::make_unique<modems::psk::ReceiveModem>(
         settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);
 }
@@ -176,6 +196,10 @@ std::unique_ptr<TransmitModem> createTransmitModem(
     }
     if (modem.family == ModemFamily::DominoEx) {
         return std::make_unique<modems::dominoex::TransmitModem>(
+            settings.sampleRate, settings.centerFrequency);
+    }
+    if (modem.family == ModemFamily::Olivia) {
+        return std::make_unique<modems::olivia::TransmitModem>(
             settings.sampleRate, settings.centerFrequency);
     }
     return std::make_unique<modems::psk::TransmitModem>(

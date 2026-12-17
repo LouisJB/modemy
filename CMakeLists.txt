@@ -37,11 +37,18 @@ add_library(modem_dominoex
 target_include_directories(modem_dominoex PUBLIC include)
 target_compile_options(modem_dominoex PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_olivia
+    src/modems/olivia/receive.cpp
+    src/modems/olivia/transmit.cpp
+)
+target_include_directories(modem_olivia PUBLIC include)
+target_compile_options(modem_olivia PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC
-    modem_rtty modem_mfsk modem_psk modem_dominoex
+    modem_rtty modem_mfsk modem_psk modem_dominoex modem_olivia
 )
 
 add_library(app_settings src/settings.cpp)
@@ -75,6 +82,16 @@ target_link_libraries(rtty-tx PRIVATE
 )
 
 enable_testing()
+add_executable(olivia_wire_test tests/olivia_wire_test.cpp)
+target_include_directories(olivia_wire_test PRIVATE include)
+target_compile_options(olivia_wire_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME olivia_wire_test COMMAND olivia_wire_test)
+
+add_executable(olivia_modem_test tests/olivia_modem_test.cpp)
+target_link_libraries(olivia_modem_test PRIVATE modem_olivia)
+target_compile_options(olivia_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME olivia_modem_test COMMAND olivia_modem_test)
+
 add_executable(rtty_modem_test tests/rtty_modem_test.cpp)
 target_link_libraries(rtty_modem_test PRIVATE modem_catalog)
 target_compile_options(rtty_modem_test PRIVATE -Wall -Wextra -Wpedantic)

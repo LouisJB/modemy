@@ -1,0 +1,181 @@
+#include "rtty/modems/olivia/receive.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+
+namespace rtty::modems::olivia {
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kAnalysisRate = 8000.0;
+constexpr double kBaud = 31.25;
+}
+
+ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency)
+    : sampleRate_(sampleRate), centerFrequency_(centerFrequency),
+      activeCenter_(centerFrequency) {
+    if (!std::isfinite(sampleRate) || sampleRate < kAnalysisRate
+            || !std::isfinite(centerFrequency) || centerFrequency <= 125.0
+            || centerFrequency + 125.0 >= sampleRate / 2.0) {
+        throw std::invalid_argument("Invalid Olivia audio parameters");
+    }
+    configureFilters();
+}
+
+void ReceiveModem::configureFilters() {
+    for (std::size_t i = 0; i < window_.size(); ++i) {
+        window_[i] = 0.5 - 0.5 * std::cos(2 * kPi * i / (window_.size() - 1));
+        for (std::size_t tone = 0; tone < cosine_.size(); ++tone) {
+            const double hz = (static_cast<double>(tone) - 3.5) * kBaud;
+            const double phase = 2 * kPi * hz * i / kAnalysisRate;
+            cosine_[tone][i] = window_[i] * std::cos(phase);
+            sine_[tone][i] = window_[i] * std::sin(phase);
+        }
+    }
+}
+
+void ReceiveModem::process(const float* samples, std::size_t count) {
+    if (samples == nullptr) {
+        return;
+    }
+    const double requested = centerFrequency_.load();
+    if (requested != activeCenter_) {
+        activeCenter_ = requested;
+        reset();
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        resampleI_ += samples[i] * std::cos(mixerPhase_);
+        resampleQ_ -= samples[i] * std::sin(mixerPhase_);
+        mixerPhase_ += 2 * kPi * activeCenter_ / sampleRate_;
+        if (mixerPhase_ >= 2 * kPi) {
+            mixerPhase_ -= 2 * kPi;
+        }
+        ++resampleCount_;
+        resamplePosition_ += kAnalysisRate;
+        if (resamplePosition_ < sampleRate_) {
+            continue;
+        }
+        resamplePosition_ -= sampleRate_;
+        samplesI_[samplePosition_] = static_cast<float>(resampleI_ / resampleCount_);
+        samplesQ_[samplePosition_] = static_cast<float>(resampleQ_ / resampleCount_);
+        resampleI_ = 0.0;
+        resampleQ_ = 0.0;
+        resampleCount_ = 0;
+        samplePosition_ = (samplePosition_ + 1) % samplesI_.size();
+        ++sampleCount_;
+        if (sampleCount_ >= samplesI_.size() && sampleCount_ % 64 == 0) {
+            analyzeWindow();
+        }
+    }
+}
+
+void ReceiveModem::reset() {
+    samplesI_.fill(0.0F);
+    samplesQ_.fill(0.0F);
+    candidates_ = {};
+    samplePosition_ = 0;
+    sampleCount_ = 0;
+    resamplePosition_ = 0.0;
+    resampleI_ = 0.0;
+    resampleQ_ = 0.0;
+    resampleCount_ = 0;
+    mixerPhase_ = 0.0;
+    lockedCandidate_ = -1;
+    sinceBlock_ = 0;
+    silentWindows_ = 0;
+    synchronized_.store(false);
+}
+
+void ReceiveModem::setCenterFrequency(double centerFrequency) {
+    if (std::isfinite(centerFrequency) && centerFrequency > 125.0
+            && centerFrequency + 125.0 < sampleRate_ / 2.0) {
+        centerFrequency_.store(centerFrequency);
+    }
+}
+
+void ReceiveModem::setTextCallback(TextCallback callback) {
+    callback_ = std::move(callback);
+}
+
+bool ReceiveModem::synchronized() const {
+    return synchronized_.load();
+}
+
+void ReceiveModem::analyzeWindow() {
+    double energy = 0.0;
+    for (std::size_t i = 0; i < samplesI_.size(); ++i) {
+        energy += static_cast<double>(samplesI_[i]) * samplesI_[i]
+            + static_cast<double>(samplesQ_[i]) * samplesQ_[i];
+    }
+    if (energy < 1.0e-7) {
+        if (++silentWindows_ >= 125) {
+            candidates_ = {};
+            lockedCandidate_ = -1;
+            synchronized_.store(false);
+        }
+        return;
+    }
+    silentWindows_ = 0;
+    unsigned int bestTone = 0;
+    double bestPower = 0.0;
+    for (std::size_t tone = 0; tone < 8; ++tone) {
+        double re = 0.0;
+        double im = 0.0;
+        for (std::size_t i = 0; i < samplesI_.size(); ++i) {
+            const std::size_t position = (samplePosition_ + i) % samplesI_.size();
+            const double inPhase = samplesI_[position];
+            const double quadrature = samplesQ_[position];
+            re += inPhase * cosine_[tone][i] + quadrature * sine_[tone][i];
+            im += quadrature * cosine_[tone][i] - inPhase * sine_[tone][i];
+        }
+        const double power = re * re + im * im;
+        if (power > bestPower) {
+            bestPower = power;
+            bestTone = static_cast<unsigned int>(tone);
+        }
+    }
+    const int phase = static_cast<int>((sampleCount_ / 64) % candidates_.size());
+    if (lockedCandidate_ >= 0 && phase != lockedCandidate_) {
+        return;
+    }
+    Candidate& candidate = candidates_[phase];
+    candidate.tones[candidate.next] = bestTone;
+    candidate.next = (candidate.next + 1) % kBlockSymbols;
+    candidate.count = std::min(candidate.count + 1, kBlockSymbols);
+    if (candidate.count < kBlockSymbols) {
+        return;
+    }
+    if (lockedCandidate_ >= 0 && ++sinceBlock_ < kBlockSymbols) {
+        return;
+    }
+    acceptBlock(candidate);
+}
+
+void ReceiveModem::acceptBlock(const Candidate& candidate) {
+    std::array<unsigned int, kBlockSymbols> tones{};
+    for (std::size_t i = 0; i < tones.size(); ++i) {
+        tones[i] = candidate.tones[(candidate.next + i) % tones.size()];
+    }
+    std::array<unsigned int, 3> strengths{};
+    const auto characters = decodeBlock<3>(tones, &strengths);
+    if (*std::min_element(strengths.begin(), strengths.end()) < 48) {
+        if (lockedCandidate_ >= 0) {
+            lockedCandidate_ = -1;
+            candidates_ = {};
+            synchronized_.store(false);
+        }
+        return;
+    }
+    lockedCandidate_ = static_cast<int>((sampleCount_ / 64) % candidates_.size());
+    sinceBlock_ = 0;
+    synchronized_.store(true);
+    for (const auto character : characters) {
+        if ((character == '\r' || character == '\n'
+                || (character >= 32 && character <= 126)) && callback_) {
+            callback_(static_cast<char>(character));
+        }
+    }
+}
+
+}  // namespace rtty::modems::olivia

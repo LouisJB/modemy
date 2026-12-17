@@ -229,9 +229,12 @@ bool testCharacterCompletionBoundary(const rtty::ModemDescriptor& modem) {
     } else if (modem.family == rtty::ModemFamily::Psk) {
         sampleCount = static_cast<std::size_t>(
             std::llround(36.0 * kSampleRate / modem.fixedBaudRate));
-    } else {
+    } else if (modem.family == rtty::ModemFamily::DominoEx) {
         sampleCount = static_cast<std::size_t>(
             std::llround(11.0 * kSampleRate / modem.fixedBaudRate));
+    } else {
+        sampleCount = static_cast<std::size_t>(
+            std::llround(65.0 * kSampleRate / modem.fixedBaudRate));
     }
     std::vector<float> samples(sampleCount);
     transmitter->render(samples.data(), sampleCount - 1);

@@ -3,6 +3,7 @@
 #include "rtty/text_edit.hpp"
 #include "rtty/modems/dominoex/receive.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
+#include "rtty/modems/olivia/receive.hpp"
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modem_menu.hpp"
@@ -469,7 +470,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddstr(2, 2, "INPUT");
     mvaddstr(3, 2, "MODE");
     const bool bandwidthMode = modem.family == rtty::ModemFamily::Psk
-        || modem.family == rtty::ModemFamily::DominoEx;
+        || modem.family == rtty::ModemFamily::DominoEx
+        || modem.family == rtty::ModemFamily::Olivia;
     mvaddstr(4, 2, bandwidthMode ? "RANGE" : "TONES");
     mvaddstr(5, 2, "SIGNAL");
     mvaddstr(6, 2, "DETECTOR");
@@ -514,7 +516,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         : (signalLocked
             ? (modem.family == rtty::ModemFamily::Psk
                 ? "CARRIER LOCKED" : "SYNC LOCKED")
-            : "WAITING FOR PREAMBLE"));
+            : (modem.family == rtty::ModemFamily::Olivia
+                ? "WAITING FOR BLOCK" : "WAITING FOR PREAMBLE")));
     attroff(style(signalPair, A_BOLD));
     if (rttyMode) {
         mvprintw(5, 23, "Mark/space power %.6f / %.6f",
@@ -780,6 +783,9 @@ int main(int argc, char** argv) {
                        .synchronized())
             || (modem.family == rtty::ModemFamily::DominoEx
                 && static_cast<rtty::modems::dominoex::ReceiveModem&>(
+                       *decoder).synchronized())
+            || (modem.family == rtty::ModemFamily::Olivia
+                && static_cast<rtty::modems::olivia::ReceiveModem&>(
                        *decoder).synchronized());
         drawUi(shared, *capture, selectedDevice, modem, signalLocked,
                baudRate,
@@ -964,7 +970,9 @@ int main(int argc, char** argv) {
                                 ? " selected; waiting for PSK preamble"
                                 : (selected.family == rtty::ModemFamily::DominoEx
                                     ? " selected; waiting for DominoEX header"
-                                    : " selected; waiting for tuning preamble")));
+                                    : (selected.family == rtty::ModemFamily::Olivia
+                                        ? " selected; waiting for Olivia block"
+                                        : " selected; waiting for tuning preamble"))));
                 }
             }
             break;

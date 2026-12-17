@@ -88,7 +88,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
 - `F11`: Save the current RX buffer to a timestamped text file
-- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, or DominoEX11
+- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, or Olivia 8/250
 
 ## Transmitter controls
 
@@ -102,19 +102,20 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
-- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, or DominoEX11 (while stopped)
+- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, or Olivia 8/250 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
-lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, and DominoEX11
+lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, and Olivia
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
 
 Backspace edits the unsent TX buffer in every mode. During transmission,
 MFSK16/32, BPSK31/63, and DominoEX11 queue a backspace after any already queued
-text; RTTY/ITA2 does not support it. When stopped, editing already transmitted
-text queues a backspace for the next start in the supported modes; RTTY cannot
-erase transmitted text. Backspace cannot cross a transmitted line break.
+text; RTTY/ITA2 and the experimental Olivia implementation do not support it.
+When stopped, editing already transmitted text queues a backspace for the next
+start in the supported modes; RTTY and Olivia cannot erase transmitted text.
+Backspace cannot cross a transmitted line break.
 The receiver applies supported backspaces to the current displayed line.
 
 The TX output level defaults to 35% and is applied after modulation. 100% is
@@ -171,6 +172,15 @@ and tracks symbol timing from tone transitions.
 DominoEX FEC is not implemented; leave fldigi's optional FEC setting off. It
 has synthetic and application-loopback coverage; external fldigi audio testing
 is still needed.
+
+Olivia 8/250 is an experimental clean-signal RX/TX implementation with eight
+tones, 31.25 baud and three ASCII characters per 2.048-second FEC block.
+Partial blocks are padded, so text may appear in bursts after a few seconds.
+The receiver searches for block synchronization near the selected center
+frequency; it has no AFC or clock-drift tracking and is not yet optimized for
+weak or noisy signals. Start RX before TX to avoid missing the first block.
+The block coder was checked against a public-domain Olivia 16/500 recording;
+8/250 audio interoperability with fldigi has **not** yet been verified.
 
 Set the initial TX level from the command line if desired:
 

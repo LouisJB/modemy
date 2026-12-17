@@ -21,6 +21,14 @@ public:
         ++queuedCharacters_;
     }
 
+    void queueDeferredCharacter() {
+        ++queuedCharacters_;
+    }
+
+    void completeDeferredCharacters(std::size_t count) {
+        completedCharacters_ += count;
+    }
+
     void completeUnit() {
         std::lock_guard<std::mutex> lock(mutex_);
         ++completedUnits_;
