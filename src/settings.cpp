@@ -1,0 +1,217 @@
+#include "rtty/settings.hpp"
+
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <fcntl.h>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <utility>
+
+namespace rtty {
+namespace {
+
+bool ensureDirectory(const std::filesystem::path& directory, std::string& error) {
+    if (::mkdir(directory.c_str(), 0700) == 0) {
+        return true;
+    }
+    if (errno == EEXIST) {
+        struct stat info {};
+        if (::stat(directory.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) {
+            return true;
+        }
+        error = directory.string() + " exists but is not a directory";
+    } else {
+        error = "Cannot create " + directory.string() + ": " + std::strerror(errno);
+    }
+    return false;
+}
+
+bool writeFile(int fd, const std::string& contents, std::string& error) {
+    std::size_t offset = 0;
+    while (offset < contents.size()) {
+        const ssize_t count = ::write(fd, contents.data() + offset,
+                                      contents.size() - offset);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            error = count == 0 ? "Write returned zero bytes" : std::strerror(errno);
+            ::close(fd);
+            return false;
+        }
+        offset += static_cast<std::size_t>(count);
+    }
+    if (::close(fd) != 0) {
+        error = std::strerror(errno);
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+bool settingsDirectory(std::filesystem::path& directory, std::string& error) {
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || *home == '\0') {
+        error = "HOME is not set; cannot locate ~/.modemy";
+        return false;
+    }
+    directory = std::filesystem::path(home) / ".modemy";
+    return true;
+}
+
+bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
+                  bool& found, std::string& error) {
+    found = false;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        error = "Cannot inspect " + path.string() + ": " + ec.message();
+        return false;
+    }
+    if (!exists) {
+        return true;
+    }
+    std::ifstream input(path);
+    if (!input) {
+        error = "Cannot open settings file " + path.string();
+        return false;
+    }
+    AppSettings loaded;
+    std::string header;
+    int version = 0;
+    int reverse = -1;
+    if (!(input >> header >> version) || header != "modemy" || version != 1
+            || !(input >> loaded.deviceIndex >> std::quoted(loaded.deviceLabel)
+                 >> std::quoted(loaded.modem) >> loaded.baudRate
+                 >> loaded.centerFrequency >> loaded.shift >> reverse
+                 >> loaded.outputLevelPercent)) {
+        error = "Invalid settings file " + path.string();
+        return false;
+    }
+    input >> std::ws;
+    if (!input.eof() || loaded.deviceIndex < 0 || loaded.deviceLabel.empty()
+            || loaded.modem.empty() || (reverse != 0 && reverse != 1)
+            || !std::isfinite(loaded.baudRate) || loaded.baudRate <= 0.0
+            || !std::isfinite(loaded.centerFrequency)
+            || !std::isfinite(loaded.shift) || loaded.shift <= 0.0
+            || !std::isfinite(loaded.outputLevelPercent)
+            || loaded.outputLevelPercent < 0.0 || loaded.outputLevelPercent > 100.0) {
+        error = "Invalid settings values in " + path.string();
+        return false;
+    }
+    loaded.reversePolarity = reverse == 1;
+    settings = std::move(loaded);
+    found = true;
+    return true;
+}
+
+bool saveSettings(const std::filesystem::path& path, const AppSettings& settings,
+                  std::string& error) {
+    if (!ensureDirectory(path.parent_path(), error)) {
+        return false;
+    }
+    std::ostringstream output;
+    output << "modemy 1\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+           << settings.deviceIndex << ' ' << std::quoted(settings.deviceLabel) << '\n'
+           << std::quoted(settings.modem) << '\n'
+           << settings.baudRate << ' ' << settings.centerFrequency << ' '
+           << settings.shift << ' ' << (settings.reversePolarity ? 1 : 0) << ' '
+           << settings.outputLevelPercent << '\n';
+    std::string temporary = path.string() + ".tmp.XXXXXX";
+    const int fd = ::mkstemp(temporary.data());
+    if (fd < 0) {
+        error = "Cannot create temporary settings file: " + std::string(std::strerror(errno));
+        return false;
+    }
+    if (!writeFile(fd, output.str(), error)) {
+        ::unlink(temporary.c_str());
+        error = "Cannot write settings: " + error;
+        return false;
+    }
+    if (::rename(temporary.c_str(), path.c_str()) != 0) {
+        error = "Cannot replace " + path.string() + ": " + std::strerror(errno);
+        ::unlink(temporary.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool resolveSavedDevice(const AppSettings& settings,
+                        const std::vector<SettingsDevice>& devices,
+                        int& index, std::string& error) {
+    int matches = 0;
+    int matchingIndex = -1;
+    bool originalMatches = false;
+    for (const auto& device : devices) {
+        if (device.label == settings.deviceLabel) {
+            ++matches;
+            matchingIndex = device.index;
+            originalMatches = originalMatches || device.index == settings.deviceIndex;
+        }
+    }
+    if (originalMatches) {
+        index = settings.deviceIndex;
+        return true;
+    }
+    if (matches == 1) {
+        index = matchingIndex;
+        return true;
+    }
+    error = matches == 0 ? "Saved audio device is unavailable: "
+                         : "Saved audio device is ambiguous: ";
+    error += settings.deviceLabel + "; use --device INDEX to select one.";
+    return false;
+}
+
+bool saveReceivedText(const std::filesystem::path& directory,
+                      const std::string& text, std::filesystem::path& savedPath,
+                      std::string& error) {
+    if (text.empty()) {
+        error = "RX buffer is empty";
+        return false;
+    }
+    if (!ensureDirectory(directory, error)) {
+        return false;
+    }
+    const std::time_t now = std::time(nullptr);
+    std::tm localTime {};
+    if (now == static_cast<std::time_t>(-1) || localtime_r(&now, &localTime) == nullptr) {
+        error = "Cannot determine current time";
+        return false;
+    }
+    std::ostringstream name;
+    name << "rx-" << std::put_time(&localTime, "%Y%m%d-%H%M%S");
+    for (int suffix = 0; suffix < 10000; ++suffix) {
+        const std::string filename = name.str()
+            + (suffix == 0 ? "" : "-" + std::to_string(suffix)) + ".txt";
+        const auto candidate = directory / filename;
+        const int fd = ::open(candidate.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd < 0) {
+            if (errno == EEXIST) {
+                continue;
+            }
+            error = "Cannot create " + candidate.string() + ": " + std::strerror(errno);
+            return false;
+        }
+        if (!writeFile(fd, text, error)) {
+            ::unlink(candidate.c_str());
+            error = "Cannot write " + candidate.string() + ": " + error;
+            return false;
+        }
+        savedPath = candidate;
+        return true;
+    }
+    error = "Cannot create a unique RX text filename";
+    return false;
+}
+
+}  // namespace rtty

@@ -44,6 +44,10 @@ target_link_libraries(modem_catalog PUBLIC
     modem_rtty modem_mfsk modem_psk modem_dominoex
 )
 
+add_library(app_settings src/settings.cpp)
+target_include_directories(app_settings PUBLIC include)
+target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
+
 add_executable(rtty-rx
     src/audio_capture.cpp
     src/main.cpp
@@ -52,6 +56,7 @@ target_include_directories(rtty-rx PRIVATE ${CURSES_INCLUDE_DIRS})
 target_compile_options(rtty-rx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(rtty-rx PRIVATE
     modem_catalog
+    app_settings
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
@@ -64,6 +69,7 @@ target_include_directories(rtty-tx PRIVATE ${CURSES_INCLUDE_DIRS})
 target_compile_options(rtty-tx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(rtty-tx PRIVATE
     modem_catalog
+    app_settings
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
@@ -97,3 +103,8 @@ target_include_directories(audio_playback_test PRIVATE include)
 target_compile_options(audio_playback_test PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(audio_playback_test PRIVATE PkgConfig::PORTAUDIO)
 add_test(NAME audio_playback_test COMMAND audio_playback_test)
+
+add_executable(settings_test tests/settings_test.cpp)
+target_link_libraries(settings_test PRIVATE app_settings)
+target_compile_options(settings_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME settings_test COMMAND settings_test)

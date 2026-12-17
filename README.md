@@ -40,7 +40,7 @@ the receiver:
 ./run.sh
 ```
 
-The receiver opens PortAudio input device 0 and starts listening on launch.
+On first launch the receiver opens PortAudio input device 0 and starts listening.
 If device 0 has no input, select another device with `--device INDEX`.
 Press `F4` to choose another input or `F2` to stop and restart listening.
 Grant microphone access if macOS asks.
@@ -82,6 +82,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
+- `F11`: Save the current RX buffer to a timestamped text file
 - `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, or DominoEX11
 
 ## Transmitter controls
@@ -158,13 +159,28 @@ Set the initial TX level from the command line if desired:
 ```
 
 The RX text view ends with a `|` marker showing where the next decoded
-character will appear. The marker is display-only and is not copied.
+character will appear. The marker is display-only and is not copied or saved.
+F11 saves the current RX buffer (up to its most recent 8192 characters) to a
+new timestamped `~/.modemy/rx-*.txt` file. It does not clear the buffer; repeated
+saves create separate files.
 
-The shared initial configuration is 45.45 baud, 2210 Hz audio center, 170 Hz
-shift, and normal polarity. This produces tones at 2125 Hz and 2295 Hz.
+On a normal F10 exit, RX and TX separately save their selected audio device,
+mode, RTTY baud, audio center, shift, and polarity to `~/.modemy/rx.conf` and
+`~/.modemy/tx.conf`. TX also saves its output level. These settings are restored
+on the next launch; transmitted and received text is not restored automatically.
+If multiple instances of the same app run at once, the last one to exit saves
+its settings. If a saved device is unavailable or ambiguous, the app reports
+the problem instead of silently choosing another; use `--list-devices` and
+`--device INDEX` to select a replacement. Invalid settings files are reported
+and left unchanged.
 
-Command-line options can override the initial baud, audio center, shift,
-polarity, or input device:
+Without saved settings, the initial configuration is 45.45 baud, 2210 Hz audio
+center, 170 Hz shift, and normal polarity. This produces tones at 2125 Hz and
+2295 Hz.
+
+Command-line options override saved baud, audio center, shift, polarity, output
+level, or device settings for that run; the resulting settings are saved on
+exit. Use `--normal` to override a saved reverse polarity:
 
 ```sh
 ./build/rtty-rx --list-devices

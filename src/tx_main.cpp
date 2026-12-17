@@ -1,6 +1,7 @@
 #include "rtty/audio_playback.hpp"
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modem_menu.hpp"
+#include "rtty/settings.hpp"
 #include "rtty/text_edit.hpp"
 #include "rtty/transmit_timer.hpp"
 
@@ -38,6 +39,7 @@ struct Options {
     bool reversePolarity = false;
     bool listDevices = false;
     bool help = false;
+    bool deviceSpecified = false;
     int deviceIndex = -1;
 };
 
@@ -69,6 +71,7 @@ void printUsage(const char* executable) {
         << "  --shift HZ           Tone separation (default 170)\n"
         << "  --output-level PCT   Output level from 0 to 100 (default 35)\n"
         << "  --reverse            Start with reversed polarity\n"
+        << "  --normal             Start with normal polarity\n"
         << "  --help               Show this help\n";
 }
 
@@ -85,8 +88,11 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 options.listDevices = true;
             } else if (argument == "--reverse") {
                 options.reversePolarity = true;
+            } else if (argument == "--normal") {
+                options.reversePolarity = false;
             } else if (argument == "--device" && i + 1 < argc) {
                 options.deviceIndex = std::stoi(argv[++i]);
+                options.deviceSpecified = true;
             } else if (argument == "--baud" && i + 1 < argc) {
                 options.baudRate = std::stod(argv[++i]);
             } else if (argument == "--center" && i + 1 < argc) {
@@ -106,8 +112,6 @@ bool parseOptions(int argc, char** argv, Options& options) {
         return false;
     }
 
-    const double lowerTone = options.centerFrequency - options.shift / 2.0;
-    const double upperTone = options.centerFrequency + options.shift / 2.0;
     if (!std::isfinite(options.baudRate)
             || !std::isfinite(options.centerFrequency)
             || !std::isfinite(options.shift)
@@ -115,11 +119,11 @@ bool parseOptions(int argc, char** argv, Options& options) {
             || options.baudRate < 1.0 || options.baudRate > 1000.0
             || options.outputLevelPercent < 0.0
             || options.outputLevelPercent > 100.0
-            || options.shift <= 0.0
-            || lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
+            || options.shift <= 0.0 || options.centerFrequency <= 0.0
+            || options.centerFrequency >= kSampleRate / 2.0) {
         std::cerr << "Baud must be between 1 and 1000, output level between "
                      "0 and 100, shift must be "
-                     "positive, and both tones must be between 0 Hz and "
+                     "positive, and the center must be between 0 Hz and "
                      "the 24 kHz Nyquist limit.\n";
         return false;
     }
@@ -401,6 +405,31 @@ void drawUi(const std::string& text,
 
 int main(int argc, char** argv) {
     Options options;
+    rtty::AppSettings settings;
+    std::filesystem::path directory;
+    std::string settingsError;
+    bool settingsFound = false;
+    const bool informational = std::any_of(argv + 1, argv + argc,
+        [](const char* arg) {
+            return std::string(arg) == "--help" || std::string(arg) == "-h"
+                || std::string(arg) == "--list-devices";
+        });
+    if (!informational) {
+        if (!rtty::settingsDirectory(directory, settingsError)
+                || !rtty::loadSettings(directory / "tx.conf", settings,
+                                       settingsFound, settingsError)) {
+            std::cerr << settingsError << '\n';
+            return 1;
+        }
+        if (settingsFound) {
+            options.deviceIndex = settings.deviceIndex;
+            options.baudRate = settings.baudRate;
+            options.centerFrequency = settings.centerFrequency;
+            options.shift = settings.shift;
+            options.reversePolarity = settings.reversePolarity;
+            options.outputLevelPercent = settings.outputLevelPercent;
+        }
+    }
     if (!parseOptions(argc, argv, options)) {
         return 2;
     }
@@ -429,6 +458,17 @@ int main(int argc, char** argv) {
     }
 
     int selectedDevice = options.deviceIndex;
+    if (settingsFound && !options.deviceSpecified) {
+        std::vector<rtty::SettingsDevice> available;
+        for (const auto& device : devices) {
+            available.push_back({device.index, deviceLabel(device.index)});
+        }
+        if (!rtty::resolveSavedDevice(settings, available, selectedDevice, settingsError)) {
+            std::cerr << settingsError << '\n';
+            Pa_Terminate();
+            return 1;
+        }
+    }
     if (selectedDevice < 0) {
         const PaDeviceIndex defaultDevice = Pa_GetDefaultOutputDevice();
         selectedDevice = defaultDevice == paNoDevice
@@ -459,6 +499,27 @@ int main(int argc, char** argv) {
     std::string message =
         "Type a message; F12 selects a modem";
     const auto& modems = rtty::modemCatalog();
+    int selectedModem = 0;
+    if (settingsFound) {
+        const auto found = std::find_if(modems.begin(), modems.end(),
+            [&settings](const rtty::ModemDescriptor& modem) {
+                return modem.name == settings.modem;
+            });
+        if (found == modems.end()) {
+            std::cerr << "Saved TX modem is unavailable: " << settings.modem << '\n';
+            Pa_Terminate();
+            return 1;
+        }
+        selectedModem = static_cast<int>(found - modems.begin());
+    }
+    const double initialHalfSpan = rtty::modemHalfSpan(
+        modems[static_cast<std::size_t>(selectedModem)], options.shift);
+    if (options.centerFrequency - initialHalfSpan <= 0.0
+            || options.centerFrequency + initialHalfSpan >= kSampleRate / 2.0) {
+        std::cerr << "Selected TX modem tone range is outside audio limits.\n";
+        Pa_Terminate();
+        return 2;
+    }
     double baudRate = options.baudRate;
     double centerFrequency = options.centerFrequency;
     bool reversePolarity = options.reversePolarity;
@@ -480,7 +541,6 @@ int main(int argc, char** argv) {
     curs_set(0);
 
     bool quit = false;
-    int selectedModem = 0;
     bool returnAfterQueue = false;
     rtty::TransmitTimer transmitTimer;
     while (!quit) {
@@ -703,6 +763,19 @@ int main(int argc, char** argv) {
     playback.stop();
     encoder.reset();
     endwin();
+    settings.deviceIndex = selectedDevice;
+    settings.deviceLabel = deviceLabel(selectedDevice);
+    settings.modem = std::string(modems[static_cast<std::size_t>(selectedModem)].name);
+    settings.baudRate = baudRate;
+    settings.centerFrequency = centerFrequency;
+    settings.shift = options.shift;
+    settings.reversePolarity = reversePolarity;
+    settings.outputLevelPercent = playback.outputLevel() * 100.0;
+    const bool saved = rtty::saveSettings(directory / "tx.conf", settings, settingsError);
     Pa_Terminate();
+    if (!saved) {
+        std::cerr << "Could not save TX settings: " << settingsError << '\n';
+        return 1;
+    }
     return 0;
 }

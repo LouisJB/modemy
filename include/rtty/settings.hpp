@@ -1,0 +1,37 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace rtty {
+
+struct AppSettings {
+    int deviceIndex = -1;
+    std::string deviceLabel;
+    std::string modem = "RTTY";
+    double baudRate = 45.45;
+    double centerFrequency = 2210.0;
+    double shift = 170.0;
+    bool reversePolarity = false;
+    double outputLevelPercent = 35.0;
+};
+
+struct SettingsDevice {
+    int index;
+    std::string label;
+};
+
+bool settingsDirectory(std::filesystem::path& directory, std::string& error);
+bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
+                  bool& found, std::string& error);
+bool saveSettings(const std::filesystem::path& path, const AppSettings& settings,
+                  std::string& error);
+bool resolveSavedDevice(const AppSettings& settings,
+                        const std::vector<SettingsDevice>& devices,
+                        int& index, std::string& error);
+bool saveReceivedText(const std::filesystem::path& directory,
+                      const std::string& text, std::filesystem::path& savedPath,
+                      std::string& error);
+
+}  // namespace rtty

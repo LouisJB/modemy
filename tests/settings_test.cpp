@@ -1,0 +1,137 @@
+#include "rtty/settings.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+bool check(bool condition, const char* message) {
+    if (!condition) {
+        std::cerr << message << '\n';
+    }
+    return condition;
+}
+
+bool testSettings(const std::filesystem::path& directory) {
+    const auto path = directory / "config" / "rx.conf";
+    rtty::AppSettings original;
+    original.deviceIndex = 3;
+    original.deviceLabel = "Device \"A\" (host)";
+    original.modem = "BPSK63";
+    original.baudRate = 50;
+    original.centerFrequency = 1510;
+    original.shift = 450;
+    original.reversePolarity = true;
+    original.outputLevelPercent = 45;
+    rtty::AppSettings loaded;
+    bool found = true;
+    std::string error;
+    if (!check(rtty::loadSettings(path, loaded, found, error) && !found,
+               "Missing settings should use defaults")
+            || !check(rtty::saveSettings(path, original, error), "Could not save settings")
+            || !check(rtty::loadSettings(path, loaded, found, error) && found,
+                      "Could not reload settings")
+            || !check(loaded.deviceIndex == original.deviceIndex
+                      && loaded.deviceLabel == original.deviceLabel
+                      && loaded.modem == original.modem
+                      && loaded.baudRate == original.baudRate
+                      && loaded.centerFrequency == original.centerFrequency
+                      && loaded.shift == original.shift
+                      && loaded.reversePolarity == original.reversePolarity
+                      && loaded.outputLevelPercent == original.outputLevelPercent,
+                      "Settings did not round-trip")) {
+        return false;
+    }
+    original.centerFrequency = 1600;
+    if (!check(rtty::saveSettings(path, original, error), "Could not replace settings")
+            || !check(rtty::loadSettings(path, loaded, found, error)
+                      && loaded.centerFrequency == 1600, "Settings replacement failed")) {
+        return false;
+    }
+    {
+        std::ofstream corrupt(path);
+        corrupt << "modemy 1\n3 \"Device\" \"RTTY\" 45.45 2210 170 9 35\n";
+    }
+    if (!check(!rtty::loadSettings(path, loaded, found, error) && !error.empty(),
+               "Invalid settings were accepted")) {
+        return false;
+    }
+    return check(!rtty::saveSettings(path / "rx.conf", original, error)
+                 && !error.empty(), "Settings save failure was not reported");
+}
+
+bool testDeviceResolution() {
+    rtty::AppSettings settings;
+    settings.deviceIndex = 3;
+    settings.deviceLabel = "USB (host)";
+    int index = -1;
+    std::string error;
+    if (!check(rtty::resolveSavedDevice(settings,
+                   {{3, "USB (host)"}, {7, "USB (host)"}}, index, error)
+               && index == 3, "Original device not selected")
+            || !check(rtty::resolveSavedDevice(settings,
+                   {{3, "Built-in (host)"}, {8, "USB (host)"}}, index, error)
+               && index == 8, "Device was not resolved after reordering")
+            || !check(!rtty::resolveSavedDevice(settings,
+                   {{3, "Built-in (host)"}}, index, error) && !error.empty(),
+                   "Missing device was silently replaced")
+            || !check(!rtty::resolveSavedDevice(settings,
+                   {{8, "USB (host)"}, {9, "USB (host)"}}, index, error)
+               && !error.empty(), "Ambiguous device was silently selected")) {
+        return false;
+    }
+    return true;
+}
+
+bool testTextSaving(const std::filesystem::path& directory) {
+    const auto outputDirectory = directory / "text";
+    std::filesystem::path first;
+    std::filesystem::path second;
+    std::string error;
+    const std::string text = "Hello\r\nWorld\n";
+    if (!check(!rtty::saveReceivedText(outputDirectory, "", first, error),
+               "Empty text was saved")
+            || !check(rtty::saveReceivedText(outputDirectory, text, first, error),
+                      "Could not save received text")
+            || !check(rtty::saveReceivedText(outputDirectory, text, second, error),
+                      "Could not save received text a second time")
+            || !check(first != second, "Saved text overwrote an earlier file")) {
+        return false;
+    }
+    std::ifstream input(first, std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(input),
+                               std::istreambuf_iterator<char>()};
+    if (!check(contents == text, "Saved text differs from RX buffer")) {
+        return false;
+    }
+    return check(!rtty::saveReceivedText(first, text, second, error) && !error.empty(),
+                 "Text save failure was not reported");
+}
+
+}  // namespace
+
+int main() {
+    std::string pattern = (std::filesystem::temp_directory_path()
+                           / "modemy-settings-test-XXXXXX").string();
+    if (::mkdtemp(pattern.data()) == nullptr) {
+        std::cerr << "Could not create settings test directory\n";
+        return 1;
+    }
+    const std::filesystem::path directory(pattern);
+    const bool success = testSettings(directory)
+        && testDeviceResolution() && testTextSaving(directory);
+    std::error_code error;
+    std::filesystem::remove_all(directory, error);
+    if (error) {
+        std::cerr << "Could not clean up settings test directory: "
+                  << error.message() << '\n';
+        return 1;
+    }
+    return success ? 0 : 1;
+}

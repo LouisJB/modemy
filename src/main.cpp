@@ -6,6 +6,7 @@
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modem_menu.hpp"
+#include "rtty/settings.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -51,6 +52,7 @@ struct Options {
     bool help = false;
     bool centerSpecified = false;
     bool markSpecified = false;
+    bool deviceSpecified = false;
     int deviceIndex = -1;
 };
 
@@ -63,6 +65,7 @@ struct UiSnapshot {
     std::string text;
     std::string status;
     rtty::modems::rtty::SignalStatus signal;
+    bool saveMessage;
 };
 
 struct SharedState {
@@ -70,6 +73,7 @@ struct SharedState {
     std::string decodedText;
     rtty::modems::rtty::SignalStatus signal;
     std::string message = "Opening audio input...";
+    bool saveMessage = false;
 };
 
 void configureReceiveModem(rtty::ReceiveModem& modem,
@@ -124,6 +128,7 @@ void printUsage(const char* executable) {
         << "  --shift HZ           Tone separation (default 170)\n"
         << "  --mark HZ            Legacy mark-tone option (2125 default)\n"
         << "  --reverse            Start with reversed polarity\n"
+        << "  --normal             Start with normal polarity\n"
         << "  --help               Show this help\n";
 }
 
@@ -140,8 +145,11 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 options.listDevices = true;
             } else if (argument == "--reverse") {
                 options.reversePolarity = true;
+            } else if (argument == "--normal") {
+                options.reversePolarity = false;
             } else if (argument == "--device" && i + 1 < argc) {
                 options.deviceIndex = std::stoi(argv[++i]);
+                options.deviceSpecified = true;
             } else if (argument == "--baud" && i + 1 < argc) {
                 options.baudRate = std::stod(argv[++i]);
             } else if (argument == "--center" && i + 1 < argc) {
@@ -171,14 +179,13 @@ bool parseOptions(int argc, char** argv, Options& options) {
         options.centerFrequency =
             options.legacyMarkFrequency + options.shift / 2.0;
     }
-    const double lowerTone = options.centerFrequency - options.shift / 2.0;
-    const double upperTone = options.centerFrequency + options.shift / 2.0;
     if (!std::isfinite(options.baudRate)
             || !std::isfinite(options.centerFrequency)
             || !std::isfinite(options.shift)
             || options.baudRate <= 0.0 || options.shift <= 0.0
-            || lowerTone <= 0.0 || upperTone >= kSampleRate / 2.0) {
-        std::cerr << "Baud and shift must be positive; both tones must be "
+            || options.centerFrequency <= 0.0
+            || options.centerFrequency >= kSampleRate / 2.0) {
+        std::cerr << "Baud and shift must be positive; center must be "
                      "between 0 Hz and the 24 kHz Nyquist limit.\n";
         return false;
     }
@@ -381,7 +388,7 @@ std::vector<std::string> wrappedLines(const std::string& text, int width) {
 
 UiSnapshot snapshot(const SharedState& state) {
     std::lock_guard<std::mutex> lock(state.mutex);
-    return {state.decodedText, state.message, state.signal};
+    return {state.decodedText, state.message, state.signal, state.saveMessage};
 }
 
 void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
@@ -527,7 +534,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     attroff(style(kPairRx, A_BOLD));
 
     const int textTop = 9;
-    const int textBottom = std::max(textTop, rows - 3);
+    const int textBottom = std::max(textTop, rows - 4);
     const int textWidth = std::max(1, columns - 4);
     const auto lines = wrappedLines(current.text + "|", textWidth);
     const std::size_t visibleCount = static_cast<std::size_t>(
@@ -544,20 +551,23 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         attroff(style(kPairRx, A_BOLD));
     }
 
-    mvhline(rows - 3, 0, ACS_HLINE, columns);
+    mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
     const std::string controls = std::string("F2 RX F3 Clear F4 Input ")
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
-        + "F7/8 Tune F9 Copy F10 Quit F12 Mode";
-    mvaddnstr(rows - 2, 2, controls.c_str(),
+        + "F7/8 Tune";
+    mvaddnstr(rows - 3, 2, controls.c_str(),
+              std::max(0, columns - 4));
+    mvaddnstr(rows - 2, 2, "F9 Copy F10 Quit F11 Save F12 Mode",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
     const bool showError = !error.empty();
     const bool showListening = audioActive
         && current.status == "Opening audio input...";
-    const std::string message = showError ? error
+    const std::string message = current.saveMessage ? current.status
+        : showError ? error
         : (showListening ? "Audio input open - listening" : current.status);
     const short messagePair = showError ? kPairError
         : (showListening ? kPairActive : kPairWarning);
@@ -571,6 +581,30 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
 int main(int argc, char** argv) {
     Options options;
+    rtty::AppSettings settings;
+    std::filesystem::path directory;
+    std::string settingsError;
+    bool settingsFound = false;
+    const bool informational = std::any_of(argv + 1, argv + argc,
+        [](const char* arg) {
+            return std::string(arg) == "--help" || std::string(arg) == "-h"
+                || std::string(arg) == "--list-devices";
+        });
+    if (!informational) {
+        if (!rtty::settingsDirectory(directory, settingsError)
+                || !rtty::loadSettings(directory / "rx.conf", settings,
+                                       settingsFound, settingsError)) {
+            std::cerr << settingsError << '\n';
+            return 1;
+        }
+        if (settingsFound) {
+            options.deviceIndex = settings.deviceIndex;
+            options.baudRate = settings.baudRate;
+            options.centerFrequency = settings.centerFrequency;
+            options.shift = settings.shift;
+            options.reversePolarity = settings.reversePolarity;
+        }
+    }
     if (!parseOptions(argc, argv, options)) {
         return 2;
     }
@@ -599,6 +633,17 @@ int main(int argc, char** argv) {
     }
 
     int selectedDevice = options.deviceIndex < 0 ? 0 : options.deviceIndex;
+    if (settingsFound && !options.deviceSpecified) {
+        std::vector<rtty::SettingsDevice> available;
+        for (const auto& device : devices) {
+            available.push_back({device.index, deviceLabel(device.index)});
+        }
+        if (!rtty::resolveSavedDevice(settings, available, selectedDevice, settingsError)) {
+            std::cerr << settingsError << '\n';
+            Pa_Terminate();
+            return 1;
+        }
+    }
     const bool deviceAvailable = std::any_of(
         devices.begin(), devices.end(), [selectedDevice](const InputDevice& device) {
             return device.index == selectedDevice;
@@ -615,10 +660,30 @@ int main(int argc, char** argv) {
     bool reversePolarity = options.reversePolarity;
     double rttyBaudRate = options.baudRate;
     const auto& modems = rtty::modemCatalog();
+    if (settingsFound) {
+        const auto found = std::find_if(modems.begin(), modems.end(),
+            [&settings](const rtty::ModemDescriptor& modem) {
+                return modem.name == settings.modem;
+            });
+        if (found == modems.end()) {
+            std::cerr << "Saved RX modem is unavailable: " << settings.modem << '\n';
+            Pa_Terminate();
+            return 1;
+        }
+        selectedModem = static_cast<int>(found - modems.begin());
+    }
+    const auto& initialModem = modems[static_cast<std::size_t>(selectedModem)];
+    const double initialHalfSpan = rtty::modemHalfSpan(initialModem, options.shift);
+    if (options.centerFrequency - initialHalfSpan <= 0.0
+            || options.centerFrequency + initialHalfSpan >= kSampleRate / 2.0) {
+        std::cerr << "Selected RX modem tone range is outside audio limits.\n";
+        Pa_Terminate();
+        return 2;
+    }
     auto decoder = rtty::createReceiveModem(
-        modems[0], {kSampleRate, rttyBaudRate, options.centerFrequency,
+        initialModem, {kSampleRate, rttyBaudRate, options.centerFrequency,
                     options.shift, reversePolarity});
-    configureReceiveModem(*decoder, shared, modems[0]);
+    configureReceiveModem(*decoder, shared, initialModem);
     auto capture = std::make_unique<rtty::AudioCapture>(
         *decoder, kSampleRate);
     initscr();
@@ -682,6 +747,10 @@ int main(int argc, char** argv) {
                rtty::modemRangeValue(modem, options.shift),
                reversePolarity, colorsEnabled);
         const int key = getch();
+        if (key != ERR && key != KEY_F(11)) {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.saveMessage = false;
+        }
         switch (key) {
         case KEY_F(10):
             quit = true;
@@ -761,6 +830,20 @@ int main(int argc, char** argv) {
                     : "Clipboard tool unavailable (pbcopy, wl-copy, xclip, or xsel)";
             }
             break;
+        case KEY_F(11):
+            {
+                const std::string text = snapshot(shared).text;
+                std::filesystem::path savedPath;
+                std::string saveError;
+                const bool saved = rtty::saveReceivedText(
+                    directory, text, savedPath, saveError);
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = saved
+                    ? "Saved ~/.modemy/" + savedPath.filename().string()
+                    : "Save failed: " + saveError;
+                shared.saveMessage = true;
+            }
+            break;
         case KEY_F(12):
             {
                 std::vector<std::string> modemNames;
@@ -818,6 +901,18 @@ int main(int argc, char** argv) {
     capture.reset();
     decoder.reset();
     endwin();
+    settings.deviceIndex = selectedDevice;
+    settings.deviceLabel = deviceLabel(selectedDevice);
+    settings.modem = std::string(modems[static_cast<std::size_t>(selectedModem)].name);
+    settings.baudRate = rttyBaudRate;
+    settings.centerFrequency = centerFrequency;
+    settings.shift = options.shift;
+    settings.reversePolarity = reversePolarity;
+    const bool saved = rtty::saveSettings(directory / "rx.conf", settings, settingsError);
     Pa_Terminate();
+    if (!saved) {
+        std::cerr << "Could not save RX settings: " << settingsError << '\n';
+        return 1;
+    }
     return 0;
 }
