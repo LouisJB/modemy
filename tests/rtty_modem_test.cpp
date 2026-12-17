@@ -92,6 +92,192 @@ bool testText(bool reverse) {
     return true;
 }
 
+bool testTuningAid(double shift, double offset, bool reverse) {
+    rtty::modems::rtty::RttyReceiveModem decoder(
+        kSampleRate, 50.0, kMarkFrequency, shift, reverse);
+    rtty::modems::rtty::SignalStatus status;
+    decoder.setSignalCallback([&status](const auto& next) { status = next; });
+    double phase = 0.0;
+    std::vector<float> signal;
+    appendTone(signal, kMarkFrequency + offset, 24000, phase);
+    decoder.process(signal.data(), signal.size());
+    if (!status.tuningValid || std::abs(status.frequencyOffsetHz - offset) > 3.0
+            || status.afcCorrectionHz != 0.0 || status.afcTracking) {
+        std::cerr << "Incorrect manual tuning estimate for offset " << offset
+                  << ": " << status.frequencyOffsetHz << '\n';
+        return false;
+    }
+    decoder.setAfcEnabled(true);
+    signal.clear();
+    for (int bit = 0; bit < 250; ++bit) {
+        const bool upper = (bit % 2 == 0) != reverse;
+        appendTone(signal, kMarkFrequency + offset + (upper ? shift : 0.0),
+                   960, phase);
+    }
+    decoder.process(signal.data(), signal.size());
+    if (!status.tuningValid || !status.afcTracking
+            || std::abs(status.afcCorrectionHz - offset) > 5.0
+            || std::abs(status.frequencyOffsetHz) > 5.0
+            || std::abs(decoder.effectiveCenterFrequency()
+                        - (kMarkFrequency + shift / 2.0
+                           + status.afcCorrectionHz)) > 0.01) {
+        std::cerr << "AFC failed to follow offset " << offset << " shift "
+                  << shift << ": correction " << status.afcCorrectionHz
+                  << ", error " << status.frequencyOffsetHz
+                  << ", tracking " << status.afcTracking << '\n';
+        return false;
+    }
+    if (shift == 170.0 && offset == 30.0 && !reverse) {
+        signal.clear();
+        for (int bit = 0; bit < 250; ++bit) {
+            appendTone(signal, kMarkFrequency + 60.0 + (bit % 2 ? shift : 0.0),
+                       960, phase);
+        }
+        decoder.process(signal.data(), signal.size());
+        if (!status.afcLimited || status.afcCorrectionHz > 40.001
+                || status.afcCorrectionHz < 39.0 || status.frequencyOffsetHz < 15.0) {
+            std::cerr << "AFC did not stop at its correction limit\n";
+            return false;
+        }
+    }
+    signal.assign(12000, 0.0F);
+    decoder.process(signal.data(), signal.size());
+    const double correction = status.afcCorrectionHz;
+    decoder.process(signal.data(), signal.size());
+    if (status.tuningValid || status.afcTracking
+            || std::abs(status.afcCorrectionHz - correction) > 0.01) {
+        std::cerr << "AFC moved or retained a tuning estimate on silence\n";
+        return false;
+    }
+    decoder.setAfcEnabled(false);
+    signal.clear();
+    appendTone(signal, kMarkFrequency + offset, 24000, phase);
+    decoder.process(signal.data(), signal.size());
+    if (!status.tuningValid || status.afcCorrectionHz != 0.0
+            || std::abs(status.frequencyOffsetHz - offset) > 3.0) {
+        std::cerr << "Disabling AFC did not restore manual center\n";
+        return false;
+    }
+    return true;
+}
+
+bool testAfcNoiseAndRetune() {
+    rtty::modems::rtty::RttyReceiveModem decoder(
+        kSampleRate, kBaudRate, kMarkFrequency, kShift);
+    rtty::modems::rtty::SignalStatus status;
+    decoder.setSignalCallback([&status](const auto& next) { status = next; });
+    decoder.setAfcEnabled(true);
+    std::vector<float> signal;
+    double phase = 0.0;
+    appendTone(signal, kMarkFrequency + 25.0, 96000, phase);
+    decoder.process(signal.data(), signal.size());
+    if (status.afcTracking || status.afcCorrectionHz != 0.0) {
+        std::cerr << "AFC followed an unverified single tone\n";
+        return false;
+    }
+    std::uint32_t random = 1;
+    signal.resize(96000);
+    for (float& sample : signal) {
+        random = random * 1664525U + 1013904223U;
+        sample = static_cast<float>((static_cast<double>(random) / 4294967295.0
+                                     - 0.5) * 0.4);
+    }
+    decoder.process(signal.data(), signal.size());
+    if (status.tuningValid || status.afcTracking || status.afcCorrectionHz != 0.0) {
+        std::cerr << "AFC followed broadband noise\n";
+        return false;
+    }
+    signal.clear();
+    for (int bit = 0; bit < 150; ++bit) {
+        const bool upper = bit % 2 != 0;
+        appendTone(signal, kMarkFrequency + (upper ? kShift - 20.0 : 20.0),
+                   960, phase);
+    }
+    decoder.process(signal.data(), signal.size());
+    if (status.afcTracking || status.afcCorrectionHz != 0.0) {
+        std::cerr << "AFC followed inconsistent mark and space frequencies\n";
+        return false;
+    }
+    decoder.setCenterFrequency(2230.0);
+    signal.clear();
+    appendTone(signal, kMarkFrequency + 20.0, 24000, phase);
+    decoder.process(signal.data(), signal.size());
+    if (!status.tuningValid || std::abs(status.frequencyOffsetHz) > 3.0
+            || status.afcCorrectionHz != 0.0) {
+        std::cerr << "Manual retuning did not reset the tuning estimate\n";
+        return false;
+    }
+    return true;
+}
+
+bool testAfcFrequencyDrift() {
+    rtty::modems::rtty::RttyReceiveModem decoder(
+        kSampleRate, 50.0, kMarkFrequency, kShift);
+    decoder.setAfcEnabled(true);
+    rtty::modems::rtty::SignalStatus status;
+    decoder.setSignalCallback([&status](const auto& next) { status = next; });
+    std::vector<float> signal;
+    double phase = 0.0;
+    for (int step = 0; step < 5; ++step) {
+        const double offset = 10.0 + step * 5.0;
+        signal.clear();
+        for (int bit = 0; bit < 50; ++bit) {
+            appendTone(signal, kMarkFrequency + offset + (bit % 2 ? kShift : 0.0),
+                       960, phase);
+        }
+        decoder.process(signal.data(), signal.size());
+        if (!status.afcTracking || std::abs(status.afcCorrectionHz - offset) > 5.0) {
+            std::cerr << "AFC did not follow frequency drift to " << offset
+                      << " Hz: correction " << status.afcCorrectionHz << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
+bool testAfcDecodedText(bool reverse) {
+    constexpr double center = 2210.0;
+    constexpr double offset = 30.0;
+    const std::string expected = "CQ CQ TEST 123 THE QUICK BROWN FOX\r\n";
+    rtty::modems::rtty::RttyTransmitModem transmitter(
+        kSampleRate, 50.0, center + offset, 450.0, reverse);
+    for (char character : expected) {
+        std::string error;
+        if (!transmitter.enqueueCharacter(character, error)) {
+            std::cerr << "AFC test TX rejected text: " << error << '\n';
+            return false;
+        }
+    }
+    transmitter.finishAfterQueue();
+    rtty::modems::rtty::RttyReceiveModem decoder(
+        kSampleRate, 50.0, center - 225.0, 450.0, reverse);
+    decoder.setAfcEnabled(true);
+    std::string decoded;
+    decoder.setTextCallback([&decoded](char character) { decoded += character; });
+    rtty::modems::rtty::SignalStatus status;
+    decoder.setSignalCallback([&status](const auto& next) { status = next; });
+    std::vector<float> samples(512);
+    std::uint32_t random = 42;
+    bool finished = false;
+    for (int block = 0; block < 5000 && !finished; ++block) {
+        finished = transmitter.render(samples.data(), samples.size());
+        for (float& sample : samples) {
+            random = random * 1664525U + 1013904223U;
+            sample = 0.4F * sample + static_cast<float>(
+                (static_cast<double>(random) / 4294967295.0 - 0.5) * 0.2);
+        }
+        decoder.process(samples.data(), samples.size());
+    }
+    if (!finished || decoded != expected
+            || std::abs(status.afcCorrectionHz - offset) > 5.0) {
+        std::cerr << "AFC noisy RTTY round-trip failed: decoded \"" << decoded
+                  << "\", correction " << status.afcCorrectionHz
+                  << ", reverse=" << reverse << '\n';
+        return false;
+    }
+    return true;
+}
+
 bool testRetunedToneDetection() {
     constexpr double adjustedMark = 2135.0;
     constexpr double adjustedSpace = 2305.0;
@@ -101,7 +287,6 @@ bool testRetunedToneDetection() {
         std::cerr << "Could not update decoder tone frequencies\n";
         return false;
     }
-
     rtty::modems::rtty::SignalStatus latestSignal;
     decoder.setSignalCallback(
         [&latestSignal](
@@ -367,6 +552,13 @@ bool testOutputLevelRamp() {
 
 int main() {
     if (!testText(false) || !testText(true) || !testRetunedToneDetection()
+            || !testTuningAid(170.0, 30.0, false)
+            || !testTuningAid(170.0, -30.0, true)
+            || !testTuningAid(450.0, 30.0, true)
+            || !testTuningAid(450.0, -30.0, false)
+            || !testAfcNoiseAndRetune()
+            || !testAfcFrequencyDrift()
+            || !testAfcDecodedText(false) || !testAfcDecodedText(true)
             || !testEncoderRoundTrip(false) || !testEncoderRoundTrip(true)
             || !testRegularRttyCatalog()
             || !testWeatherRtty(false) || !testWeatherRtty(true)

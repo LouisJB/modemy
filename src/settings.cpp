@@ -89,17 +89,21 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     std::string header;
     int version = 0;
     int reverse = -1;
-    if (!(input >> header >> version) || header != "modemy" || version != 1
+    int afc = 0;
+    if (!(input >> header >> version) || header != "modemy"
+            || (version != 1 && version != 2)
             || !(input >> loaded.deviceIndex >> std::quoted(loaded.deviceLabel)
                  >> std::quoted(loaded.modem) >> loaded.baudRate
                  >> loaded.centerFrequency >> loaded.shift >> reverse
-                 >> loaded.outputLevelPercent)) {
+                 >> loaded.outputLevelPercent)
+            || (version == 2 && !(input >> afc))) {
         error = "Invalid settings file " + path.string();
         return false;
     }
     input >> std::ws;
     if (!input.eof() || loaded.deviceIndex < 0 || loaded.deviceLabel.empty()
             || loaded.modem.empty() || (reverse != 0 && reverse != 1)
+            || (afc != 0 && afc != 1)
             || !std::isfinite(loaded.baudRate) || loaded.baudRate <= 0.0
             || !std::isfinite(loaded.centerFrequency)
             || !std::isfinite(loaded.shift) || loaded.shift <= 0.0
@@ -109,6 +113,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
         return false;
     }
     loaded.reversePolarity = reverse == 1;
+    loaded.afcEnabled = afc == 1;
     settings = std::move(loaded);
     found = true;
     return true;
@@ -120,12 +125,12 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return false;
     }
     std::ostringstream output;
-    output << "modemy 1\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 2\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << settings.deviceIndex << ' ' << std::quoted(settings.deviceLabel) << '\n'
            << std::quoted(settings.modem) << '\n'
            << settings.baudRate << ' ' << settings.centerFrequency << ' '
            << settings.shift << ' ' << (settings.reversePolarity ? 1 : 0) << ' '
-           << settings.outputLevelPercent << '\n';
+           << settings.outputLevelPercent << ' ' << (settings.afcEnabled ? 1 : 0) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

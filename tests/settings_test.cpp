@@ -28,6 +28,7 @@ bool testSettings(const std::filesystem::path& directory) {
     original.centerFrequency = 1510;
     original.shift = 450;
     original.reversePolarity = true;
+    original.afcEnabled = true;
     original.outputLevelPercent = 45;
     rtty::AppSettings loaded;
     bool found = true;
@@ -44,6 +45,7 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.centerFrequency == original.centerFrequency
                       && loaded.shift == original.shift
                       && loaded.reversePolarity == original.reversePolarity
+                      && loaded.afcEnabled == original.afcEnabled
                       && loaded.outputLevelPercent == original.outputLevelPercent,
                       "Settings did not round-trip")) {
         return false;
@@ -52,6 +54,14 @@ bool testSettings(const std::filesystem::path& directory) {
     if (!check(rtty::saveSettings(path, original, error), "Could not replace settings")
             || !check(rtty::loadSettings(path, loaded, found, error)
                       && loaded.centerFrequency == 1600, "Settings replacement failed")) {
+        return false;
+    }
+    {
+        std::ofstream legacy(path);
+        legacy << "modemy 1\n3 \"Device\" \"RTTY\" 45.45 2210 170 0 35\n";
+    }
+    if (!check(rtty::loadSettings(path, loaded, found, error) && found
+               && !loaded.afcEnabled, "Legacy settings did not default AFC to off")) {
         return false;
     }
     {

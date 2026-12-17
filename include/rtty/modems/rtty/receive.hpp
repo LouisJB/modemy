@@ -23,6 +23,11 @@ struct SignalStatus {
     Tone tone = Tone::None;
     double markPower = 0.0;
     double spacePower = 0.0;
+    bool tuningValid = false;
+    double frequencyOffsetHz = 0.0;
+    double afcCorrectionHz = 0.0;
+    bool afcTracking = false;
+    bool afcLimited = false;
 };
 
 class RttyReceiveModem : public ::rtty::ReceiveModem {
@@ -39,7 +44,9 @@ public:
     void setBaudRate(double baudRate);
     bool setToneFrequencies(double markFrequency, double spaceFrequency);
     void setReversePolarity(bool reverse);
+    void setAfcEnabled(bool enabled);
     double baudRate() const;
+    double effectiveCenterFrequency() const;
     bool reversePolarity() const;
     void setTextCallback(TextCallback callback) override;
     void setSignalCallback(SignalCallback callback);
@@ -52,7 +59,9 @@ private:
         Stop
     };
 
-    SignalStatus analyzeWindow(std::size_t offset) const;
+    SignalStatus analyzeWindow(std::size_t offset);
+    void resetTuningState();
+    void updateCoefficients();
     void consumeTone(Tone tone, double centerSample);
     void decodeCharacter(std::uint8_t code);
     void emitCharacter(char character);
@@ -65,6 +74,24 @@ private:
     mutable std::mutex toneMutex_;
     double markCoefficient_;
     double spaceCoefficient_;
+    double markFrequency_;
+    double spaceFrequency_;
+    double afcCorrectionHz_ = 0.0;
+    bool afcEnabled_ = false;
+    Tone tuningTone_ = Tone::None;
+    unsigned int stableTuningWindows_ = 0;
+    double previousTuningOffset_ = 0.0;
+    double smoothedTuningOffset_ = 0.0;
+    bool haveTuningEstimate_ = false;
+    std::uint64_t lastTuningSample_ = 0;
+    std::uint64_t lastAfcSample_ = 0;
+    std::uint64_t lastMarkSample_ = 0;
+    std::uint64_t lastSpaceSample_ = 0;
+    double markTuningOffset_ = 0.0;
+    double spaceTuningOffset_ = 0.0;
+    bool haveMarkEstimate_ = false;
+    bool haveSpaceEstimate_ = false;
+    bool haveAfcTracking_ = false;
 
     std::vector<float> samples_;
     std::uint64_t bufferStartSample_ = 0;

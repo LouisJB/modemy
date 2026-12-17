@@ -14,6 +14,7 @@ struct AppSettings {
     double centerFrequency = 2210.0;
     double shift = 170.0;
     bool reversePolarity = false;
+    bool afcEnabled = false;
     double outputLevelPercent = 35.0;
 };
 

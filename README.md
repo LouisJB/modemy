@@ -74,6 +74,7 @@ full scale and red at 100%.
 The 10-segment RMS meter spans -40 to 0 dBFS; upper segments turn amber near
 full scale, and a red `CLIP` indicator latches until capture is restarted.
 
+- `F1`: Toggle AFC for RTTY and RTTY WX
 - `F2`: Start or stop audio capture
 - `F3`: Clear decoded text
 - `F4`: Select an audio input device
@@ -123,6 +124,19 @@ needed. F5 does not change the preset's baud rate. The regular RTTY mode keeps
 its existing adjustable baud rate and configured shift. RX detects the first
 stop bit but does not validate the full 1.5-stop-bit duration.
 
+For RTTY and RTTY WX, the RX detector row shows a tuning scale and estimated
+frequency error in Hz: a positive error means the signal is above the displayed
+center. The estimate requires a sufficiently clear tone within approximately
+40 Hz of the tuned frequency; interference can also affect it. Use F7/F8 to
+bring the marker toward the center.
+F1 enables or disables AFC, initially off. `WAIT` means AFC is waiting for
+consistent mark and space estimates, `TRACK` means it is correcting, and
+`LIMIT` means it has reached its +/-40 Hz correction range or an audio limit.
+The center and tone range include the correction; `corr` shows its size. AFC holds its last
+correction when a reliable estimate is unavailable. Manual tuning, stopping
+capture, changing modes, or disabling AFC retains the corrected center and
+starts a new correction range there. AFC affects RX audio tuning only.
+
 MFSK16 uses 16 tones at 15.625 baud with 15.625 Hz tone spacing, Gray mapping,
 the MFSK varicode, a rate-1/2 constraint-length-7 convolutional code,
 10-stage diagonal interleaving, and soft-decision Viterbi decoding. Its baud
@@ -168,6 +182,7 @@ On a normal F10 exit, RX and TX separately save their selected audio device,
 mode, RTTY baud, audio center, shift, and polarity to `~/.modemy/rx.conf` and
 `~/.modemy/tx.conf`. TX also saves its output level. These settings are restored
 on the next launch; transmitted and received text is not restored automatically.
+RX also saves whether RTTY AFC is enabled.
 If multiple instances of the same app run at once, the last one to exit saves
 its settings. If a saved device is unavailable or ambiguous, the app reports
 the problem instead of silently choosing another; use `--list-devices` and
@@ -202,7 +217,7 @@ The transmitter has corresponding output-device and modulation options:
 
 - Mono audio input at 48 kHz
 - ITA2 text with letters/figures shifts
-- Manually adjustable Goertzel center frequency; no AFC or symbol-timing recovery
+- RTTY symbol timing does not have continuous timing recovery; AFC is RTTY-only
 - No filtering controls or graphical interface yet
 
 Use a radio's audio output or a virtual audio cable as the selected input.
