@@ -2,6 +2,7 @@
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modem_menu.hpp"
 #include "rtty/text_edit.hpp"
+#include "rtty/transmit_timer.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -271,6 +272,7 @@ void drawUi(const std::string& text,
             double baudRate,
             double centerFrequency, double rangeValue,
             bool reversePolarity, float outputLevel, bool colorsEnabled,
+            std::optional<std::chrono::seconds> elapsed,
             const std::string& message) {
     erase();
     int rows;
@@ -282,8 +284,20 @@ void drawUi(const std::string& text,
 
     attron(style(kPairTitle, A_BOLD));
     const std::string title(modem.transmitTitle);
-    mvaddnstr(0, 2, title.c_str(), std::max(0, columns - 4));
+    const std::string timer = elapsed
+        ? "TX " + std::to_string(elapsed->count()) + "s" : "";
+    const int timerColumn = columns - 2 - static_cast<int>(timer.size());
+    const bool showTimer = !timer.empty() && timerColumn >= 2;
+    const int titleWidth = showTimer
+        ? std::max(0, timerColumn - 3) : std::max(0, columns - 4);
+    mvaddnstr(0, 2, title.c_str(), titleWidth);
     attroff(style(kPairTitle, A_BOLD));
+    if (showTimer) {
+        attron(style(kPairActive, A_BOLD));
+        mvaddnstr(0, timerColumn, timer.c_str(),
+                  static_cast<int>(timer.size()));
+        attroff(style(kPairActive, A_BOLD));
+    }
 
     const bool active = playback.active();
     const bool opening = playback.requested() && !active;
@@ -468,6 +482,7 @@ int main(int argc, char** argv) {
     bool quit = false;
     int selectedModem = 0;
     bool returnAfterQueue = false;
+    rtty::TransmitTimer transmitTimer;
     while (!quit) {
         if (returnAfterQueue && !playback.requested()) {
             playback.stop();
@@ -490,7 +505,10 @@ int main(int argc, char** argv) {
         drawUi(text, textOrdinals, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
                playback.outputLevel(),
-               colorsEnabled, message);
+               colorsEnabled,
+               transmitTimer.update(playback.active(), playback.requested(),
+                                    rtty::TransmitTimer::Clock::now()),
+               message);
         const int key = getch();
         if (key == KEY_F(10)) {
             quit = true;

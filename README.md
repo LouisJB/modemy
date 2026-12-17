@@ -61,6 +61,8 @@ output device. `F10` exits. TX sends audio only; it does not control radio PTT.
 In the TX text view, bright green indicates text whose audio has been written
 to the output device; dim text has not yet reached it. Audio buffering can
 delay playback, and this indicator does not confirm reception by another station.
+The top-right TX timer shows elapsed seconds while transmitting, then holds the
+final count for three seconds after the audio output closes.
 
 ## Controls
 
