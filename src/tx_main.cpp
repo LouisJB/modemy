@@ -2,7 +2,7 @@
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modem_menu.hpp"
 #include "rtty/settings.hpp"
-#include "rtty/text_edit.hpp"
+#include "rtty/transmit_buffer.hpp"
 #include "rtty/transmit_timer.hpp"
 
 #include <curses.h>
@@ -237,40 +237,27 @@ struct TextCell {
 };
 
 std::vector<std::vector<TextCell>> wrappedLines(
-        const std::string& text, const std::vector<std::uint64_t>& ordinals,
-        std::uint64_t writtenCharacters, int width) {
+        const rtty::TransmitBuffer::View& view, int width) {
     std::vector<std::vector<TextCell>> lines(1);
     if (width <= 0) {
         return lines;
     }
-    for (std::size_t index = 0; index <= text.size(); ++index) {
-        const char character = index == text.size() ? '_' : text[index];
+    for (std::size_t index = 0; index <= view.text.size(); ++index) {
+        const char character = index == view.text.size() ? '_' : view.text[index];
         if (character == '\n') {
             lines.emplace_back();
         } else if (character != '\r') {
             if (static_cast<int>(lines.back().size()) >= width) {
                 lines.emplace_back();
             }
-            const bool written = index < ordinals.size()
-                && ordinals[index] != 0
-                && ordinals[index] <= writtenCharacters;
+            const bool written = index < view.written.size() && view.written[index];
             lines.back().push_back({character, written});
         }
     }
     return lines;
 }
 
-bool enqueueTextCharacter(rtty::TransmitModem& modem, char character,
-                          std::string& error) {
-    if (character == '\n') {
-        return modem.enqueueCharacter('\r', error)
-            && modem.enqueueCharacter('\n', error);
-    }
-    return modem.enqueueCharacter(character, error);
-}
-
-void drawUi(const std::string& text,
-            const std::vector<std::uint64_t>& ordinals,
+void drawUi(const rtty::TransmitBuffer::View& view,
             const rtty::AudioPlayback& playback,
             int selectedDevice, const rtty::ModemDescriptor& modem,
             double baudRate,
@@ -342,7 +329,7 @@ void drawUi(const std::string& text,
     attron(style(outputLevelPair, A_BOLD));
     mvprintw(3, 61, "%.0f%%", outputLevel * 100.0F);
     attroff(style(outputLevelPair, A_BOLD));
-    mvprintw(4, 11, "%zu / %zu characters", text.size(), kMaximumTextLength);
+    mvprintw(4, 11, "%zu / %zu characters", view.text.size(), kMaximumTextLength);
 
     mvhline(5, 0, ACS_HLINE, columns);
     attron(style(kPairActive, A_BOLD));
@@ -351,8 +338,7 @@ void drawUi(const std::string& text,
     const int textTop = 7;
     const int textBottom = std::max(textTop, rows - 4);
     const int textWidth = std::max(1, columns - 4);
-    const auto lines = wrappedLines(
-        text, ordinals, playback.writtenCharacters(), textWidth);
+    const auto lines = wrappedLines(view, textWidth);
     const std::size_t visibleCount = static_cast<std::size_t>(
         std::max(0, textBottom - textTop));
     const std::size_t firstLine = lines.size() > visibleCount
@@ -375,7 +361,7 @@ void drawUi(const std::string& text,
     mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
     const std::string controls = std::string(
-        "F1/9 Level F2 Start/Abort F3 Clear F4 Dev ")
+        "F1/9 Level F2 Start/Stop F3 Clear F4 Dev ")
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
         + "F7/8 Tune F12 Mode";
@@ -494,8 +480,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::unique_ptr<rtty::TransmitModem> encoder;
-    std::string text;
-    std::vector<std::uint64_t> textOrdinals;
+    rtty::TransmitBuffer textBuffer;
     std::string message =
         "Type a message; F12 selects a modem";
     const auto& modems = rtty::modemCatalog();
@@ -543,25 +528,32 @@ int main(int argc, char** argv) {
     bool quit = false;
     bool returnAfterQueue = false;
     rtty::TransmitTimer transmitTimer;
-    while (!quit) {
-        if (returnAfterQueue && !playback.requested()) {
+    const auto settleFinishedPlayback = [&]() {
+        if (encoder && !playback.requested() && !playback.active()) {
             playback.stop();
+            textBuffer.endTransmission(playback.writtenCharacters());
             encoder.reset();
-            returnAfterQueue = false;
-            if (playback.error().empty()) {
-                text.clear();
-                textOrdinals.clear();
+            if (returnAfterQueue && playback.error().empty()) {
+                textBuffer.clear();
                 message = "Transmission finished; audio output closed";
-            } else {
+            } else if (!playback.error().empty()) {
                 message = playback.error();
             }
+            returnAfterQueue = false;
         }
+    };
+    while (!quit) {
+        settleFinishedPlayback();
+        if (textBuffer.operationCount() > kMaximumTextLength * 4) {
+            textBuffer.compactWritten(playback.writtenCharacters());
+        }
+        auto textView = textBuffer.view(playback.writtenCharacters());
         const auto& modem = modems[static_cast<std::size_t>(selectedModem)];
         const double activeBaudRate = modem.adjustableBaud
             ? baudRate : modem.fixedBaudRate;
         const double activeRangeValue =
             rtty::modemRangeValue(modem, options.shift);
-        drawUi(text, textOrdinals, playback, selectedDevice, modem, activeBaudRate,
+        drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
                playback.outputLevel(),
                colorsEnabled,
@@ -569,6 +561,8 @@ int main(int argc, char** argv) {
                                     rtty::TransmitTimer::Clock::now()),
                message);
         const int key = getch();
+        settleFinishedPlayback();
+        textView = textBuffer.view(playback.writtenCharacters());
         if (key == KEY_F(10)) {
             quit = true;
         } else if (key == KEY_F(12)) {
@@ -618,32 +612,23 @@ int main(int argc, char** argv) {
             if (playback.requested() || playback.active()) {
                 if (key == KEY_F(2)) {
                     playback.stop();
+                    textBuffer.endTransmission(playback.writtenCharacters());
                     encoder.reset();
                     returnAfterQueue = false;
-                    message = "Transmission stopped; unsent queued text discarded";
+                    message = "Transmission stopped; unsent text retained";
                 }
             } else {
+                settleFinishedPlayback();
                 const auto& selected =
                     modems[static_cast<std::size_t>(selectedModem)];
                 auto nextEncoder = rtty::createTransmitModem(
                     selected, {kSampleRate, baudRate, centerFrequency,
                                options.shift, reversePolarity});
                 std::string encodeError;
-                bool encoded = true;
-                std::vector<std::uint64_t> nextOrdinals;
-                for (const char character : text) {
-                    if (!enqueueTextCharacter(
-                            *nextEncoder, character, encodeError)) {
-                        encoded = false;
-                        break;
-                    }
-                    nextOrdinals.push_back(nextEncoder->queuedCharacters());
-                }
-                if (!encoded) {
+                if (!textBuffer.queuePending(*nextEncoder, encodeError)) {
                     message = "Cannot transmit buffer: " + encodeError;
                 } else {
                     encoder = std::move(nextEncoder);
-                    textOrdinals = std::move(nextOrdinals);
                     returnAfterQueue = false;
                     playback.start(selectedDevice, *encoder);
                     message = "Opening audio output...";
@@ -653,8 +638,7 @@ int main(int argc, char** argv) {
             if (playback.requested() || playback.active()) {
                 message = "Stop transmission before clearing the buffer";
             } else {
-                text.clear();
-                textOrdinals.clear();
+                textBuffer.clear();
                 message = "TX buffer cleared";
             }
         } else if (key == KEY_F(4)) {
@@ -705,15 +689,14 @@ int main(int argc, char** argv) {
             }
         } else if (key == KEY_BACKSPACE || key == 127 || key == 8) {
             if (playback.requested() || playback.active()) {
-                if (!text.empty()) {
-                    if (text.back() == '\n' || text.back() == '\r') {
+                if (!textView.text.empty()) {
+                    if (textView.text.back() == '\n' || textView.text.back() == '\r') {
                         message = "Backspace cannot cross a transmitted line break";
                     } else {
                         std::string encodeError;
                         if (encoder != nullptr
                                 && encoder->enqueueCharacter('\b', encodeError)) {
-                            rtty::erasePreviousCharacter(text);
-                            textOrdinals.pop_back();
+                            textBuffer.append('\b', encoder->queuedCharacters());
                         } else {
                             message = "Could not queue backspace: "
                                 + (encoder ? encodeError
@@ -721,41 +704,52 @@ int main(int argc, char** argv) {
                         }
                     }
                 }
-            } else if (!text.empty()) {
-                text.pop_back();
-                textOrdinals.pop_back();
+            } else {
+                settleFinishedPlayback();
+                textView = textBuffer.view(playback.writtenCharacters());
+                if (!textView.text.empty() && !textBuffer.erasePendingTail()) {
+                    if (textView.text.back() == '\n' || textView.text.back() == '\r') {
+                        message = "Backspace cannot cross a transmitted line break";
+                    } else if (modem.family == rtty::ModemFamily::Rtty) {
+                        message = "RTTY cannot backspace transmitted text";
+                    } else {
+                        textBuffer.append('\b');
+                    }
+                }
             }
         } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
-            if (text.size() >= kMaximumTextLength) {
+            if (textView.text.size() >= kMaximumTextLength) {
                 message = "TX buffer is full";
             } else if (playback.requested() || playback.active()) {
                 std::string encodeError;
-                if (encoder != nullptr
-                        && enqueueTextCharacter(*encoder, '\n', encodeError)) {
-                    text.push_back('\n');
-                    textOrdinals.push_back(encoder->queuedCharacters());
+                if (encoder != nullptr && encoder->enqueueCharacter('\r', encodeError)) {
+                    const auto carriageReturnOrdinal = encoder->queuedCharacters();
+                    if (encoder->enqueueCharacter('\n', encodeError)) {
+                        textBuffer.append('\n', encoder->queuedCharacters());
+                    } else {
+                        textBuffer.append('\r', carriageReturnOrdinal);
+                        message = "Carriage return queued; newline failed: " + encodeError;
+                    }
                 } else {
-                    message = "Could not queue newline: " + encodeError;
+                    message = "Could not queue newline: "
+                        + (encoder ? encodeError : "transmitter unavailable");
                 }
             } else {
-                text.push_back('\n');
-                textOrdinals.push_back(0);
+                textBuffer.append('\n');
             }
         } else if (key >= 32 && key <= 126) {
-            if (text.size() >= kMaximumTextLength) {
+            if (textView.text.size() >= kMaximumTextLength) {
                 message = "TX buffer is full";
             } else if (playback.requested() || playback.active()) {
                 std::string encodeError;
                 if (encoder != nullptr && encoder->enqueueCharacter(
                         static_cast<char>(key), encodeError)) {
-                    text.push_back(static_cast<char>(key));
-                    textOrdinals.push_back(encoder->queuedCharacters());
+                    textBuffer.append(static_cast<char>(key), encoder->queuedCharacters());
                 } else {
                     message = "Could not queue character: " + encodeError;
                 }
             } else {
-                text.push_back(static_cast<char>(key));
-                textOrdinals.push_back(0);
+                textBuffer.append(static_cast<char>(key));
             }
         }
     }

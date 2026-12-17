@@ -1,6 +1,7 @@
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
 #include "rtty/modems/mfsk/transmit.hpp"
+#include "rtty/transmit_buffer.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -246,6 +247,65 @@ bool testCharacterCompletionBoundary(const rtty::ModemDescriptor& modem) {
     return true;
 }
 
+bool testResumeTransmission(const rtty::ModemDescriptor& modem) {
+    const std::string text = "HELLO WORLD TEST";
+    rtty::TransmitBuffer buffer;
+    for (char character : text) {
+        buffer.append(character);
+    }
+    const rtty::ModemSettings settings{
+        kSampleRate, 45.45, kCenterFrequency, 170.0, false
+    };
+    auto transmitter = rtty::createTransmitModem(modem, settings);
+    std::string error;
+    if (!buffer.queuePending(*transmitter, error)) {
+        std::cerr << modem.name << " could not queue resume test: " << error << '\n';
+        return false;
+    }
+    std::vector<float> samples(512);
+    for (int block = 0; block < 20000 && transmitter->renderedCharacters() < 6; ++block) {
+        transmitter->render(samples.data(), samples.size());
+    }
+    const auto written = transmitter->renderedCharacters();
+    if (written < 6 || written >= text.size()) {
+        std::cerr << modem.name << " did not reach a partial send position\n";
+        return false;
+    }
+    transmitter->requestStop();
+    buffer.endTransmission(written);
+    const auto view = buffer.view(written);
+    const auto sentCount = static_cast<std::size_t>(
+        std::count(view.written.begin(), view.written.end(), true));
+    if (sentCount != written || view.text != text) {
+        std::cerr << modem.name << " did not preserve the send position\n";
+        return false;
+    }
+
+    transmitter = rtty::createTransmitModem(modem, settings);
+    auto receiver = rtty::createReceiveModem(
+        modem, {kSampleRate, 45.45, kCenterFrequency + 2.0, 170.0, false});
+    std::string decoded;
+    receiver->setTextCallback([&decoded](char character) { decoded += character; });
+    const std::vector<float> silence(1537, 0.0F);
+    receiver->process(silence.data(), silence.size());
+    if (!buffer.queuePending(*transmitter, error)) {
+        std::cerr << modem.name << " could not queue remaining text: " << error << '\n';
+        return false;
+    }
+    transmitter->finishAfterQueue();
+    bool finished = false;
+    for (int block = 0; block < 20000 && !finished; ++block) {
+        finished = transmitter->render(samples.data(), samples.size());
+        receiver->process(samples.data(), samples.size());
+    }
+    if (!finished || decoded != text.substr(sentCount)) {
+        std::cerr << modem.name << " resumed as \"" << decoded
+                  << "\", expected \"" << text.substr(sentCount) << "\"\n";
+        return false;
+    }
+    return true;
+}
+
 bool testAudioRoundTrip(const rtty::ModemDescriptor& modem,
                         const std::string& expected,
                         double transmitterSampleRate = kSampleRate,
@@ -413,7 +473,8 @@ int main() {
     const auto& modems = rtty::modemCatalog();
     for (const auto& modem : modems) {
         if (!testTransmitProgress(modem)
-                || !testCharacterCompletionBoundary(modem)) {
+                || !testCharacterCompletionBoundary(modem)
+                || !testResumeTransmission(modem)) {
             return 1;
         }
     }

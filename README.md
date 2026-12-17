@@ -56,11 +56,15 @@ Type a message and press `F2` or `Ctrl+T` to open the audio output and send the
 buffer. While it is transmitting, additional typed characters are queued and
 sent live. `Ctrl+R` finishes the text already queued, then closes the audio
 output after a short mark tail and clears the TX buffer. Pressing `F2` during
-transmission stops immediately and discards queued characters. `F4` selects an
-output device. `F10` exits. TX sends audio only; it does not control radio PTT.
+transmission stops without draining the queue and retains unsent text. Press
+`F2` again to send the remaining text rather than replaying the whole buffer.
+`F4` selects an output device. `F10` exits. TX sends audio only; it does not
+control radio PTT.
 In the TX text view, bright green indicates text whose audio has been written
 to the output device; dim text has not yet reached it. Audio buffering can
 delay playback, and this indicator does not confirm reception by another station.
+An interrupted character or buffered audio can cause repetition or omission
+around the restart boundary, especially in interleaved modes.
 The top-right TX timer shows elapsed seconds while transmitting, then holds the
 final count for three seconds after the audio output closes.
 
@@ -88,7 +92,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 
 ## Transmitter controls
 
-- `F2`: Start or immediately stop transmission (discards unsent queued text)
+- `F2`: Start or stop transmission (retain unsent text for the next start)
 - `Ctrl+T`: Start transmission
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
 - `F3`: Clear the composed buffer (while stopped)
@@ -108,7 +112,9 @@ silently substituted.
 
 Backspace edits the unsent TX buffer in every mode. During transmission,
 MFSK16/32, BPSK31/63, and DominoEX11 queue a backspace after any already queued
-text; RTTY/ITA2 does not support it. Backspace cannot cross a line break.
+text; RTTY/ITA2 does not support it. When stopped, editing already transmitted
+text queues a backspace for the next start in the supported modes; RTTY cannot
+erase transmitted text. Backspace cannot cross a transmitted line break.
 The receiver applies supported backspaces to the current displayed line.
 
 The TX output level defaults to 35% and is applied after modulation. 100% is
