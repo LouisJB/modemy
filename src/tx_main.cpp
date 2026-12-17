@@ -497,11 +497,10 @@ int main(int argc, char** argv) {
             }
         }
         const auto& modem = modems[static_cast<std::size_t>(selectedModem)];
-        const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
-        const double activeBaudRate = rttyMode
+        const double activeBaudRate = modem.adjustableBaud
             ? baudRate : modem.fixedBaudRate;
-        const double activeRangeValue = rttyMode
-            ? options.shift : modem.fixedRangeValue;
+        const double activeRangeValue =
+            rtty::modemRangeValue(modem, options.shift);
         drawUi(text, textOrdinals, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
                playback.outputLevel(),

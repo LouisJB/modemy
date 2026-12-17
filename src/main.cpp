@@ -679,7 +679,7 @@ int main(int argc, char** argv) {
         drawUi(shared, *capture, selectedDevice, modem, signalLocked,
                baudRate,
                centerFrequency,
-               rttyMode ? options.shift : modem.fixedRangeValue,
+               rtty::modemRangeValue(modem, options.shift),
                reversePolarity, colorsEnabled);
         const int key = getch();
         switch (key) {

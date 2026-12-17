@@ -1,6 +1,7 @@
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modems/rtty/transmit.hpp"
 #include "rtty/audio_level.hpp"
+#include "rtty/modem_catalog.hpp"
 
 #include <algorithm>
 #include <array>
@@ -151,6 +152,130 @@ bool testEncoderRoundTrip(bool reverse) {
     return true;
 }
 
+bool testWeatherRtty(bool reverse) {
+    const auto& catalog = rtty::modemCatalog();
+    const auto modem = std::find_if(
+        catalog.begin(), catalog.end(),
+        [](const rtty::ModemDescriptor& entry) {
+            return entry.name == "RTTY WX";
+        });
+    if (modem == catalog.end()
+            || rtty::modemRangeValue(*modem, 170.0) != 450.0
+            || rtty::modemHalfSpan(*modem, 170.0) != 225.0) {
+        std::cerr << "RTTY WX preset is missing or has the wrong shift\n";
+        return false;
+    }
+
+    constexpr double center = 2210.0;
+    constexpr double lowerTone = center - 225.0;
+    constexpr double upperTone = center + 225.0;
+    constexpr std::size_t bitSamples = 960;
+    const rtty::ModemSettings settings{
+        kSampleRate, 45.45, center, 170.0, reverse
+    };
+    auto receiver = rtty::createReceiveModem(*modem, settings);
+    if (static_cast<rtty::modems::rtty::RttyReceiveModem&>(*receiver)
+            .baudRate() != 50.0) {
+        std::cerr << "RTTY WX receiver did not use 50 baud\n";
+        return false;
+    }
+    std::string decoded;
+    receiver->setTextCallback([&decoded](char character) {
+        decoded.push_back(character);
+    });
+
+    std::vector<float> incoming;
+    double phase = 0.0;
+    const auto appendWeatherTone = [&](bool mark, std::size_t count) {
+        const bool lower = mark != reverse;
+        appendTone(incoming, lower ? lowerTone : upperTone, count, phase);
+    };
+    appendWeatherTone(true, bitSamples * 5);
+    for (const std::uint8_t code : {14, 23, 27, 23, 31, 25}) {
+        appendWeatherTone(false, bitSamples);
+        for (unsigned int bit = 0; bit < 5; ++bit) {
+            appendWeatherTone(((code >> bit) & 1U) != 0, bitSamples);
+        }
+        appendWeatherTone(true, bitSamples * 3 / 2);
+    }
+    appendWeatherTone(true, bitSamples * 2);
+    for (std::size_t offset = 0; offset < incoming.size(); offset += 256) {
+        receiver->process(incoming.data() + offset,
+                          std::min<std::size_t>(256, incoming.size() - offset));
+    }
+    if (decoded != "CQ1B") {
+        std::cerr << "RTTY WX independent audio decoded as \"" << decoded
+                  << "\" (reverse=" << reverse << ")\n";
+        return false;
+    }
+
+    auto transmitter = rtty::createTransmitModem(*modem, settings);
+    std::string error;
+    if (!transmitter->enqueueCharacter('E', error)
+            || !transmitter->enqueueCharacter('E', error)) {
+        std::cerr << "RTTY WX encoder rejected text: " << error << '\n';
+        return false;
+    }
+    std::vector<float> outgoing(12000 + bitSamples * 15);
+    transmitter->render(outgoing.data(), outgoing.size());
+    const auto tonePower = [&](std::size_t middle, double frequency) {
+        double inPhase = 0.0;
+        double quadrature = 0.0;
+        for (std::size_t i = middle - 240; i < middle + 240; ++i) {
+            const double angle = 2.0 * kPi * frequency * i / kSampleRate;
+            inPhase += outgoing[i] * std::cos(angle);
+            quadrature += outgoing[i] * std::sin(angle);
+        }
+        return inPhase * inPhase + quadrature * quadrature;
+    };
+    const auto matchesTone = [&](double bitPosition, bool mark) {
+        const auto middle = 12000 + static_cast<std::size_t>(
+            std::lround(bitPosition * bitSamples));
+        const bool lower = mark != reverse;
+        return tonePower(middle, lower ? lowerTone : upperTone)
+            > 10.0 * tonePower(middle, lower ? upperTone : lowerTone);
+    };
+    if (!matchesTone(0.5, false) || !matchesTone(1.5, true)
+            || !matchesTone(5.5, false) || !matchesTone(6.5, true)
+            || !matchesTone(7.25, true) || !matchesTone(7.75, false)) {
+        std::cerr << "RTTY WX TX did not produce 50 baud, 450 Hz shift, "
+                     "and 1.5 stop bits (reverse=" << reverse << ")\n";
+        return false;
+    }
+
+    decoded.clear();
+    receiver->reset();
+    receiver->process(outgoing.data(), outgoing.size());
+    if (decoded != "EE") {
+        std::cerr << "RTTY WX app loopback decoded as \"" << decoded << "\"\n";
+        return false;
+    }
+    return true;
+}
+
+bool testRegularRttyCatalog() {
+    const auto& catalog = rtty::modemCatalog();
+    const auto modem = std::find_if(
+        catalog.begin(), catalog.end(),
+        [](const rtty::ModemDescriptor& entry) {
+            return entry.name == "RTTY";
+        });
+    if (modem == catalog.end() || !modem->adjustableBaud
+            || rtty::modemRangeValue(*modem, 170.0) != 170.0
+            || rtty::modemHalfSpan(*modem, 170.0) != 85.0) {
+        std::cerr << "Regular RTTY settings changed\n";
+        return false;
+    }
+    auto receiver = rtty::createReceiveModem(
+        *modem, {kSampleRate, 75.0, 2210.0, 170.0, false});
+    if (static_cast<rtty::modems::rtty::RttyReceiveModem&>(*receiver)
+            .baudRate() != 75.0) {
+        std::cerr << "Regular RTTY did not retain the configured baud rate\n";
+        return false;
+    }
+    return true;
+}
+
 bool testEncoderErrorsAndStop() {
     rtty::modems::rtty::RttyTransmitModem encoder(
         kSampleRate, kBaudRate, 2210.0, kShift);
@@ -243,6 +368,8 @@ bool testOutputLevelRamp() {
 int main() {
     if (!testText(false) || !testText(true) || !testRetunedToneDetection()
             || !testEncoderRoundTrip(false) || !testEncoderRoundTrip(true)
+            || !testRegularRttyCatalog()
+            || !testWeatherRtty(false) || !testWeatherRtty(true)
             || !testEncoderErrorsAndStop() || !testEncoderFinishAfterQueue()
             || !testOutputLevelRamp()) {
         return 1;

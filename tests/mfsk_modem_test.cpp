@@ -220,9 +220,11 @@ bool testCharacterCompletionBoundary(const rtty::ModemDescriptor& modem) {
     }
     std::size_t sampleCount = 0;
     if (modem.family == rtty::ModemFamily::Rtty) {
+        const double baudRate = modem.adjustableBaud
+            ? 45.45 : modem.fixedBaudRate;
         sampleCount = static_cast<std::size_t>(std::llround(kSampleRate * 0.25))
             + static_cast<std::size_t>(
-                std::llround(15.0 * kSampleRate / (2.0 * 45.45)));
+                std::llround(15.0 * kSampleRate / (2.0 * baudRate)));
     } else if (modem.family == rtty::ModemFamily::Psk) {
         sampleCount = static_cast<std::size_t>(
             std::llround(36.0 * kSampleRate / modem.fixedBaudRate));

@@ -14,7 +14,7 @@
 namespace rtty {
 namespace {
 
-constexpr std::array<ModemDescriptor, 5> kModems = {{
+constexpr std::array<ModemDescriptor, 6> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -28,6 +28,20 @@ constexpr std::array<ModemDescriptor, 5> kModems = {{
         0.0,
         0.0,
         0.0
+    },
+    {
+        "RTTY WX",
+        "RTTY WX RX  |  50 baud  |  ITA2",
+        "RTTY WX TX  |  50 baud  |  ITA2",
+        "Mark/space power",
+        "Tone state",
+        "Shift",
+        ModemFamily::Rtty,
+        false,
+        true,
+        50.0,
+        450.0,
+        225.0
     },
     {
         "MFSK16",
@@ -89,22 +103,30 @@ constexpr std::array<ModemDescriptor, 5> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 5>& modemCatalog() {
+const std::array<ModemDescriptor, 6>& modemCatalog() {
     return kModems;
+}
+
+double modemRangeValue(const ModemDescriptor& modem, double rttyShift) {
+    return modem.family == ModemFamily::Rtty && modem.fixedRangeValue == 0.0
+        ? rttyShift : modem.fixedRangeValue;
 }
 
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift) {
     return modem.family == ModemFamily::Rtty
-        ? rttyShift / 2.0 : modem.fixedHalfSpan;
+        ? modemRangeValue(modem, rttyShift) / 2.0 : modem.fixedHalfSpan;
 }
 
 std::unique_ptr<ReceiveModem> createReceiveModem(
         const ModemDescriptor& modem, const ModemSettings& settings) {
     if (modem.family == ModemFamily::Rtty) {
+        const double baudRate = modem.adjustableBaud
+            ? settings.baudRate : modem.fixedBaudRate;
+        const double shift = modemRangeValue(modem, settings.shift);
         return std::make_unique<modems::rtty::RttyReceiveModem>(
-            settings.sampleRate, settings.baudRate,
-            settings.centerFrequency - settings.shift / 2.0,
-            settings.shift, settings.reversePolarity);
+            settings.sampleRate, baudRate,
+            settings.centerFrequency - shift / 2.0,
+            shift, settings.reversePolarity);
     }
     if (modem.family == ModemFamily::Mfsk) {
         const modems::mfsk::Parameters parameters{
@@ -124,9 +146,11 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
 std::unique_ptr<TransmitModem> createTransmitModem(
         const ModemDescriptor& modem, const ModemSettings& settings) {
     if (modem.family == ModemFamily::Rtty) {
+        const double baudRate = modem.adjustableBaud
+            ? settings.baudRate : modem.fixedBaudRate;
         return std::make_unique<modems::rtty::RttyTransmitModem>(
-            settings.sampleRate, settings.baudRate,
-            settings.centerFrequency, settings.shift,
+            settings.sampleRate, baudRate, settings.centerFrequency,
+            modemRangeValue(modem, settings.shift),
             settings.reversePolarity);
     }
     if (modem.family == ModemFamily::Mfsk) {

@@ -82,7 +82,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
-- `F12`: Select RTTY, MFSK16, MFSK32, BPSK31, or DominoEX11
+- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, or DominoEX11
 
 ## Transmitter controls
 
@@ -96,7 +96,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
-- `F12`: Select RTTY, MFSK16, MFSK32, BPSK31, or DominoEX11 (while stopped)
+- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, or DominoEX11 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
@@ -115,6 +115,12 @@ implements the shared receive/transmit interfaces, independently of
 PortAudio. Mode metadata and construction are centralized in the modem
 catalog; modem implementations and mode-specific coding live under
 `include/rtty/modems/` and `src/modems/`.
+
+RTTY WX is an HF weather-RTTY preset using 50 baud, 450 Hz tone shift, 5-bit
+ITA2 and 1.5 stop bits. Select it with F12; F6 reverses tone polarity when
+needed. F5 does not change the preset's baud rate. The regular RTTY mode keeps
+its existing adjustable baud rate and configured shift. RX detects the first
+stop bit but does not validate the full 1.5-stop-bit duration.
 
 MFSK16 uses 16 tones at 15.625 baud with 15.625 Hz tone spacing, Gray mapping,
 the MFSK varicode, a rate-1/2 constraint-length-7 convolutional code,

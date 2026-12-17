@@ -70,7 +70,7 @@ target_link_libraries(rtty-tx PRIVATE
 
 enable_testing()
 add_executable(rtty_modem_test tests/rtty_modem_test.cpp)
-target_link_libraries(rtty_modem_test PRIVATE modem_rtty)
+target_link_libraries(rtty_modem_test PRIVATE modem_catalog)
 target_compile_options(rtty_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME rtty_modem_test COMMAND rtty_modem_test)
 
