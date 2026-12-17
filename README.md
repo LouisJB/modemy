@@ -85,6 +85,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F5`: Cycle RTTY baud rates (45.45, 50, 75)
 - `F6`: Toggle RTTY reverse polarity
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
+- Left / Right arrows: Decrease/increase audio center by 100 Hz
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
 - `F11`: Save the current RX buffer to a timestamped text file
@@ -143,6 +144,15 @@ The center and tone range include the correction; `corr` shows its size. AFC hol
 correction when a reliable estimate is unavailable. Manual tuning, stopping
 capture, changing modes, or disabling AFC retains the corrected center and
 starts a new correction range there. AFC affects RX audio tuning only.
+
+The RX waterfall shows a 0-3000 Hz overview and a 500 Hz detail view around
+the current audio center. Brighter characters indicate stronger audio; `|`
+marks the center and `[` / `]` mark the modem's displayed range. Newest rows
+are at the top. Use the arrow keys for coarse tuning, F7/F8 for 10 Hz steps,
+then optionally F1 for RTTY/RTTY WX AFC. The overview covers the voice band,
+not the entire audio device range; the detail view follows the selected center
+even outside that band. The waterfall is hidden on terminals smaller than
+40 columns by 22 rows and while capture is stopped shows no history.
 
 MFSK16 uses 16 tones at 15.625 baud with 15.625 Hz tone spacing, Gray mapping,
 the MFSK varicode, a rate-1/2 constraint-length-7 convolutional code,

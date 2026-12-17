@@ -57,6 +57,7 @@ target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(rtty-rx
     src/audio_capture.cpp
+    src/audio_spectrum.cpp
     src/main.cpp
 )
 target_include_directories(rtty-rx PRIVATE ${CURSES_INCLUDE_DIRS})
@@ -82,6 +83,14 @@ target_link_libraries(rtty-tx PRIVATE
 )
 
 enable_testing()
+add_executable(audio_spectrum_test
+    src/audio_spectrum.cpp
+    tests/audio_spectrum_test.cpp
+)
+target_include_directories(audio_spectrum_test PRIVATE include)
+target_compile_options(audio_spectrum_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME audio_spectrum_test COMMAND audio_spectrum_test)
+
 add_executable(olivia_wire_test tests/olivia_wire_test.cpp)
 target_include_directories(olivia_wire_test PRIVATE include)
 target_compile_options(olivia_wire_test PRIVATE -Wall -Wextra -Wpedantic)

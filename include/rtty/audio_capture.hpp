@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rtty/modem.hpp"
+#include "rtty/audio_spectrum.hpp"
 
 #include <atomic>
 #include <mutex>
@@ -24,6 +25,7 @@ public:
     double rmsAmplitude() const;
     bool clipped() const;
     std::string error() const;
+    AudioSpectrum::History spectrum() const;
 
 private:
     void run(int deviceIndex);
@@ -31,6 +33,7 @@ private:
 
     ReceiveModem& modem_;
     double sampleRate_;
+    AudioSpectrum spectrum_;
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
     std::atomic<double> rmsAmplitude_{0.0};

@@ -11,7 +11,7 @@
 namespace rtty {
 
 AudioCapture::AudioCapture(ReceiveModem& modem, double sampleRate)
-    : modem_(modem), sampleRate_(sampleRate) {}
+    : modem_(modem), sampleRate_(sampleRate), spectrum_(sampleRate) {}
 
 AudioCapture::~AudioCapture() {
     stop();
@@ -27,6 +27,7 @@ void AudioCapture::start(int deviceIndex) {
     setError("");
     rmsAmplitude_.store(0.0);
     clipped_.store(false);
+    spectrum_.reset();
     requested_.store(true);
     thread_ = std::thread(&AudioCapture::run, this, deviceIndex);
 }
@@ -53,6 +54,10 @@ double AudioCapture::rmsAmplitude() const {
 
 bool AudioCapture::clipped() const {
     return clipped_.load();
+}
+
+AudioSpectrum::History AudioCapture::spectrum() const {
+    return spectrum_.snapshot();
 }
 
 std::string AudioCapture::error() const {
@@ -129,6 +134,7 @@ void AudioCapture::run(int deviceIndex) {
         if (peak >= 0.999) {
             clipped_.store(true);
         }
+        spectrum_.process(buffer.data(), buffer.size());
         modem_.process(buffer.data(), buffer.size());
     }
 

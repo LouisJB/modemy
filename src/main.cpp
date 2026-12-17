@@ -394,6 +394,48 @@ UiSnapshot snapshot(const SharedState& state) {
     return {state.decodedText, state.message, state.signal, state.saveMessage};
 }
 
+void drawWaterfall(const rtty::AudioSpectrum::History& history,
+                   int top, int height, int width, double lowHz, double highHz,
+                   double centerHz, double halfSpan, bool colorsEnabled) {
+    constexpr char levels[] = " .:-=+*#%@";
+    const attr_t signalStyle = colorsEnabled ? COLOR_PAIR(kPairActive) : 0;
+    for (int row = 0; row < height; ++row) {
+        std::string line(static_cast<std::size_t>(width), ' ');
+        if (static_cast<std::size_t>(row) < history.size()) {
+            const auto magnitudes = rtty::spectrumColumns(
+                history[static_cast<std::size_t>(row)], kSampleRate,
+                lowHz, highHz, static_cast<std::size_t>(width));
+            for (std::size_t column = 0; column < magnitudes.size(); ++column) {
+                const int level = std::clamp(
+                    static_cast<int>((magnitudes[column] + 75.0F) * 9.0F / 60.0F),
+                    0, 9);
+                line[column] = levels[level];
+            }
+        }
+        attron(signalStyle);
+        mvaddnstr(top + row, 2, line.c_str(), width);
+        attroff(signalStyle);
+    }
+    if (height == 0) {
+        return;
+    }
+    const auto marker = [&](double frequency, char symbol) {
+        if (frequency < lowHz || frequency > highHz) {
+            return;
+        }
+        const int column = std::min(width - 1, static_cast<int>(
+            (frequency - lowHz) / (highHz - lowHz) * width));
+        const attr_t markerStyle =
+            (colorsEnabled ? COLOR_PAIR(kPairWarning) : 0) | A_BOLD;
+        attron(markerStyle);
+        mvaddch(top, 2 + column, symbol);
+        attroff(markerStyle);
+    };
+    marker(centerHz - halfSpan, '[');
+    marker(centerHz + halfSpan, ']');
+    marker(centerHz, '|');
+}
+
 void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             int selectedDevice, const rtty::ModemDescriptor& modem,
             bool signalLocked,
@@ -560,12 +602,42 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         }
     }
 
-    mvhline(7, 0, ACS_HLINE, columns);
+    int textHeader = 7;
+    if (rows >= 22 && columns >= 40) {
+        const int waterfallRows = std::min(12, rows - 18);
+        const int overviewRows = waterfallRows / 2;
+        const int fineRows = waterfallRows - overviewRows;
+        const int width = columns - 4;
+        const auto history = audioActive
+            ? capture.spectrum() : rtty::AudioSpectrum::History{};
+        const double fineLow = std::clamp(activeCenter - 250.0,
+                                          0.0, kSampleRate / 2.0 - 500.0);
+        attron(style(kPairInfo, A_BOLD));
+        mvaddnstr(textHeader, 2, "OVERVIEW 0-3000 Hz  | center  [ ] range",
+                  width);
+        attroff(style(kPairInfo, A_BOLD));
+        drawWaterfall(history, textHeader + 1, overviewRows, width,
+                      0.0, 3000.0, activeCenter, halfSpan, colorsEnabled);
+        textHeader += overviewRows + 1;
+        attron(style(kPairInfo, A_BOLD));
+        std::ostringstream fineLabel;
+        fineLabel << "FINE " << static_cast<int>(std::lround(fineLow))
+                  << "-" << static_cast<int>(std::lround(fineLow + 500.0))
+                  << " Hz  | center  [ ] range";
+        mvaddnstr(textHeader, 2, fineLabel.str().c_str(), width);
+        attroff(style(kPairInfo, A_BOLD));
+        drawWaterfall(history, textHeader + 1, fineRows, width,
+                      fineLow, fineLow + 500.0, activeCenter, halfSpan,
+                      colorsEnabled);
+        textHeader += fineRows + 1;
+    }
+
+    mvhline(textHeader, 0, ACS_HLINE, columns);
     attron(style(kPairRx, A_BOLD));
-    mvaddstr(7, 2, "RX TEXT");
+    mvaddstr(textHeader, 2, "RX TEXT");
     attroff(style(kPairRx, A_BOLD));
 
-    const int textTop = 9;
+    const int textTop = textHeader + 2;
     const int textBottom = std::max(textTop, rows - 4);
     const int textWidth = std::max(1, columns - 4);
     const auto lines = wrappedLines(current.text + "|", textWidth);
@@ -589,7 +661,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         + "F2 RX F3 Clear F4 Input "
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
-        + "F7/8 Tune";
+        + "F7/8 10Hz Arrows 100Hz";
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2, "F9 Copy F10 Quit F11 Save F12 Mode",
@@ -865,6 +937,12 @@ int main(int argc, char** argv) {
             break;
         case KEY_F(7):
             adjustCenter(-10.0);
+            break;
+        case KEY_RIGHT:
+            adjustCenter(100.0);
+            break;
+        case KEY_LEFT:
+            adjustCenter(-100.0);
             break;
         case KEY_F(6):
             if (modem.adjustablePolarity) {
