@@ -1,0 +1,331 @@
+#include "rtty/audio_playback.hpp"
+
+#include <portaudio.h>
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <iostream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+struct Event {
+    std::string name;
+    Clock::time_point time;
+};
+
+std::mutex eventMutex;
+std::condition_variable eventCondition;
+std::vector<Event> events;
+bool failOpen = false;
+bool failStart = false;
+bool failWrite = false;
+bool failStop = false;
+bool failClose = false;
+
+void record(const char* name) {
+    {
+        std::lock_guard<std::mutex> lock(eventMutex);
+        events.push_back({name, Clock::now()});
+    }
+    eventCondition.notify_all();
+}
+
+void resetEvents() {
+    std::lock_guard<std::mutex> lock(eventMutex);
+    events.clear();
+    failOpen = false;
+    failStart = false;
+    failWrite = false;
+    failStop = false;
+    failClose = false;
+}
+
+std::vector<std::string> eventNames() {
+    std::lock_guard<std::mutex> lock(eventMutex);
+    std::vector<std::string> names;
+    for (const auto& event : events) {
+        names.push_back(event.name);
+    }
+    return names;
+}
+
+bool waitFor(const char* name) {
+    std::unique_lock<std::mutex> lock(eventMutex);
+    return eventCondition.wait_for(lock, 3s, [&] {
+        return std::any_of(events.begin(), events.end(), [&](const Event& event) {
+            return event.name == name;
+        });
+    });
+}
+
+bool waitDone(rtty::AudioPlayback& playback) {
+    const auto deadline = Clock::now() + 3s;
+    while (playback.requested() && Clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    return !playback.requested();
+}
+
+class FakePtt : public rtty::Ptt {
+public:
+    bool failKey = false;
+    bool failRelease = false;
+    bool waitForCancel = false;
+
+    bool key(std::string& error) override {
+        record("key");
+        if (waitForCancel && !waitFor("cancel")) {
+            error = "test cancellation was not requested";
+            return false;
+        }
+        if (failKey) {
+            error = "key failed";
+            return false;
+        }
+        return true;
+    }
+    bool unkey(std::string& error) override {
+        record("unkey");
+        if (failRelease) {
+            error = "release failed; radio may still be keyed";
+            return false;
+        }
+        return true;
+    }
+};
+
+class FakeModem : public rtty::TransmitModem {
+public:
+    bool recordCancel = false;
+    bool enqueueCharacter(char, std::string&) override { return true; }
+    void finishAfterQueue() override {}
+    void requestStop() override {
+        if (recordCancel) {
+            record("cancel");
+        }
+    }
+    bool render(float* samples, std::size_t count) override {
+        record("render");
+        std::fill(samples, samples + count, 0.0F);
+        return true;
+    }
+};
+
+bool checkEvents(const std::vector<std::string>& expected, const char* name) {
+    if (eventNames() != expected) {
+        std::cerr << name << ": incorrect audio/PTT event order\n";
+        return false;
+    }
+    return true;
+}
+
+bool testNormal() {
+    resetEvents();
+    FakePtt ptt;
+    FakeModem modem;
+    rtty::AudioPlayback playback(48000);
+    playback.start(0, modem, &ptt);
+    if (!waitDone(playback)) {
+        std::cerr << "Normal PTT playback did not finish\n";
+        return false;
+    }
+    playback.stop();
+    if (!playback.error().empty() || playback.pttKeyed()
+            || !checkEvents({"open", "key", "start", "render", "write",
+                             "stop", "close", "unkey"}, "Normal PTT")) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(eventMutex);
+    if (events[2].time - events[1].time < 200ms) {
+        std::cerr << "PTT key-up delay was less than 200 ms\n";
+        return false;
+    }
+    return true;
+}
+
+bool testWithoutPtt() {
+    resetEvents();
+    FakeModem modem;
+    rtty::AudioPlayback playback(48000);
+    playback.start(0, modem);
+    return waitDone(playback) && playback.error().empty()
+        && checkEvents({"open", "start", "render", "write", "stop", "close"},
+                       "Audio without PTT");
+}
+
+bool testFailurePaths() {
+    {
+        resetEvents();
+        failOpen = true;
+        FakePtt ptt;
+        FakeModem modem;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitDone(playback) || playback.error().empty()
+                || !checkEvents({"open"}, "Audio open failure")) {
+            return false;
+        }
+    }
+    {
+        resetEvents();
+        FakePtt ptt;
+        ptt.failKey = true;
+        FakeModem modem;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitDone(playback) || playback.error().find("key failed") == std::string::npos
+                || !checkEvents({"open", "key", "close", "unkey"},
+                                "PTT key failure")) {
+            return false;
+        }
+    }
+    {
+        resetEvents();
+        FakePtt ptt;
+        ptt.failKey = true;
+        ptt.failRelease = true;
+        FakeModem modem;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitDone(playback) || !playback.pttFault()
+                || playback.error().find("key failed") == std::string::npos
+                || playback.error().find("release failed") == std::string::npos
+                || !checkEvents({"open", "key", "close", "unkey"},
+                                "PTT key and release failure")) {
+            return false;
+        }
+    }
+    {
+        resetEvents();
+        failStart = true;
+        FakePtt ptt;
+        FakeModem modem;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitDone(playback)
+                || playback.error().find("Could not start audio") == std::string::npos
+                || !checkEvents({"open", "key", "start", "close", "unkey"},
+                                "Audio start failure")) {
+            return false;
+        }
+    }
+    {
+        resetEvents();
+        failWrite = true;
+        failStop = true;
+        failClose = true;
+        FakePtt ptt;
+        FakeModem modem;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitDone(playback)
+                || playback.error().find("Audio playback failed") == std::string::npos
+                || playback.error().find("Could not stop audio") == std::string::npos
+                || playback.error().find("Could not close audio") == std::string::npos
+                || !checkEvents({"open", "key", "start", "render", "write",
+                                 "stop", "abort", "close", "unkey"},
+                                "Audio failure")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool testCancelAndReleaseFailure() {
+    {
+        resetEvents();
+        FakePtt ptt;
+        ptt.waitForCancel = true;
+        FakeModem modem;
+        modem.recordCancel = true;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitFor("key")) {
+            std::cerr << "PTT was never keyed\n";
+            return false;
+        }
+        playback.stop();
+        if (!playback.error().empty() || playback.pttKeyed()
+                || !checkEvents({"open", "key", "cancel", "close", "unkey"},
+                                "Stop during key-up")) {
+            return false;
+        }
+    }
+    {
+        resetEvents();
+        FakePtt ptt;
+        ptt.failRelease = true;
+        FakeModem modem;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitDone(playback) || !playback.pttFault() || !playback.pttKeyed()
+                || playback.error().find("release failed") == std::string::npos) {
+            std::cerr << "PTT release failure was not reported\n";
+            return false;
+        }
+        playback.stop();
+        const auto before = eventNames();
+        playback.start(0, modem, &ptt);
+        if (playback.requested() || eventNames() != before || playback.error().empty()) {
+            std::cerr << "Transmission restarted after a PTT release failure\n";
+            return false;
+        }
+    }
+    return true;
+}
+}
+
+extern "C" {
+const PaDeviceInfo* Pa_GetDeviceInfo(PaDeviceIndex) {
+    static const PaDeviceInfo info = [] {
+        PaDeviceInfo value{};
+        value.maxOutputChannels = 1;
+        return value;
+    }();
+    return &info;
+}
+PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters*,
+                      const PaStreamParameters*, double, unsigned long,
+                      PaStreamFlags, PaStreamCallback*, void*) {
+    record("open");
+    static int dummy;
+    *stream = &dummy;
+    return failOpen ? paInternalError : paNoError;
+}
+PaError Pa_StartStream(PaStream*) {
+    record("start");
+    return failStart ? paInternalError : paNoError;
+}
+PaError Pa_WriteStream(PaStream*, const void*, unsigned long) {
+    record("write");
+    return failWrite ? paInternalError : paNoError;
+}
+PaError Pa_StopStream(PaStream*) {
+    record("stop");
+    return failStop ? paInternalError : paNoError;
+}
+PaError Pa_AbortStream(PaStream*) {
+    record("abort");
+    return paNoError;
+}
+PaError Pa_CloseStream(PaStream*) {
+    record("close");
+    return failClose ? paInternalError : paNoError;
+}
+const char* Pa_GetErrorText(PaError) {
+    return "test error";
+}
+}
+
+int main() {
+    return testWithoutPtt() && testNormal() && testFailurePaths()
+        && testCancelAndReleaseFailure()
+        ? 0 : 1;
+}

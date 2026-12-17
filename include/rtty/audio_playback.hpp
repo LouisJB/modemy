@@ -1,8 +1,10 @@
 #pragma once
 
 #include "rtty/modem.hpp"
+#include "rtty/ptt.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -17,30 +19,40 @@ public:
     AudioPlayback(const AudioPlayback&) = delete;
     AudioPlayback& operator=(const AudioPlayback&) = delete;
 
-    void start(int deviceIndex, TransmitModem& modem);
+    // The optional PTT object must remain alive until playback has stopped.
+    void start(int deviceIndex, TransmitModem& modem, Ptt* ptt = nullptr);
     void stop();
     bool finishAfterQueue();
     bool requested() const;
     bool active() const;
     bool finishing() const;
+    bool pttKeyed() const;
+    bool pttFault() const;
     std::uint64_t writtenCharacters() const;
     bool setOutputLevel(float level);
     float outputLevel() const;
     std::string error() const;
+    void clearError();
 
 private:
-    void run(int deviceIndex, TransmitModem& modem);
+    void run(int deviceIndex, TransmitModem& modem, Ptt* ptt);
     void setError(const std::string& message);
+    void appendError(const std::string& message);
 
     double sampleRate_;
     TransmitModem* modem_ = nullptr;
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
     std::atomic<bool> finishing_{false};
+    std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> pttKeyed_{false};
+    std::atomic<bool> pttFault_{false};
     std::atomic<std::uint64_t> writtenCharacters_{0};
     std::atomic<float> outputLevel_{0.35F};
     std::thread thread_;
     mutable std::mutex errorMutex_;
+    std::mutex stopMutex_;
+    std::condition_variable stopCondition_;
     std::string error_;
 };
 

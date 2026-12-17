@@ -16,6 +16,7 @@ struct AppSettings {
     bool reversePolarity = false;
     bool afcEnabled = false;
     double outputLevelPercent = 35.0;
+    std::string pttPort;
 };
 
 struct SettingsDevice {

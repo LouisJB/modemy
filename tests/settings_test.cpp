@@ -30,6 +30,7 @@ bool testSettings(const std::filesystem::path& directory) {
     original.reversePolarity = true;
     original.afcEnabled = true;
     original.outputLevelPercent = 45;
+    original.pttPort = "/dev/serial/by-id/USB \"radio\"";
     rtty::AppSettings loaded;
     bool found = true;
     std::string error;
@@ -46,7 +47,8 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.shift == original.shift
                       && loaded.reversePolarity == original.reversePolarity
                       && loaded.afcEnabled == original.afcEnabled
-                      && loaded.outputLevelPercent == original.outputLevelPercent,
+                      && loaded.outputLevelPercent == original.outputLevelPercent
+                      && loaded.pttPort == original.pttPort,
                       "Settings did not round-trip")) {
         return false;
     }
@@ -56,12 +58,37 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.centerFrequency == 1600, "Settings replacement failed")) {
         return false;
     }
+    original.pttPort = "relative-device";
+    if (!check(!rtty::saveSettings(path, original, error) && !error.empty(),
+               "Relative PTT path was saved")) {
+        return false;
+    }
+    original.pttPort.clear();
     {
         std::ofstream legacy(path);
         legacy << "modemy 1\n3 \"Device\" \"RTTY\" 45.45 2210 170 0 35\n";
     }
     if (!check(rtty::loadSettings(path, loaded, found, error) && found
-               && !loaded.afcEnabled, "Legacy settings did not default AFC to off")) {
+               && !loaded.afcEnabled && loaded.pttPort.empty(),
+               "Legacy settings did not default AFC and PTT to off")) {
+        return false;
+    }
+    {
+        std::ofstream legacy(path);
+        legacy << "modemy 2\n3 \"Device\" \"RTTY\" 45.45 2210 170 0 35 1\n";
+    }
+    if (!check(rtty::loadSettings(path, loaded, found, error) && found
+               && loaded.afcEnabled && loaded.pttPort.empty(),
+               "Version 2 settings did not default PTT to off")) {
+        return false;
+    }
+    {
+        std::ofstream corrupt(path);
+        corrupt << "modemy 3\n3 \"Device\" \"RTTY\" 45.45 2210 170 0 35 0\n"
+                   "\"relative-device\"\n";
+    }
+    if (!check(!rtty::loadSettings(path, loaded, found, error) && !error.empty(),
+               "A relative PTT device path was accepted")) {
         return false;
     }
     {

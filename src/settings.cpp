@@ -18,6 +18,11 @@
 namespace rtty {
 namespace {
 
+bool validPttPort(const std::string& path) {
+    return path.find('\0') == std::string::npos
+        && (path.empty() || std::filesystem::path(path).is_absolute());
+}
+
 bool ensureDirectory(const std::filesystem::path& directory, std::string& error) {
     if (::mkdir(directory.c_str(), 0700) == 0) {
         return true;
@@ -91,12 +96,13 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     int reverse = -1;
     int afc = 0;
     if (!(input >> header >> version) || header != "modemy"
-            || (version != 1 && version != 2)
+            || (version != 1 && version != 2 && version != 3)
             || !(input >> loaded.deviceIndex >> std::quoted(loaded.deviceLabel)
                  >> std::quoted(loaded.modem) >> loaded.baudRate
                  >> loaded.centerFrequency >> loaded.shift >> reverse
                  >> loaded.outputLevelPercent)
-            || (version == 2 && !(input >> afc))) {
+            || (version >= 2 && !(input >> afc))
+            || (version >= 3 && !(input >> std::quoted(loaded.pttPort)))) {
         error = "Invalid settings file " + path.string();
         return false;
     }
@@ -108,7 +114,8 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
             || !std::isfinite(loaded.centerFrequency)
             || !std::isfinite(loaded.shift) || loaded.shift <= 0.0
             || !std::isfinite(loaded.outputLevelPercent)
-            || loaded.outputLevelPercent < 0.0 || loaded.outputLevelPercent > 100.0) {
+            || loaded.outputLevelPercent < 0.0 || loaded.outputLevelPercent > 100.0
+            || !validPttPort(loaded.pttPort)) {
         error = "Invalid settings values in " + path.string();
         return false;
     }
@@ -121,16 +128,21 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
 
 bool saveSettings(const std::filesystem::path& path, const AppSettings& settings,
                   std::string& error) {
+    if (!validPttPort(settings.pttPort)) {
+        error = "PTT device path must be empty or absolute";
+        return false;
+    }
     if (!ensureDirectory(path.parent_path(), error)) {
         return false;
     }
     std::ostringstream output;
-    output << "modemy 2\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 3\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << settings.deviceIndex << ' ' << std::quoted(settings.deviceLabel) << '\n'
            << std::quoted(settings.modem) << '\n'
            << settings.baudRate << ' ' << settings.centerFrequency << ' '
            << settings.shift << ' ' << (settings.reversePolarity ? 1 : 0) << ' '
-           << settings.outputLevelPercent << ' ' << (settings.afcEnabled ? 1 : 0) << '\n';
+           << settings.outputLevelPercent << ' ' << (settings.afcEnabled ? 1 : 0) << '\n'
+           << std::quoted(settings.pttPort) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

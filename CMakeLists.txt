@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PORTAUDIO REQUIRED IMPORTED_TARGET portaudio-2.0)
 find_package(Curses REQUIRED)
+find_package(Threads REQUIRED)
 
 add_library(modem_rtty
     src/modems/rtty/receive.cpp
@@ -71,6 +72,7 @@ target_link_libraries(rtty-rx PRIVATE
 
 add_executable(rtty-tx
     src/audio_playback.cpp
+    src/ptt.cpp
     src/tx_main.cpp
 )
 target_include_directories(rtty-tx PRIVATE ${CURSES_INCLUDE_DIRS})
@@ -83,6 +85,17 @@ target_link_libraries(rtty-tx PRIVATE
 )
 
 enable_testing()
+add_executable(ptt_test src/ptt.cpp tests/ptt_test.cpp)
+target_include_directories(ptt_test PRIVATE include)
+target_compile_options(ptt_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME ptt_test COMMAND ptt_test)
+
+add_executable(playback_ptt_test src/audio_playback.cpp tests/playback_ptt_test.cpp)
+target_include_directories(playback_ptt_test PRIVATE include ${PORTAUDIO_INCLUDE_DIRS})
+target_compile_options(playback_ptt_test PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(playback_ptt_test PRIVATE Threads::Threads)
+add_test(NAME playback_ptt_test COMMAND playback_ptt_test)
+
 add_executable(rx_tuning_test tests/rx_tuning_test.cpp)
 target_include_directories(rx_tuning_test PRIVATE include ${CURSES_INCLUDE_DIRS})
 target_compile_options(rx_tuning_test PRIVATE -Wall -Wextra -Wpedantic)

@@ -58,8 +58,8 @@ sent live. `Ctrl+R` finishes the text already queued, then closes the audio
 output after a short mark tail and clears the TX buffer. Pressing `F2` during
 transmission stops without draining the queue and retains unsent text. Press
 `F2` again to send the remaining text rather than replaying the whole buffer.
-`F4` selects an output device. `F10` exits. TX sends audio only; it does not
-control radio PTT.
+`F4` selects an output device. `F10` exits. Optional serial RTS PTT can be
+configured with `F11`; otherwise TX sends audio only.
 In the TX text view, bright green indicates text whose audio has been written
 to the output device; dim text has not yet reached it. Audio buffering can
 delay playback, and this indicator does not confirm reception by another station.
@@ -105,6 +105,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
+- `F11`: Configure an optional serial device for RTS PTT (while stopped)
 - `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, or Olivia 8/250 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
@@ -127,6 +128,30 @@ implements the shared receive/transmit interfaces, independently of
 PortAudio. Mode metadata and construction are centralized in the modem
 catalog; modem implementations and mode-specific coding live under
 `include/rtty/modems/` and `src/modems/`.
+
+### Serial RTS PTT
+
+PTT is disabled by default. In TX, press `F11` and enter an absolute serial
+device path, such as `/dev/cu.usbserial-...` on macOS or
+`/dev/serial/by-id/...` on Linux. `Ctrl+U` clears the field; an empty path
+disables PTT. The setting is saved in `~/.modemy/tx.conf` on normal exit.
+For a radio with separate enhanced and standard USB serial ports, select the
+standard port and configure the radio to use USB RTS for PTT. Consult the
+radio's documentation for its specific settings; CAT is not implemented.
+
+TX asserts RTS, waits 200 ms, sends audio, then releases RTS after the audio
+stream drains. PTT setup errors prevent audio transmission. If releasing RTS
+fails, an error is displayed and further transmission is blocked until the app
+is restarted; check that the radio has returned to receive first. The indicator
+reflects the software command, not confirmation from the radio.
+
+The app does not intentionally change baud rate, DTR, or flow-control settings,
+and rejects a port configured for hardware RTS/CTS flow control. Sharing is
+driver-dependent: another program changing the serial settings or RTS can
+interfere, and opening or closing a serial port can change control lines on
+some drivers. Crashes, disconnection, or a stuck audio driver can also prevent
+normal PTT release. Test first with a dummy load and verify that the radio
+returns to receive; RTS PTT has not yet been verified with a physical radio.
 
 RTTY WX is an HF weather-RTTY preset using 50 baud, 450 Hz tone shift, 5-bit
 ITA2 and 1.5 stop bits. Select it with F12; F6 reverses tone polarity when

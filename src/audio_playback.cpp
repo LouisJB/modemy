@@ -4,6 +4,7 @@
 #include <portaudio.h>
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <functional>
 
@@ -15,8 +16,12 @@ AudioPlayback::~AudioPlayback() {
     stop();
 }
 
-void AudioPlayback::start(int deviceIndex, TransmitModem& modem) {
+void AudioPlayback::start(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
     if (requested_.load()) {
+        return;
+    }
+    if (pttFault_.load()) {
+        setError("PTT release failed; check the radio and restart the app");
         return;
     }
     if (thread_.joinable()) {
@@ -26,14 +31,20 @@ void AudioPlayback::start(int deviceIndex, TransmitModem& modem) {
     modem_ = &modem;
     writtenCharacters_.store(0);
     finishing_.store(false);
+    stopRequested_.store(false);
     requested_.store(true);
     thread_ = std::thread(&AudioPlayback::run, this, deviceIndex,
-                          std::ref(modem));
+                          std::ref(modem), ptt);
 }
 
 void AudioPlayback::stop() {
     if (thread_.joinable()) {
+        {
+            std::lock_guard<std::mutex> lock(stopMutex_);
+            stopRequested_.store(true);
+        }
         modem_->requestStop();
+        stopCondition_.notify_all();
         thread_.join();
     }
     modem_ = nullptr;
@@ -62,6 +73,14 @@ bool AudioPlayback::finishing() const {
     return finishing_.load();
 }
 
+bool AudioPlayback::pttKeyed() const {
+    return pttKeyed_.load();
+}
+
+bool AudioPlayback::pttFault() const {
+    return pttFault_.load();
+}
+
 std::uint64_t AudioPlayback::writtenCharacters() const {
     return writtenCharacters_.load();
 }
@@ -83,12 +102,26 @@ std::string AudioPlayback::error() const {
     return error_;
 }
 
+void AudioPlayback::clearError() {
+    if (!pttFault_.load()) {
+        setError("");
+    }
+}
+
 void AudioPlayback::setError(const std::string& message) {
     std::lock_guard<std::mutex> lock(errorMutex_);
     error_ = message;
 }
 
-void AudioPlayback::run(int deviceIndex, TransmitModem& modem) {
+void AudioPlayback::appendError(const std::string& message) {
+    std::lock_guard<std::mutex> lock(errorMutex_);
+    if (!error_.empty()) {
+        error_ += "; ";
+    }
+    error_ += message;
+}
+
+void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
     const auto device = static_cast<PaDeviceIndex>(deviceIndex);
     const PaDeviceInfo* deviceInfo = Pa_GetDeviceInfo(device);
     if (deviceInfo == nullptr || deviceInfo->maxOutputChannels < 1) {
@@ -116,43 +149,87 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem) {
         return;
     }
 
-    error = Pa_StartStream(stream);
-    if (error != paNoError) {
-        setError(std::string("Could not start audio output: ") +
-                 Pa_GetErrorText(error));
-        Pa_CloseStream(stream);
-        requested_.store(false);
-        return;
+    bool pttAttempted = false;
+    bool ready = !stopRequested_.load();
+    if (ready && ptt != nullptr) {
+        pttAttempted = true;
+        std::string pttError;
+        ready = ptt->key(pttError);
+        if (!ready) {
+            appendError(pttError.empty() ? "Could not assert PTT" : pttError);
+        } else {
+            pttKeyed_.store(true);
+            std::unique_lock<std::mutex> lock(stopMutex_);
+            stopCondition_.wait_for(lock, std::chrono::milliseconds(200),
+                                    [this] { return stopRequested_.load(); });
+            ready = !stopRequested_.load();
+        }
     }
 
-    active_.store(true);
-    std::array<float, framesPerBuffer> buffer{};
-    float currentOutputLevel = outputLevel_.load();
-    while (requested_.load()) {
-        const bool finished = modem.render(buffer.data(), buffer.size());
-        const float targetOutputLevel = outputLevel_.load();
-        applyOutputLevel(buffer.data(), buffer.size(), currentOutputLevel,
-                         targetOutputLevel);
-        currentOutputLevel = targetOutputLevel;
-        error = Pa_WriteStream(stream, buffer.data(), framesPerBuffer);
+    bool streamStarted = false;
+    if (ready) {
+        error = Pa_StartStream(stream);
         if (error != paNoError) {
-            setError(std::string("Audio playback failed: ") +
-                     Pa_GetErrorText(error));
-            break;
+            appendError(std::string("Could not start audio output: ") +
+                        Pa_GetErrorText(error));
+            ready = false;
+        } else {
+            streamStarted = true;
         }
-        writtenCharacters_.store(modem.renderedCharacters());
-        if (finished) {
-            break;
+    }
+
+    if (ready) {
+        active_.store(true);
+        std::array<float, framesPerBuffer> buffer{};
+        float currentOutputLevel = outputLevel_.load();
+        while (requested_.load()) {
+            const bool finished = modem.render(buffer.data(), buffer.size());
+            const float targetOutputLevel = outputLevel_.load();
+            applyOutputLevel(buffer.data(), buffer.size(), currentOutputLevel,
+                             targetOutputLevel);
+            currentOutputLevel = targetOutputLevel;
+            error = Pa_WriteStream(stream, buffer.data(), framesPerBuffer);
+            if (error != paNoError) {
+                appendError(std::string("Audio playback failed: ") +
+                            Pa_GetErrorText(error));
+                break;
+            }
+            writtenCharacters_.store(modem.renderedCharacters());
+            if (finished) {
+                break;
+            }
         }
     }
 
     active_.store(false);
-    const PaError stopError = Pa_StopStream(stream);
-    if (stopError != paNoError && this->error().empty()) {
-        setError(std::string("Could not stop audio output: ") +
-                 Pa_GetErrorText(stopError));
+    if (streamStarted) {
+        const PaError stopError = Pa_StopStream(stream);
+        if (stopError != paNoError) {
+            appendError(std::string("Could not stop audio output: ") +
+                        Pa_GetErrorText(stopError));
+            const PaError abortError = Pa_AbortStream(stream);
+            if (abortError != paNoError) {
+                appendError(std::string("Could not abort audio output: ") +
+                            Pa_GetErrorText(abortError));
+            }
+        }
     }
-    Pa_CloseStream(stream);
+    const PaError closeError = Pa_CloseStream(stream);
+    if (closeError != paNoError) {
+        appendError(std::string("Could not close audio output: ") +
+                    Pa_GetErrorText(closeError));
+    }
+    if (pttAttempted) {
+        std::string pttError;
+        if (!ptt->unkey(pttError)) {
+            pttKeyed_.store(true);
+            pttFault_.store(true);
+            appendError(pttError.empty()
+                ? "PTT release failed; radio may still be keyed" : pttError);
+        } else {
+            pttKeyed_.store(false);
+        }
+    }
     requested_.store(false);
 }
 

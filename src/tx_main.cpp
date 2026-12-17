@@ -15,6 +15,7 @@
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -231,6 +232,57 @@ int chooseDevice(const std::vector<OutputDevice>& devices, int selected) {
     }
 }
 
+std::optional<std::string> choosePttPort(const std::string& current) {
+    std::string path = current;
+    std::string error;
+    timeout(-1);
+    curs_set(1);
+    for (;;) {
+        erase();
+        int rows;
+        int columns;
+        getmaxyx(stdscr, rows, columns);
+        (void)rows;
+        mvaddnstr(0, 2, "RTS PTT serial device", std::max(0, columns - 4));
+        mvaddnstr(1, 2, "Enter absolute device path; empty disables PTT",
+                  std::max(0, columns - 4));
+        mvaddnstr(2, 2, "Ctrl+U clears; Enter saves; Esc cancels",
+                  std::max(0, columns - 4));
+        const std::size_t width = static_cast<std::size_t>(std::max(1, columns - 5));
+        const std::size_t first = path.size() > width ? path.size() - width : 0;
+        mvaddnstr(4, 2, path.c_str() + first, static_cast<int>(width));
+        mvaddnstr(6, 2, error.c_str(), std::max(0, columns - 4));
+        move(4, std::min(columns - 2, 2 + static_cast<int>(path.size() - first)));
+        refresh();
+
+        const int key = getch();
+        if (key == 27) {
+            timeout(100);
+            curs_set(0);
+            return std::nullopt;
+        }
+        if (key == '\n' || key == '\r' || key == KEY_ENTER) {
+            if (!path.empty() && !std::filesystem::path(path).is_absolute()) {
+                error = "Use an absolute device path, such as /dev/cu.usbserial...";
+                continue;
+            }
+            timeout(100);
+            curs_set(0);
+            return path;
+        }
+        if (key == 21) {
+            path.clear();
+        } else if (key == KEY_BACKSPACE || key == 127 || key == 8) {
+            if (!path.empty()) {
+                path.pop_back();
+            }
+        } else if (key >= 32 && key <= 126 && path.size() < 1024) {
+            path.push_back(static_cast<char>(key));
+        }
+        error.clear();
+    }
+}
+
 struct TextCell {
     char character;
     bool written;
@@ -262,7 +314,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             int selectedDevice, const rtty::ModemDescriptor& modem,
             double baudRate,
             double centerFrequency, double rangeValue,
-            bool reversePolarity, float outputLevel, bool colorsEnabled,
+            bool reversePolarity, float outputLevel, const std::string& pttPort,
+            bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
             const std::string& message) {
     erase();
@@ -331,6 +384,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvprintw(3, 61, "%.0f%%", outputLevel * 100.0F);
     attroff(style(outputLevelPair, A_BOLD));
     mvprintw(4, 11, "%zu / %zu characters", view.text.size(), kMaximumTextLength);
+    mvprintw(4, 40, "PTT %s", playback.pttFault() ? "ERROR"
+             : (playback.pttKeyed() ? "KEYED" : (pttPort.empty() ? "OFF" : "RTS")));
 
     mvhline(5, 0, ACS_HLINE, columns);
     attron(style(kPairActive, A_BOLD));
@@ -369,7 +424,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              "Ctrl+T Start Ctrl+R Finish queued text F10 Quit",
+              "Ctrl+T Start Ctrl+R Finish F10 Quit F11 PTT",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
@@ -481,6 +536,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::unique_ptr<rtty::TransmitModem> encoder;
+    std::unique_ptr<rtty::SerialRtsPtt> serialPtt;
+    std::string pttPort = settings.pttPort;
     rtty::TransmitBuffer textBuffer;
     std::string message =
         "Type a message; F12 selects a modem";
@@ -534,6 +591,7 @@ int main(int argc, char** argv) {
             playback.stop();
             textBuffer.endTransmission(playback.writtenCharacters());
             encoder.reset();
+            serialPtt.reset();
             if (returnAfterQueue && playback.error().empty()) {
                 textBuffer.clear();
                 message = "Transmission finished; audio output closed";
@@ -556,7 +614,7 @@ int main(int argc, char** argv) {
             rtty::modemRangeValue(modem, options.shift);
         drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
-               playback.outputLevel(),
+               playback.outputLevel(), pttPort,
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
@@ -615,6 +673,7 @@ int main(int argc, char** argv) {
                     playback.stop();
                     textBuffer.endTransmission(playback.writtenCharacters());
                     encoder.reset();
+                    serialPtt.reset();
                     returnAfterQueue = false;
                     message = "Transmission stopped; unsent text retained";
                 }
@@ -630,8 +689,11 @@ int main(int argc, char** argv) {
                     message = "Cannot transmit buffer: " + encodeError;
                 } else {
                     encoder = std::move(nextEncoder);
+                    if (!pttPort.empty()) {
+                        serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+                    }
                     returnAfterQueue = false;
-                    playback.start(selectedDevice, *encoder);
+                    playback.start(selectedDevice, *encoder, serialPtt.get());
                     message = "Opening audio output...";
                 }
             }
@@ -648,6 +710,18 @@ int main(int argc, char** argv) {
             } else {
                 selectedDevice = chooseDevice(devices, selectedDevice);
                 message = "Selected " + deviceLabel(selectedDevice);
+            }
+        } else if (key == KEY_F(11)) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before changing PTT";
+            } else {
+                const auto selection = choosePttPort(pttPort);
+                if (selection) {
+                    pttPort = *selection;
+                    playback.clearError();
+                    message = pttPort.empty() ? "RTS PTT disabled"
+                        : "RTS PTT configured: " + pttPort;
+                }
             }
         } else if (key == KEY_F(5)) {
             if (!modem.adjustableBaud) {
@@ -759,6 +833,7 @@ int main(int argc, char** argv) {
 
     playback.stop();
     encoder.reset();
+    serialPtt.reset();
     endwin();
     settings.deviceIndex = selectedDevice;
     settings.deviceLabel = deviceLabel(selectedDevice);
@@ -768,11 +843,14 @@ int main(int argc, char** argv) {
     settings.shift = options.shift;
     settings.reversePolarity = reversePolarity;
     settings.outputLevelPercent = playback.outputLevel() * 100.0;
+    settings.pttPort = pttPort;
     const bool saved = rtty::saveSettings(directory / "tx.conf", settings, settingsError);
     Pa_Terminate();
     if (!saved) {
         std::cerr << "Could not save TX settings: " << settingsError << '\n';
-        return 1;
     }
-    return 0;
+    if (playback.pttFault()) {
+        std::cerr << playback.error() << '\n';
+    }
+    return saved && !playback.pttFault() ? 0 : 1;
 }
