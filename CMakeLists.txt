@@ -152,3 +152,25 @@ add_executable(settings_test tests/settings_test.cpp)
 target_link_libraries(settings_test PRIVATE app_settings)
 target_compile_options(settings_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME settings_test COMMAND settings_test)
+
+add_executable(rx_startup_fixture
+    src/audio_capture.cpp
+    src/audio_spectrum.cpp
+    src/main.cpp
+    tests/rx_startup_fake_audio.cpp
+)
+target_include_directories(rx_startup_fixture PRIVATE
+    ${CURSES_INCLUDE_DIRS} ${PORTAUDIO_INCLUDE_DIRS}
+)
+target_compile_options(rx_startup_fixture PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(rx_startup_fixture PRIVATE
+    modem_catalog app_settings Threads::Threads ${CURSES_LIBRARIES}
+)
+
+add_executable(rx_startup_test tests/rx_startup_test.cpp)
+target_compile_options(rx_startup_test PRIVATE -Wall -Wextra -Wpedantic)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(rx_startup_test PRIVATE util)
+endif()
+add_test(NAME rx_startup_test COMMAND rx_startup_test $<TARGET_FILE:rx_startup_fixture>)
+set_tests_properties(rx_startup_test PROPERTIES TIMEOUT 30)

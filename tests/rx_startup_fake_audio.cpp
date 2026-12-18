@@ -1,0 +1,60 @@
+#include <portaudio.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <thread>
+
+extern "C" {
+
+PaError Pa_Initialize() { return paNoError; }
+PaError Pa_Terminate() { return paNoError; }
+PaDeviceIndex Pa_GetDeviceCount() { return 3; }
+
+const PaDeviceInfo* Pa_GetDeviceInfo(PaDeviceIndex device) {
+    static const std::array<PaDeviceInfo, 3> devices = [] {
+        std::array<PaDeviceInfo, 3> result{};
+        result[0].name = "Output only";
+        result[0].maxInputChannels = std::getenv("MODEMY_TEST_INPUT_ZERO") ? 1 : 0;
+        result[1].name = "Input A";
+        result[1].maxInputChannels = 1;
+        result[2].name = "Input B";
+        result[2].maxInputChannels = 1;
+        return result;
+    }();
+    if (device < 0 || device >= 3) {
+        return nullptr;
+    }
+    return &devices[device];
+}
+
+const PaHostApiInfo* Pa_GetHostApiInfo(PaHostApiIndex) {
+    static const PaHostApiInfo host = [] {
+        PaHostApiInfo result{};
+        result.name = "Fake Audio";
+        return result;
+    }();
+    return &host;
+}
+
+const char* Pa_GetErrorText(PaError) { return "Fake audio error"; }
+
+PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters*,
+                      const PaStreamParameters*, double, unsigned long,
+                      PaStreamFlags, PaStreamCallback*, void*) {
+    *stream = nullptr;
+    return paNoError;
+}
+
+PaError Pa_StartStream(PaStream*) { return paNoError; }
+PaError Pa_StopStream(PaStream*) { return paNoError; }
+PaError Pa_CloseStream(PaStream*) { return paNoError; }
+
+PaError Pa_ReadStream(PaStream*, void* buffer, unsigned long frames) {
+    std::fill_n(static_cast<float*>(buffer), frames, 0.0F);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return paNoError;
+}
+
+}

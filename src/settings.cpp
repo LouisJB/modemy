@@ -1,5 +1,6 @@
 #include "rtty/settings.hpp"
 
+#include <array>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -61,6 +63,74 @@ bool writeFile(int fd, const std::string& contents, std::string& error) {
     return true;
 }
 
+bool readNamedSettings(std::istream& input, AppSettings& settings,
+                       int& reverse, int& afc, std::string& error) {
+    std::set<std::string> seen;
+    for (;;) {
+        input >> std::ws;
+        if (input.peek() == std::char_traits<char>::eof()) {
+            if (input.bad()) {
+                error = "Could not read settings";
+                return false;
+            }
+            break;
+        }
+        if (input.peek() == '#') {
+            std::string comment;
+            std::getline(input, comment);
+            continue;
+        }
+        std::string key;
+        if (!(input >> key)) {
+            error = "Could not read settings property";
+            return false;
+        }
+        if (!seen.insert(key).second) {
+            error = "Duplicate settings property: " + key;
+            return false;
+        }
+        if (key == "device_index") {
+            input >> settings.deviceIndex;
+        } else if (key == "device_label") {
+            input >> std::quoted(settings.deviceLabel);
+        } else if (key == "modem") {
+            input >> std::quoted(settings.modem);
+        } else if (key == "baud_rate") {
+            input >> settings.baudRate;
+        } else if (key == "center_frequency") {
+            input >> settings.centerFrequency;
+        } else if (key == "shift") {
+            input >> settings.shift;
+        } else if (key == "reverse_polarity") {
+            input >> reverse;
+        } else if (key == "output_level_percent") {
+            input >> settings.outputLevelPercent;
+        } else if (key == "afc_enabled") {
+            input >> afc;
+        } else if (key == "ptt_port") {
+            input >> std::quoted(settings.pttPort);
+        } else {
+            error = "Unknown settings property: " + key;
+            return false;
+        }
+        if (!input) {
+            error = "Invalid value for settings property: " + key;
+            return false;
+        }
+    }
+    constexpr std::array<const char*, 10> required = {
+        "device_index", "device_label", "modem", "baud_rate", "center_frequency",
+        "shift", "reverse_polarity", "output_level_percent", "afc_enabled", "ptt_port"
+    };
+    for (const char* key : required) {
+        if (seen.count(key) == 0) {
+            error = std::string("Missing settings property: ") + key;
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 bool settingsDirectory(std::filesystem::path& directory, std::string& error) {
@@ -96,18 +166,33 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     int reverse = -1;
     int afc = 0;
     if (!(input >> header >> version) || header != "modemy"
-            || (version != 1 && version != 2 && version != 3)
-            || !(input >> loaded.deviceIndex >> std::quoted(loaded.deviceLabel)
-                 >> std::quoted(loaded.modem) >> loaded.baudRate
-                 >> loaded.centerFrequency >> loaded.shift >> reverse
-                 >> loaded.outputLevelPercent)
-            || (version >= 2 && !(input >> afc))
-            || (version >= 3 && !(input >> std::quoted(loaded.pttPort)))) {
+            || (version != 1 && version != 2 && version != 3 && version != 4)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
-    input >> std::ws;
-    if (!input.eof() || loaded.deviceIndex < 0 || loaded.deviceLabel.empty()
+    if (version == 4) {
+        std::string detail;
+        if (!readNamedSettings(input, loaded, reverse, afc, detail)) {
+            error = "Invalid settings file " + path.string() + ": " + detail;
+            return false;
+        }
+    } else {
+        if (!(input >> loaded.deviceIndex >> std::quoted(loaded.deviceLabel)
+              >> std::quoted(loaded.modem) >> loaded.baudRate
+              >> loaded.centerFrequency >> loaded.shift >> reverse
+              >> loaded.outputLevelPercent)
+                || (version >= 2 && !(input >> afc))
+                || (version >= 3 && !(input >> std::quoted(loaded.pttPort)))) {
+            error = "Invalid settings file " + path.string();
+            return false;
+        }
+        input >> std::ws;
+        if (!input.eof()) {
+            error = "Invalid settings file " + path.string();
+            return false;
+        }
+    }
+    if (loaded.deviceIndex < 0 || loaded.deviceLabel.empty()
             || loaded.modem.empty() || (reverse != 0 && reverse != 1)
             || (afc != 0 && afc != 1)
             || !std::isfinite(loaded.baudRate) || loaded.baudRate <= 0.0
@@ -136,13 +221,17 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return false;
     }
     std::ostringstream output;
-    output << "modemy 3\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
-           << settings.deviceIndex << ' ' << std::quoted(settings.deviceLabel) << '\n'
-           << std::quoted(settings.modem) << '\n'
-           << settings.baudRate << ' ' << settings.centerFrequency << ' '
-           << settings.shift << ' ' << (settings.reversePolarity ? 1 : 0) << ' '
-           << settings.outputLevelPercent << ' ' << (settings.afcEnabled ? 1 : 0) << '\n'
-           << std::quoted(settings.pttPort) << '\n';
+    output << "modemy 4\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+           << "device_index " << settings.deviceIndex << '\n'
+           << "device_label " << std::quoted(settings.deviceLabel) << '\n'
+           << "modem " << std::quoted(settings.modem) << '\n'
+           << "baud_rate " << settings.baudRate << '\n'
+           << "center_frequency " << settings.centerFrequency << '\n'
+           << "shift " << settings.shift << '\n'
+           << "reverse_polarity " << (settings.reversePolarity ? 1 : 0) << '\n'
+           << "output_level_percent " << settings.outputLevelPercent << '\n'
+           << "afc_enabled " << (settings.afcEnabled ? 1 : 0) << '\n'
+           << "ptt_port " << std::quoted(settings.pttPort) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

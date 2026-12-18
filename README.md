@@ -60,7 +60,9 @@ not rebuild an existing executable automatically.
 ```
 
 On first launch the receiver opens PortAudio input device 0 and starts listening.
-If device 0 has no input, list the available inputs and select one:
+If device 0 has no input, a device picker appears; choose an input with Up/Down
+and Enter, or Esc to cancel startup. You can also list and select a device on
+the command line:
 
 ```sh
 ./run-rx.sh --list-devices
@@ -186,8 +188,9 @@ and rejects a port configured for hardware RTS/CTS flow control. Sharing is
 driver-dependent: another program changing the serial settings or RTS can
 interfere, and opening or closing a serial port can change control lines on
 some drivers. Crashes, disconnection, or a stuck audio driver can also prevent
-normal PTT release. Test first with a dummy load and verify that the radio
-returns to receive; RTS PTT has not yet been verified with a physical radio.
+normal PTT release. RTS PTT has worked in a user radio test, but behavior may
+vary by radio and driver. Test first with a dummy load and verify that the radio
+returns to receive.
 
 ## Mode details
 
@@ -293,6 +296,34 @@ its settings. If a saved device is unavailable or ambiguous, the app reports
 the problem instead of silently choosing another; use `--list-devices` and
 `--device INDEX` to select a replacement. Invalid settings files are reported
 and left unchanged.
+
+Settings files use named properties. For example, a TX configuration might be:
+
+```text
+modemy 4
+device_index 3
+device_label "USB Audio (ALSA)"
+modem "RTTY"
+baud_rate 45.45
+center_frequency 2210
+shift 170
+reverse_polarity 0
+output_level_percent 35
+afc_enabled 0
+ptt_port "/dev/ttyUSB5"
+```
+
+`reverse_polarity` and `afc_enabled` use `0` for off and `1` for on; an empty
+`ptt_port ""` disables PTT. String values containing spaces should be quoted.
+Properties may be reordered, and `#` starts a comment. All properties are
+required; invalid, missing, duplicate, or unknown properties are reported
+instead of being silently ignored. Edit the file while the application is
+closed: a normal exit replaces it with the current settings, so custom comments
+and property ordering are not preserved.
+
+Existing version 1-3 settings continue to load and are rewritten in the named
+version 4 format on the next normal exit. Older Modemy builds cannot read the
+new format, so keep a backup if you need to use them.
 
 Without saved settings, the initial configuration is 45.45 baud, 2210 Hz audio
 center, 170 Hz shift, and normal polarity. This produces tones at 2125 Hz and

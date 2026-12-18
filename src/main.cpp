@@ -128,7 +128,7 @@ void printUsage(const char* executable) {
     std::cout
         << "Usage: " << executable << " [options]\n"
         << "  --list-devices       List available audio input devices\n"
-        << "  --device INDEX       Select a PortAudio input device (default 0)\n"
+        << "  --device INDEX       Select a PortAudio input device\n"
         << "  --baud RATE          Baud rate (default 45.45)\n"
         << "  --center HZ          Audio center frequency (default 2210)\n"
         << "  --shift HZ           Tone separation (default 170)\n"
@@ -756,11 +756,21 @@ int main(int argc, char** argv) {
         devices.begin(), devices.end(), [selectedDevice](const InputDevice& device) {
             return device.index == selectedDevice;
         });
+    const bool chooseInitialDevice = !deviceAvailable && !settingsFound
+        && !options.deviceSpecified;
     if (!deviceAvailable) {
-        std::cerr << "Invalid audio input device index: "
-                  << selectedDevice << '\n';
-        Pa_Terminate();
-        return 1;
+        if (!chooseInitialDevice) {
+            std::cerr << "Invalid audio input device index: "
+                      << selectedDevice << '\n';
+            Pa_Terminate();
+            return 1;
+        }
+        if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+            std::cerr << "Audio input device 0 is unavailable; use --list-devices "
+                         "and --device INDEX to select an input.\n";
+            Pa_Terminate();
+            return 1;
+        }
     }
 
     SharedState shared;
@@ -817,6 +827,15 @@ int main(int argc, char** argv) {
     curs_set(0);
     timeout(100);
 
+    if (chooseInitialDevice) {
+        selectedDevice = chooseDevice(devices, -1);
+        if (selectedDevice < 0) {
+            endwin();
+            std::cerr << "No audio input selected; receiver not started.\n";
+            Pa_Terminate();
+            return 1;
+        }
+    }
     capture->start(selectedDevice);
     bool quit = false;
     double centerFrequency = options.centerFrequency;

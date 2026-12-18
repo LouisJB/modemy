@@ -52,6 +52,18 @@ bool testSettings(const std::filesystem::path& directory) {
                       "Settings did not round-trip")) {
         return false;
     }
+    {
+        std::ifstream input(path);
+        const std::string contents{std::istreambuf_iterator<char>(input),
+                                   std::istreambuf_iterator<char>()};
+        if (!check(contents.find("modemy 4\n") == 0
+                   && contents.find("device_index 3\n") != std::string::npos
+                   && contents.find("ptt_port \"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
+                       != std::string::npos,
+                   "Settings were not saved as named properties")) {
+            return false;
+        }
+    }
     original.centerFrequency = 1600;
     if (!check(rtty::saveSettings(path, original, error), "Could not replace settings")
             || !check(rtty::loadSettings(path, loaded, found, error)
@@ -80,6 +92,53 @@ bool testSettings(const std::filesystem::path& directory) {
     if (!check(rtty::loadSettings(path, loaded, found, error) && found
                && loaded.afcEnabled && loaded.pttPort.empty(),
                "Version 2 settings did not default PTT to off")) {
+        return false;
+    }
+    {
+        std::ofstream legacy(path);
+        legacy << "modemy 3\n3 \"Device\" \"RTTY\" 45.45 2210 170 0 35 1\n"
+                  "\"/dev/ttyUSB5\"\n";
+    }
+    if (!check(rtty::loadSettings(path, loaded, found, error) && found
+               && loaded.afcEnabled && loaded.pttPort == "/dev/ttyUSB5",
+               "Version 3 settings did not preserve AFC and PTT")
+            || !check(rtty::saveSettings(path, loaded, error)
+                      && rtty::loadSettings(path, loaded, found, error)
+                      && loaded.pttPort == "/dev/ttyUSB5",
+                      "Migrating version 3 settings lost PTT")) {
+        return false;
+    }
+    {
+        std::ofstream named(path);
+        named << "modemy 4\n# Properties can be reordered\n"
+                 "ptt_port \"/dev/ttyUSB5\" # RTS port\n"
+                 "afc_enabled 1\noutput_level_percent 35\nreverse_polarity 0\n"
+                 "shift 170\ncenter_frequency 2210\nbaud_rate 45.45\n"
+                 "modem \"Olivia 8/500\"\ndevice_label \"USB audio\"\n"
+                 "device_index 3\n";
+    }
+    if (!check(rtty::loadSettings(path, loaded, found, error) && found
+               && loaded.modem == "Olivia 8/500" && loaded.afcEnabled
+               && loaded.deviceIndex == 3 && loaded.pttPort == "/dev/ttyUSB5",
+               "Reordered named settings with comments did not load")) {
+        return false;
+    }
+    for (const std::string extra : {"device_index 4\n", "unexpected 1\n"}) {
+        std::ofstream append(path, std::ios::app);
+        append << extra;
+        append.close();
+        if (!check(!rtty::loadSettings(path, loaded, found, error) && !error.empty(),
+                   "Duplicate or unknown setting was accepted")) {
+            return false;
+        }
+        std::filesystem::resize_file(path, std::filesystem::file_size(path) - extra.size());
+    }
+    {
+        std::ofstream incomplete(path);
+        incomplete << "modemy 4\ndevice_index 3\n";
+    }
+    if (!check(!rtty::loadSettings(path, loaded, found, error) && !error.empty(),
+               "Incomplete named settings were accepted")) {
         return false;
     }
     {
