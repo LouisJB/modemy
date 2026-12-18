@@ -22,7 +22,7 @@ bool testSettings(const std::filesystem::path& directory) {
     const auto path = directory / "config" / "rx.conf";
     rtty::AppSettings original;
     original.deviceIndex = 3;
-    original.deviceLabel = "Device \"A\" (host)";
+    original.deviceLabel = "Device \"A=1 #2\" (host)";
     original.modem = "BPSK63";
     original.baudRate = 50;
     original.centerFrequency = 1510;
@@ -56,9 +56,9 @@ bool testSettings(const std::filesystem::path& directory) {
         std::ifstream input(path);
         const std::string contents{std::istreambuf_iterator<char>(input),
                                    std::istreambuf_iterator<char>()};
-        if (!check(contents.find("modemy 4\n") == 0
-                   && contents.find("device_index 3\n") != std::string::npos
-                   && contents.find("ptt_port \"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
+        if (!check(contents.find("modemy 5\n") == 0
+                   && contents.find("device_index=3\n") != std::string::npos
+                   && contents.find("ptt_port=\"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
                        != std::string::npos,
                    "Settings were not saved as named properties")) {
             return false;
@@ -120,22 +120,39 @@ bool testSettings(const std::filesystem::path& directory) {
     if (!check(rtty::loadSettings(path, loaded, found, error) && found
                && loaded.modem == "Olivia 8/500" && loaded.afcEnabled
                && loaded.deviceIndex == 3 && loaded.pttPort == "/dev/ttyUSB5",
-               "Reordered named settings with comments did not load")) {
+               "Version 4 named settings did not load")) {
         return false;
     }
-    for (const std::string extra : {"device_index 4\n", "unexpected 1\n"}) {
+    {
+        std::ofstream named(path);
+        named << "modemy 5\n# Properties can be reordered\n"
+                 "ptt_port=\"/dev/ttyUSB5\" # RTS port\n"
+                 "afc_enabled = 1\noutput_level_percent=35\nreverse_polarity=0\n"
+                 "shift=170\ncenter_frequency=2210\nbaud_rate=45.45\n"
+                 "modem=\"Olivia 8/500\"\ndevice_label=\"USB=audio #1\"\n"
+                 "device_index=3\n";
+    }
+    if (!check(rtty::loadSettings(path, loaded, found, error) && found
+               && loaded.modem == "Olivia 8/500" && loaded.afcEnabled
+               && loaded.deviceLabel == "USB=audio #1" && loaded.deviceIndex == 3
+               && loaded.pttPort == "/dev/ttyUSB5",
+               "Reordered equals-delimited settings with comments did not load")) {
+        return false;
+    }
+    for (const std::string extra : {"device_index=4\n", "unexpected=1\n",
+                                    "device_index 4\n"}) {
         std::ofstream append(path, std::ios::app);
         append << extra;
         append.close();
         if (!check(!rtty::loadSettings(path, loaded, found, error) && !error.empty(),
-                   "Duplicate or unknown setting was accepted")) {
+                   "Duplicate, unknown, or malformed setting was accepted")) {
             return false;
         }
         std::filesystem::resize_file(path, std::filesystem::file_size(path) - extra.size());
     }
     {
         std::ofstream incomplete(path);
-        incomplete << "modemy 4\ndevice_index 3\n";
+        incomplete << "modemy 5\ndevice_index=3\n";
     }
     if (!check(!rtty::loadSettings(path, loaded, found, error) && !error.empty(),
                "Incomplete named settings were accepted")) {

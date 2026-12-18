@@ -167,8 +167,8 @@ bool testPicker(const char* executable, const std::filesystem::path& home) {
         return false;
     }
     const std::string settings = readFile(home / ".modemy" / "rx.conf");
-    if (settings.find("device_index 2\n") == std::string::npos
-            || settings.find("device_label \"Input B (Fake Audio)\"\n")
+    if (settings.find("device_index=2\n") == std::string::npos
+            || settings.find("device_label=\"Input B (Fake Audio)\"\n")
                 == std::string::npos) {
         std::cerr << "Chosen input was not saved\n";
         return false;
@@ -178,7 +178,7 @@ bool testPicker(const char* executable, const std::filesystem::path& home) {
             || !restored.exitsWith(0)) {
         return false;
     }
-    return readFile(home / ".modemy" / "rx.conf").find("device_index 2\n")
+    return readFile(home / ".modemy" / "rx.conf").find("device_index=2\n")
         != std::string::npos;
 }
 
@@ -197,7 +197,7 @@ bool testExistingDefault(const char* executable, const std::filesystem::path& ho
         return false;
     }
     const std::string settings = readFile(home / ".modemy" / "rx.conf");
-    return settings.find("device_index 0\n") != std::string::npos;
+    return settings.find("device_index=0\n") != std::string::npos;
 }
 
 bool testInvalidExplicitDevice(const char* executable, const std::filesystem::path& home) {

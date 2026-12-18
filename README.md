@@ -300,29 +300,29 @@ and left unchanged.
 Settings files use named properties. For example, a TX configuration might be:
 
 ```text
-modemy 4
-device_index 3
-device_label "USB Audio (ALSA)"
-modem "RTTY"
-baud_rate 45.45
-center_frequency 2210
-shift 170
-reverse_polarity 0
-output_level_percent 35
-afc_enabled 0
-ptt_port "/dev/ttyUSB5"
+modemy 5
+device_index=3
+device_label="USB Audio (ALSA)"
+modem="RTTY"
+baud_rate=45.45
+center_frequency=2210
+shift=170
+reverse_polarity=0
+output_level_percent=35
+afc_enabled=0
+ptt_port="/dev/ttyUSB5"
 ```
 
 `reverse_polarity` and `afc_enabled` use `0` for off and `1` for on; an empty
-`ptt_port ""` disables PTT. String values containing spaces should be quoted.
+`ptt_port=""` disables PTT. String values containing spaces should be quoted.
 Properties may be reordered, and `#` starts a comment. All properties are
 required; invalid, missing, duplicate, or unknown properties are reported
 instead of being silently ignored. Edit the file while the application is
 closed: a normal exit replaces it with the current settings, so custom comments
 and property ordering are not preserved.
 
-Existing version 1-3 settings continue to load and are rewritten in the named
-version 4 format on the next normal exit. Older Modemy builds cannot read the
+Existing version 1-4 settings continue to load and are rewritten in the named
+version 5 format on the next normal exit. Older Modemy builds cannot read the
 new format, so keep a backup if you need to use them.
 
 Without saved settings, the initial configuration is 45.45 baud, 2210 Hz audio

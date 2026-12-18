@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cerrno>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -63,7 +64,7 @@ bool writeFile(int fd, const std::string& contents, std::string& error) {
     return true;
 }
 
-bool readNamedSettings(std::istream& input, AppSettings& settings,
+bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
                        int& reverse, int& afc, std::string& error) {
     std::set<std::string> seen;
     for (;;) {
@@ -81,9 +82,24 @@ bool readNamedSettings(std::istream& input, AppSettings& settings,
             continue;
         }
         std::string key;
-        if (!(input >> key)) {
-            error = "Could not read settings property";
-            return false;
+        if (version == 4) {
+            if (!(input >> key)) {
+                error = "Could not read settings property";
+                return false;
+            }
+        } else {
+            while (input.peek() != std::char_traits<char>::eof()) {
+                const auto character = static_cast<unsigned char>(input.peek());
+                if (!std::isalnum(character) && character != '_') {
+                    break;
+                }
+                key.push_back(static_cast<char>(input.get()));
+            }
+            input >> std::ws;
+            if (key.empty() || input.get() != '=') {
+                error = "Expected '=' after settings property: " + key;
+                return false;
+            }
         }
         if (!seen.insert(key).second) {
             error = "Duplicate settings property: " + key;
@@ -166,13 +182,14 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     int reverse = -1;
     int afc = 0;
     if (!(input >> header >> version) || header != "modemy"
-            || (version != 1 && version != 2 && version != 3 && version != 4)) {
+            || (version != 1 && version != 2 && version != 3 && version != 4
+                && version != 5)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
-    if (version == 4) {
+    if (version >= 4) {
         std::string detail;
-        if (!readNamedSettings(input, loaded, reverse, afc, detail)) {
+        if (!readNamedSettings(input, version, loaded, reverse, afc, detail)) {
             error = "Invalid settings file " + path.string() + ": " + detail;
             return false;
         }
@@ -221,17 +238,17 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return false;
     }
     std::ostringstream output;
-    output << "modemy 4\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
-           << "device_index " << settings.deviceIndex << '\n'
-           << "device_label " << std::quoted(settings.deviceLabel) << '\n'
-           << "modem " << std::quoted(settings.modem) << '\n'
-           << "baud_rate " << settings.baudRate << '\n'
-           << "center_frequency " << settings.centerFrequency << '\n'
-           << "shift " << settings.shift << '\n'
-           << "reverse_polarity " << (settings.reversePolarity ? 1 : 0) << '\n'
-           << "output_level_percent " << settings.outputLevelPercent << '\n'
-           << "afc_enabled " << (settings.afcEnabled ? 1 : 0) << '\n'
-           << "ptt_port " << std::quoted(settings.pttPort) << '\n';
+    output << "modemy 5\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+           << "device_index=" << settings.deviceIndex << '\n'
+           << "device_label=" << std::quoted(settings.deviceLabel) << '\n'
+           << "modem=" << std::quoted(settings.modem) << '\n'
+           << "baud_rate=" << settings.baudRate << '\n'
+           << "center_frequency=" << settings.centerFrequency << '\n'
+           << "shift=" << settings.shift << '\n'
+           << "reverse_polarity=" << (settings.reversePolarity ? 1 : 0) << '\n'
+           << "output_level_percent=" << settings.outputLevelPercent << '\n'
+           << "afc_enabled=" << (settings.afcEnabled ? 1 : 0) << '\n'
+           << "ptt_port=" << std::quoted(settings.pttPort) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {
