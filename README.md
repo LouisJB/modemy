@@ -238,9 +238,11 @@ capture, changing modes, or disabling AFC retains the corrected center and
 starts a new correction range there. AFC affects RX audio tuning only.
 
 The RX waterfall shows a 0-3000 Hz overview and a 500 Hz detail view around
-the current audio center. On color terminals, weak signals are cyan, followed
-by green, yellow, and red as the level increases. Character intensity also
-indicates signal level on monochrome terminals. `|`
+the current audio center. On 256-color terminals, filled cells progress from
+dark blue through cyan and green to yellow, red, and white as the level
+increases. Basic-color terminals use colored intensity characters;
+monochrome terminals use the same characters without color. The fixed display
+scale runs from -90 to -15 dBFS. `|`
 marks the center and `[` / `]` mark the modem's displayed range. Newest rows
 are at the top. Use Ctrl+arrows for coarse tuning, arrows for 10 Hz steps,
 Shift+arrows for 1 Hz steps, then optionally F1 for RTTY/RTTY WX AFC.

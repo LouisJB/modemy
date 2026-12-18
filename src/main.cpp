@@ -45,6 +45,12 @@ constexpr short kPairActive = 4;
 constexpr short kPairWarning = 5;
 constexpr short kPairError = 6;
 constexpr short kPairControls = 7;
+constexpr short kFirstWaterfallPair = 8;
+
+struct WaterfallPalette {
+    bool filled = false;
+    short bluePair = kPairInfo;
+};
 
 struct Options {
     double baudRate = 45.45;
@@ -125,6 +131,32 @@ bool initializeColors() {
         && init_pair(kPairWarning, COLOR_YELLOW, background) == OK
         && init_pair(kPairError, COLOR_RED, background) == OK
         && init_pair(kPairControls, COLOR_YELLOW, background) == OK;
+}
+
+WaterfallPalette initializeWaterfallPalette(bool colorsEnabled) {
+    WaterfallPalette palette;
+    if (!colorsEnabled) {
+        return palette;
+    }
+    if (COLORS >= 256
+            && COLOR_PAIRS >= kFirstWaterfallPair
+                + static_cast<int>(rtty::tui::kWaterfallPalette256.size())) {
+        palette.filled = true;
+        for (std::size_t i = 0; i < rtty::tui::kWaterfallPalette256.size(); ++i) {
+            if (init_pair(static_cast<short>(kFirstWaterfallPair + i), COLOR_WHITE,
+                          rtty::tui::kWaterfallPalette256[i]) == ERR) {
+                palette.filled = false;
+                break;
+            }
+        }
+    }
+    if (!palette.filled && COLORS >= 8 && COLOR_PAIRS > kFirstWaterfallPair) {
+        if (init_pair(kFirstWaterfallPair, COLOR_BLUE, -1) == OK
+                || init_pair(kFirstWaterfallPair, COLOR_BLUE, COLOR_BLACK) == OK) {
+            palette.bluePair = kFirstWaterfallPair;
+        }
+    }
+    return palette;
 }
 
 void printUsage(const char* executable) {
@@ -402,10 +434,8 @@ UiSnapshot snapshot(const SharedState& state) {
 
 void drawWaterfall(const rtty::AudioSpectrum::History& history,
                    int top, int height, int width, double lowHz, double highHz,
-                   double centerHz, double halfSpan, bool colorsEnabled) {
-    constexpr short colorPairs[] = {
-        kPairInfo, kPairActive, kPairWarning, kPairError
-    };
+                   double centerHz, double halfSpan, bool colorsEnabled,
+                   const WaterfallPalette& palette) {
     for (int row = 0; row < height; ++row) {
         std::vector<float> magnitudes(static_cast<std::size_t>(width), -100.0F);
         if (static_cast<std::size_t>(row) < history.size()) {
@@ -415,10 +445,20 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
         }
         for (std::size_t column = 0; column < magnitudes.size(); ++column) {
             const auto cell = rtty::tui::waterfallCell(magnitudes[column]);
-            const attr_t color = colorsEnabled
-                ? COLOR_PAIR(colorPairs[static_cast<std::size_t>(cell.color)]) : 0;
+            short pair = 0;
+            if (colorsEnabled) {
+                if (palette.filled) {
+                    pair = static_cast<short>(kFirstWaterfallPair + cell.intensity);
+                } else {
+                    pair = cell.intensity < 7 ? palette.bluePair
+                        : cell.intensity < 12 ? kPairInfo
+                        : cell.intensity < 18 ? kPairActive
+                        : cell.intensity < 22 ? kPairWarning : kPairError;
+                }
+            }
+            const attr_t color = colorsEnabled ? COLOR_PAIR(pair) : 0;
             mvaddch(top + row, 2 + static_cast<int>(column),
-                    static_cast<chtype>(cell.glyph) | color);
+                    static_cast<chtype>(palette.filled ? ' ' : cell.glyph) | color);
         }
     }
     if (height == 0) {
@@ -447,7 +487,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             double baudRate, double centerFrequency,
             double rangeValue,
             bool reversePolarity, bool afcEnabled, bool colorsEnabled,
-            const rtty::Squelch& squelch) {
+            const rtty::Squelch& squelch, const WaterfallPalette& palette) {
     const UiSnapshot current = snapshot(state);
     erase();
     int rows;
@@ -638,7 +678,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
                   width);
         attroff(style(kPairInfo, A_BOLD));
         drawWaterfall(history, textHeader + 1, overviewRows, width,
-                      0.0, 3000.0, activeCenter, halfSpan, colorsEnabled);
+                      0.0, 3000.0, activeCenter, halfSpan, colorsEnabled, palette);
         textHeader += overviewRows + 1;
         attron(style(kPairInfo, A_BOLD));
         std::ostringstream fineLabel;
@@ -649,7 +689,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         attroff(style(kPairInfo, A_BOLD));
         drawWaterfall(history, textHeader + 1, fineRows, width,
                       fineLow, fineLow + 500.0, activeCenter, halfSpan,
-                      colorsEnabled);
+                      colorsEnabled, palette);
         textHeader += fineRows + 1;
     }
 
@@ -830,6 +870,7 @@ int main(int argc, char** argv) {
     cbreak();
     noecho();
     const bool colorsEnabled = initializeColors();
+    const auto waterfallPalette = initializeWaterfallPalette(colorsEnabled);
     keypad(stdscr, TRUE);
     const std::array<std::pair<const char*, int>, 4> modifiedArrows = {{
         {"\033[1;2D", KEY_SLEFT}, {"\033[1;2C", KEY_SRIGHT},
@@ -920,7 +961,7 @@ int main(int argc, char** argv) {
                baudRate,
                centerFrequency,
                rtty::modemRangeValue(modem, options.shift),
-               reversePolarity, afcEnabled, colorsEnabled, squelch);
+               reversePolarity, afcEnabled, colorsEnabled, squelch, waterfallPalette);
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
             std::lock_guard<std::mutex> lock(shared.mutex);

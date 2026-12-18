@@ -80,18 +80,20 @@ bool testProjectionEdges() {
 }
 
 bool testWaterfallLevels() {
-    using rtty::tui::WaterfallColor;
-    const auto weak = rtty::tui::waterfallCell(-65.0F);
+    const auto floor = rtty::tui::waterfallCell(-100.0F);
+    const auto weak = rtty::tui::waterfallCell(-75.0F);
     const auto medium = rtty::tui::waterfallCell(-50.0F);
-    const auto strong = rtty::tui::waterfallCell(-28.0F);
-    const auto peak = rtty::tui::waterfallCell(-10.0F);
-    if (weak.color != WaterfallColor::Cyan
-            || medium.color != WaterfallColor::Green
-            || strong.color != WaterfallColor::Yellow
-            || peak.color != WaterfallColor::Red
-            || weak.glyph != '.' || medium.glyph != '-'
-            || strong.glyph != '#' || peak.glyph != '@') {
-        std::cerr << "Waterfall levels do not indicate signal strength\n";
+    const auto strong = rtty::tui::waterfallCell(-25.0F);
+    const auto peak = rtty::tui::waterfallCell(0.0F);
+    if (floor.intensity != 0 || floor.glyph != ' '
+            || !(floor.intensity < weak.intensity
+                 && weak.intensity < medium.intensity
+                 && medium.intensity < strong.intensity
+                 && strong.intensity < peak.intensity)
+            || peak.intensity != rtty::tui::kWaterfallPalette256.size() - 1
+            || peak.glyph != '@' || weak.glyph == floor.glyph
+            || medium.glyph == weak.glyph || strong.glyph == medium.glyph) {
+        std::cerr << "Waterfall does not map levels to increasing intensity\n";
         return false;
     }
     return true;

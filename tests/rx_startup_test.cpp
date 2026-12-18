@@ -26,7 +26,7 @@ class Receiver {
 public:
     Receiver(const char* executable, const std::filesystem::path& home,
              bool inputZero, bool invalidDevice = false, bool interactive = true,
-             bool signal = false) {
+             bool signal = false, const char* terminal = "xterm") {
         winsize size{};
         size.ws_row = 40;
         size.ws_col = 120;
@@ -55,7 +55,7 @@ public:
         }
         if (pid_ == 0) {
             setenv("HOME", home.c_str(), 1);
-            setenv("TERM", "xterm", 1);
+            setenv("TERM", terminal, 1);
             if (inputZero) {
                 setenv("MODEMY_TEST_INPUT_ZERO", "1", 1);
             } else {
@@ -298,6 +298,20 @@ bool testSquelch(const char* executable, const std::filesystem::path& home) {
         && config.find("squelch_threshold_dbfs=-30\n") != std::string::npos;
 }
 
+bool testWaterfallTerminals(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / "color");
+    Receiver color(executable, home / "color", true, false, true, true, "xterm-256color");
+    if (!color.waitFor("\033[48;5;214m") || !color.send("\033[21~")
+            || !color.exitsWith(0)) {
+        return false;
+    }
+
+    std::filesystem::create_directories(home / "mono");
+    Receiver mono(executable, home / "mono", true, false, true, true, "vt100");
+    return mono.waitFor("F9 Copy F10 Quit") && mono.send("\033Ox")
+        && mono.exitsWith(0);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -318,7 +332,8 @@ int main(int argc, char** argv) {
         && testInvalidExplicitDevice(argv[1], directory / "invalid")
         && testNonInteractive(argv[1], directory / "noninteractive")
         && testMissingSavedDevice(argv[1], directory / "missing")
-        && testSquelch(argv[1], directory / "squelch");
+        && testSquelch(argv[1], directory / "squelch")
+        && testWaterfallTerminals(argv[1], directory / "waterfall");
     std::error_code error;
     std::filesystem::remove_all(directory, error);
     if (error) {
