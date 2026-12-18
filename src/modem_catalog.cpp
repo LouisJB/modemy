@@ -16,7 +16,7 @@
 namespace rtty {
 namespace {
 
-constexpr std::array<ModemDescriptor, 8> kModems = {{
+constexpr std::array<ModemDescriptor, 9> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -125,15 +125,29 @@ constexpr std::array<ModemDescriptor, 8> kModems = {{
         ModemFamily::Olivia,
         false,
         false,
-        31.25,
+        modems::olivia::kOlivia8_250Parameters.baudRate,
         250.0,
         125.0
+    },
+    {
+        "Olivia 8/500",
+        "Olivia 8/500 RX  |  experimental",
+        "Olivia 8/500 TX  |  experimental",
+        "8 tones; 62.5 Hz spacing",
+        "Walsh FEC; block synchronization",
+        "BW",
+        ModemFamily::Olivia,
+        false,
+        false,
+        modems::olivia::kOlivia8_500Parameters.baudRate,
+        500.0,
+        250.0
     }
 }};
 
 }  // namespace
 
-const std::array<ModemDescriptor, 8>& modemCatalog() {
+const std::array<ModemDescriptor, 9>& modemCatalog() {
     return kModems;
 }
 
@@ -171,7 +185,9 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
     }
     if (modem.family == ModemFamily::Olivia) {
         return std::make_unique<modems::olivia::ReceiveModem>(
-            settings.sampleRate, settings.centerFrequency);
+            settings.sampleRate, settings.centerFrequency, modems::olivia::Parameters{
+                modem.fixedBaudRate
+            });
     }
     return std::make_unique<modems::psk::ReceiveModem>(
         settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);
@@ -200,7 +216,9 @@ std::unique_ptr<TransmitModem> createTransmitModem(
     }
     if (modem.family == ModemFamily::Olivia) {
         return std::make_unique<modems::olivia::TransmitModem>(
-            settings.sampleRate, settings.centerFrequency);
+            settings.sampleRate, settings.centerFrequency, modems::olivia::Parameters{
+                modem.fixedBaudRate
+            });
     }
     return std::make_unique<modems::psk::TransmitModem>(
         settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);

@@ -115,7 +115,7 @@ target_compile_options(olivia_wire_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME olivia_wire_test COMMAND olivia_wire_test)
 
 add_executable(olivia_modem_test tests/olivia_modem_test.cpp)
-target_link_libraries(olivia_modem_test PRIVATE modem_olivia)
+target_link_libraries(olivia_modem_test PRIVATE modem_catalog)
 target_compile_options(olivia_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME olivia_modem_test COMMAND olivia_modem_test)
 

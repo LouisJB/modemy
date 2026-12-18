@@ -11,7 +11,8 @@ namespace rtty::modems::olivia {
 
 class ReceiveModem : public ::rtty::ReceiveModem {
 public:
-    ReceiveModem(double sampleRate, double centerFrequency);
+    ReceiveModem(double sampleRate, double centerFrequency,
+                 Parameters parameters = kOlivia8_250Parameters);
     void process(const float* samples, std::size_t count) override;
     void reset() override;
     void setCenterFrequency(double centerFrequency) override;
@@ -29,6 +30,9 @@ private:
     void acceptBlock(const Candidate& candidate);
 
     double sampleRate_;
+    Parameters parameters_;
+    std::size_t windowSize_;
+    std::size_t hopSize_;
     std::atomic<double> centerFrequency_;
     double activeCenter_;
     std::array<std::array<double, 512>, 8> cosine_{};

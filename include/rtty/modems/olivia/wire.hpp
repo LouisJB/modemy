@@ -7,6 +7,18 @@
 
 namespace rtty::modems::olivia {
 
+struct Parameters {
+    double baudRate;
+};
+
+inline constexpr Parameters kOlivia8_250Parameters{31.25};
+inline constexpr Parameters kOlivia8_500Parameters{62.5};
+
+inline bool validParameters(Parameters parameters) {
+    return parameters.baudRate == kOlivia8_250Parameters.baudRate
+        || parameters.baudRate == kOlivia8_500Parameters.baudRate;
+}
+
 constexpr std::size_t kBlockSymbols = 64;
 constexpr std::uint64_t kScrambler = 0xE257E6D0291574ECULL;
 

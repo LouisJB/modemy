@@ -7,22 +7,24 @@
 namespace rtty::modems::olivia {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kBaud = 31.25;
 constexpr std::size_t kMaxQueue = 65536;
 
-std::size_t samplesPerSymbol(double sampleRate, double centerFrequency) {
-    if (!std::isfinite(sampleRate) || sampleRate < 8000.0
-            || !std::isfinite(centerFrequency) || centerFrequency <= 125.0
-            || centerFrequency + 125.0 >= sampleRate / 2.0) {
+std::size_t samplesPerSymbol(double sampleRate, double centerFrequency,
+                             Parameters parameters) {
+    const double halfBandwidth = 4.0 * parameters.baudRate;
+    if (!validParameters(parameters) || !std::isfinite(sampleRate) || sampleRate < 8000.0
+            || !std::isfinite(centerFrequency) || centerFrequency <= halfBandwidth
+            || centerFrequency + halfBandwidth >= sampleRate / 2.0) {
         throw std::invalid_argument("Invalid Olivia audio parameters");
     }
-    return static_cast<std::size_t>(std::llround(sampleRate / kBaud));
+    return static_cast<std::size_t>(std::llround(sampleRate / parameters.baudRate));
 }
 }
 
-TransmitModem::TransmitModem(double sampleRate, double centerFrequency)
-    : sampleRate_(sampleRate), centerFrequency_(centerFrequency),
-      symbolSamples_(samplesPerSymbol(sampleRate, centerFrequency)),
+TransmitModem::TransmitModem(double sampleRate, double centerFrequency,
+                             Parameters parameters)
+    : sampleRate_(sampleRate), centerFrequency_(centerFrequency), parameters_(parameters),
+      symbolSamples_(samplesPerSymbol(sampleRate, centerFrequency, parameters)),
       window_(2 * symbolSamples_) {
     for (std::size_t i = 0; i < window_.size(); ++i) {
         const double x = kPi * (static_cast<double>(i) / symbolSamples_ - 1.0);
@@ -93,7 +95,8 @@ void TransmitModem::startSymbol() {
 }
 
 double TransmitModem::pulse(unsigned int tone, std::size_t position, double phase) const {
-    const double frequency = centerFrequency_ + (static_cast<double>(tone) - 3.5) * kBaud;
+    const double frequency = centerFrequency_
+        + (static_cast<double>(tone) - 3.5) * parameters_.baudRate;
     return window_[position]
         * std::cos(2 * kPi * frequency * position / sampleRate_ + phase);
 }

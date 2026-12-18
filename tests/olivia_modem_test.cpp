@@ -1,3 +1,4 @@
+#include "rtty/modem_catalog.hpp"
 #include "rtty/modems/olivia/receive.hpp"
 #include "rtty/modems/olivia/transmit.hpp"
 
@@ -6,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -49,9 +51,10 @@ bool loopback(const std::string& message, std::size_t silence, double offset,
     return true;
 }
 
-bool liveQueue() {
-    rtty::modems::olivia::TransmitModem tx(kRate, kCenter);
-    rtty::modems::olivia::ReceiveModem rx(kRate, kCenter);
+bool liveQueue(rtty::modems::olivia::Parameters parameters =
+                   rtty::modems::olivia::kOlivia8_250Parameters) {
+    rtty::modems::olivia::TransmitModem tx(kRate, kCenter, parameters);
+    rtty::modems::olivia::ReceiveModem rx(kRate, kCenter, parameters);
     std::string decoded;
     rx.setTextCallback([&](char c) { decoded += c; });
     std::array<float, 512> audio{};
@@ -83,8 +86,9 @@ bool liveQueue() {
     return true;
 }
 
-bool noiseDoesNotLock() {
-    rtty::modems::olivia::ReceiveModem rx(kRate, kCenter);
+bool noiseDoesNotLock(rtty::modems::olivia::Parameters parameters =
+                          rtty::modems::olivia::kOlivia8_250Parameters) {
+    rtty::modems::olivia::ReceiveModem rx(kRate, kCenter, parameters);
     std::string decoded;
     rx.setTextCallback([&](char c) { decoded += c; });
     std::array<float, 512> audio{};
@@ -131,12 +135,118 @@ bool progressAndStop() {
     return !invalid.enqueueCharacter('\b', error)
         && !invalid.enqueueCharacter(static_cast<char>(0xff), error);
 }
+
+bool catalogLoopback(const std::string& name, double baud, double bandwidth,
+                     std::size_t silence, double offset) {
+    const auto& catalog = rtty::modemCatalog();
+    const auto entry = std::find_if(catalog.begin(), catalog.end(),
+        [&name](const rtty::ModemDescriptor& modem) { return modem.name == name; });
+    if (entry == catalog.end() || entry->fixedBaudRate != baud
+            || rtty::modemRangeValue(*entry, 0) != bandwidth
+            || rtty::modemHalfSpan(*entry, 0) != bandwidth / 2) {
+        std::cerr << name << " is missing or has incorrect parameters\n";
+        return false;
+    }
+
+    auto tx = rtty::createTransmitModem(*entry, {kRate, 45.45, kCenter, 170, false});
+    auto rx = rtty::createReceiveModem(*entry, {kRate, 45.45, kCenter + offset, 170, false});
+    std::string decoded;
+    rx->setTextCallback([&](char c) { decoded += c; });
+    std::vector<float> prefix(silence, 0.0F);
+    rx->process(prefix.data(), prefix.size());
+
+    const std::string message = "Test 123!";
+    std::string error;
+    for (char c : message) {
+        if (!tx->enqueueCharacter(c, error)) {
+            std::cerr << name << " rejected input: " << error << '\n';
+            return false;
+        }
+    }
+    tx->finishAfterQueue();
+    std::array<float, 512> audio{};
+    bool done = false;
+    for (int i = 0; i < 5000 && !done; ++i) {
+        done = tx->render(audio.data(), audio.size());
+        rx->process(audio.data(), audio.size());
+    }
+    if (!done || decoded != message || tx->renderedCharacters() != message.size()) {
+        std::cerr << name << " catalog loopback decoded \"" << decoded << "\"\n";
+        return false;
+    }
+    return true;
+}
+
+bool waveformAndTiming(rtty::modems::olivia::Parameters parameters) {
+    using namespace rtty::modems::olivia;
+    TransmitModem tx(kRate, kCenter, parameters);
+    std::string error;
+    if (!tx.enqueueCharacter('A', error)) {
+        std::cerr << "Olivia waveform input failed: " << error << '\n';
+        return false;
+    }
+    tx.finishAfterQueue();
+    const std::size_t symbolSamples =
+        static_cast<std::size_t>(std::llround(kRate / parameters.baudRate));
+    std::vector<float> audio(65 * symbolSamples);
+    if (tx.render(audio.data(), audio.size() - 1) || tx.renderedCharacters() != 0
+            || !tx.render(audio.data() + audio.size() - 1, 1)
+            || tx.renderedCharacters() != 1) {
+        std::cerr << "Olivia block timing is incorrect\n";
+        return false;
+    }
+
+    const auto tones = encodeBlock(std::array<std::uint8_t, 3>{'A', 0, 0});
+    const double frequency = kCenter + (static_cast<double>(tones[0]) - 3.5)
+        * parameters.baudRate;
+    constexpr double pi = 3.14159265358979323846;
+    for (std::size_t i : {symbolSamples / 4, symbolSamples / 2, 3 * symbolSamples / 4}) {
+        const double x = pi * (static_cast<double>(i) / symbolSamples - 1.0);
+        const double window = (1.0 + 1.1913785723 * std::cos(x)
+            - 0.0793018558 * std::cos(2 * x) - 0.2171442026 * std::cos(3 * x)
+            - 0.0014526076 * std::cos(4 * x)) / 4.4;
+        const double expected = window * std::cos(2 * pi * frequency * i / kRate + pi / 2);
+        if (std::abs(audio[i] - expected) > 1e-6) {
+            std::cerr << "Olivia tone spacing or waveform is incorrect\n";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool rejectInvalidParameters() {
+    using namespace rtty::modems::olivia;
+    try {
+        ReceiveModem rx(kRate, kCenter, {50.0});
+        std::cerr << "Olivia RX accepted an unsupported mode\n";
+        return false;
+    } catch (const std::invalid_argument&) {}
+    try {
+        TransmitModem tx(kRate, 250.0, kOlivia8_500Parameters);
+        std::cerr << "Olivia TX accepted an out-of-range center frequency\n";
+        return false;
+    } catch (const std::invalid_argument&) {}
+    try {
+        ReceiveModem rx(kRate, 250.0, kOlivia8_500Parameters);
+        std::cerr << "Olivia RX accepted an out-of-range center frequency\n";
+        return false;
+    } catch (const std::invalid_argument&) {}
+    return true;
+}
 }
 
 int main() {
+    using namespace rtty::modems::olivia;
     return progressAndStop() && liveQueue() && noiseDoesNotLock()
+        && liveQueue(kOlivia8_500Parameters) && noiseDoesNotLock(kOlivia8_500Parameters)
         && loopback("A", 0, 0)
         && loopback("Hello, Olivia 8/250!\r\n", 1537, 2)
         && loopback("abcdefg", 900, -2)
-        && loopback("High audio center", 2193, 0, 6000) ? 0 : 1;
+        && loopback("High audio center", 2193, 0, 6000)
+        && waveformAndTiming(kOlivia8_250Parameters)
+        && waveformAndTiming(kOlivia8_500Parameters)
+        && catalogLoopback("Olivia 8/250", 31.25, 250.0, 1537, 2)
+        && catalogLoopback("Olivia 8/500", 62.5, 500.0, 0, 0)
+        && catalogLoopback("Olivia 8/500", 62.5, 500.0, 901, -2)
+        && rejectInvalidParameters() ? 0 : 1;
 }

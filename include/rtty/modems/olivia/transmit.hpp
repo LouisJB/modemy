@@ -13,7 +13,8 @@ namespace rtty::modems::olivia {
 
 class TransmitModem : public ::rtty::TransmitModem {
 public:
-    TransmitModem(double sampleRate, double centerFrequency);
+    TransmitModem(double sampleRate, double centerFrequency,
+                  Parameters parameters = kOlivia8_250Parameters);
     bool enqueueCharacter(char character, std::string& error) override;
     void finishAfterQueue() override;
     void requestStop() override;
@@ -25,6 +26,7 @@ private:
 
     double sampleRate_;
     double centerFrequency_;
+    Parameters parameters_;
     std::size_t symbolSamples_;
     std::vector<double> window_;
     std::mutex mutex_;

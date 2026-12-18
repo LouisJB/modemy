@@ -91,7 +91,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F9`: Copy decoded text to the system clipboard
 - `F10`: Quit
 - `F11`: Save the current RX buffer to a timestamped text file
-- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, or Olivia 8/250
+- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, Olivia 8/250, or Olivia 8/500
 
 ## Transmitter controls
 
@@ -106,7 +106,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
 - `F10`: Quit
 - `F11`: Configure an optional serial device for RTS PTT (while stopped)
-- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, or Olivia 8/250 (while stopped)
+- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, Olivia 8/250, or Olivia 8/500 (while stopped)
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
@@ -214,14 +214,15 @@ DominoEX FEC is not implemented; leave fldigi's optional FEC setting off. It
 has synthetic and application-loopback coverage; external fldigi audio testing
 is still needed.
 
-Olivia 8/250 is an experimental clean-signal RX/TX implementation with eight
-tones, 31.25 baud and three ASCII characters per 2.048-second FEC block.
+Olivia 8/250 and 8/500 are experimental clean-signal RX/TX implementations
+with eight tones. 8/250 uses 31.25 baud and three ASCII characters per
+2.048-second FEC block; 8/500 uses 62.5 baud and a 1.024-second block.
 Partial blocks are padded, so text may appear in bursts after a few seconds.
 The receiver searches for block synchronization near the selected center
 frequency; it has no AFC or clock-drift tracking and is not yet optimized for
 weak or noisy signals. Start RX before TX to avoid missing the first block.
 The block coder was checked against a public-domain Olivia 16/500 recording;
-8/250 audio interoperability with fldigi has **not** yet been verified.
+audio interoperability for either mode with fldigi has **not** yet been verified.
 
 Set the initial TX level from the command line if desired:
 

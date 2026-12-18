@@ -9,25 +9,29 @@ namespace rtty::modems::olivia {
 namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kAnalysisRate = 8000.0;
-constexpr double kBaud = 31.25;
 }
 
-ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency)
-    : sampleRate_(sampleRate), centerFrequency_(centerFrequency),
+ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency,
+                           Parameters parameters)
+    : sampleRate_(sampleRate), parameters_(parameters),
+      windowSize_(parameters.baudRate == kOlivia8_250Parameters.baudRate ? 512 : 256),
+      hopSize_(windowSize_ / 8), centerFrequency_(centerFrequency),
       activeCenter_(centerFrequency) {
-    if (!std::isfinite(sampleRate) || sampleRate < kAnalysisRate
-            || !std::isfinite(centerFrequency) || centerFrequency <= 125.0
-            || centerFrequency + 125.0 >= sampleRate / 2.0) {
+    const double halfBandwidth = 4.0 * parameters_.baudRate;
+    if (!validParameters(parameters_) || !std::isfinite(sampleRate)
+            || sampleRate < kAnalysisRate || !std::isfinite(centerFrequency)
+            || centerFrequency <= halfBandwidth
+            || centerFrequency + halfBandwidth >= sampleRate / 2.0) {
         throw std::invalid_argument("Invalid Olivia audio parameters");
     }
     configureFilters();
 }
 
 void ReceiveModem::configureFilters() {
-    for (std::size_t i = 0; i < window_.size(); ++i) {
-        window_[i] = 0.5 - 0.5 * std::cos(2 * kPi * i / (window_.size() - 1));
+    for (std::size_t i = 0; i < windowSize_; ++i) {
+        window_[i] = 0.5 - 0.5 * std::cos(2 * kPi * i / (windowSize_ - 1));
         for (std::size_t tone = 0; tone < cosine_.size(); ++tone) {
-            const double hz = (static_cast<double>(tone) - 3.5) * kBaud;
+            const double hz = (static_cast<double>(tone) - 3.5) * parameters_.baudRate;
             const double phase = 2 * kPi * hz * i / kAnalysisRate;
             cosine_[tone][i] = window_[i] * std::cos(phase);
             sine_[tone][i] = window_[i] * std::sin(phase);
@@ -62,9 +66,9 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
         resampleI_ = 0.0;
         resampleQ_ = 0.0;
         resampleCount_ = 0;
-        samplePosition_ = (samplePosition_ + 1) % samplesI_.size();
+        samplePosition_ = (samplePosition_ + 1) % windowSize_;
         ++sampleCount_;
-        if (sampleCount_ >= samplesI_.size() && sampleCount_ % 64 == 0) {
+        if (sampleCount_ >= windowSize_ && sampleCount_ % hopSize_ == 0) {
             analyzeWindow();
         }
     }
@@ -88,8 +92,9 @@ void ReceiveModem::reset() {
 }
 
 void ReceiveModem::setCenterFrequency(double centerFrequency) {
-    if (std::isfinite(centerFrequency) && centerFrequency > 125.0
-            && centerFrequency + 125.0 < sampleRate_ / 2.0) {
+    const double halfBandwidth = 4.0 * parameters_.baudRate;
+    if (std::isfinite(centerFrequency) && centerFrequency > halfBandwidth
+            && centerFrequency + halfBandwidth < sampleRate_ / 2.0) {
         centerFrequency_.store(centerFrequency);
     }
 }
@@ -104,12 +109,12 @@ bool ReceiveModem::synchronized() const {
 
 void ReceiveModem::analyzeWindow() {
     double energy = 0.0;
-    for (std::size_t i = 0; i < samplesI_.size(); ++i) {
+    for (std::size_t i = 0; i < windowSize_; ++i) {
         energy += static_cast<double>(samplesI_[i]) * samplesI_[i]
             + static_cast<double>(samplesQ_[i]) * samplesQ_[i];
     }
     if (energy < 1.0e-7) {
-        if (++silentWindows_ >= 125) {
+        if (++silentWindows_ >= 125 * 64 / hopSize_) {
             candidates_ = {};
             lockedCandidate_ = -1;
             synchronized_.store(false);
@@ -122,8 +127,8 @@ void ReceiveModem::analyzeWindow() {
     for (std::size_t tone = 0; tone < 8; ++tone) {
         double re = 0.0;
         double im = 0.0;
-        for (std::size_t i = 0; i < samplesI_.size(); ++i) {
-            const std::size_t position = (samplePosition_ + i) % samplesI_.size();
+        for (std::size_t i = 0; i < windowSize_; ++i) {
+            const std::size_t position = (samplePosition_ + i) % windowSize_;
             const double inPhase = samplesI_[position];
             const double quadrature = samplesQ_[position];
             re += inPhase * cosine_[tone][i] + quadrature * sine_[tone][i];
@@ -135,7 +140,7 @@ void ReceiveModem::analyzeWindow() {
             bestTone = static_cast<unsigned int>(tone);
         }
     }
-    const int phase = static_cast<int>((sampleCount_ / 64) % candidates_.size());
+    const int phase = static_cast<int>((sampleCount_ / hopSize_) % candidates_.size());
     if (lockedCandidate_ >= 0 && phase != lockedCandidate_) {
         return;
     }
@@ -167,7 +172,7 @@ void ReceiveModem::acceptBlock(const Candidate& candidate) {
         }
         return;
     }
-    lockedCandidate_ = static_cast<int>((sampleCount_ / 64) % candidates_.size());
+    lockedCandidate_ = static_cast<int>((sampleCount_ / hopSize_) % candidates_.size());
     sinceBlock_ = 0;
     synchronized_.store(true);
     for (const auto character : characters) {
