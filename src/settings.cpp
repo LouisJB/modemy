@@ -65,7 +65,7 @@ bool writeFile(int fd, const std::string& contents, std::string& error) {
 }
 
 bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
-                       int& reverse, int& afc, std::string& error) {
+                       int& reverse, int& afc, int& squelch, std::string& error) {
     std::set<std::string> seen;
     for (;;) {
         input >> std::ws;
@@ -125,6 +125,10 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> afc;
         } else if (key == "ptt_port") {
             input >> std::quoted(settings.pttPort);
+        } else if (version >= 6 && key == "squelch_enabled") {
+            input >> squelch;
+        } else if (version >= 6 && key == "squelch_threshold_dbfs") {
+            input >> settings.squelchThresholdDbfs;
         } else {
             error = "Unknown settings property: " + key;
             return false;
@@ -141,6 +145,11 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
     for (const char* key : required) {
         if (seen.count(key) == 0) {
             error = std::string("Missing settings property: ") + key;
+            return false;
+        }
+        if (version >= 6 && (seen.count("squelch_enabled") == 0
+                             || seen.count("squelch_threshold_dbfs") == 0)) {
+            error = "Missing squelch settings";
             return false;
         }
     }
@@ -181,15 +190,16 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     int version = 0;
     int reverse = -1;
     int afc = 0;
+    int squelch = 0;
     if (!(input >> header >> version) || header != "modemy"
             || (version != 1 && version != 2 && version != 3 && version != 4
-                && version != 5)) {
+                && version != 5 && version != 6)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
     if (version >= 4) {
         std::string detail;
-        if (!readNamedSettings(input, version, loaded, reverse, afc, detail)) {
+        if (!readNamedSettings(input, version, loaded, reverse, afc, squelch, detail)) {
             error = "Invalid settings file " + path.string() + ": " + detail;
             return false;
         }
@@ -212,6 +222,9 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     if (loaded.deviceIndex < 0 || loaded.deviceLabel.empty()
             || loaded.modem.empty() || (reverse != 0 && reverse != 1)
             || (afc != 0 && afc != 1)
+            || (squelch != 0 && squelch != 1)
+            || loaded.squelchThresholdDbfs < kSquelchMinDbfs
+            || loaded.squelchThresholdDbfs > kSquelchMaxDbfs
             || !std::isfinite(loaded.baudRate) || loaded.baudRate <= 0.0
             || !std::isfinite(loaded.centerFrequency)
             || !std::isfinite(loaded.shift) || loaded.shift <= 0.0
@@ -223,6 +236,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     }
     loaded.reversePolarity = reverse == 1;
     loaded.afcEnabled = afc == 1;
+    loaded.squelchEnabled = squelch == 1;
     settings = std::move(loaded);
     found = true;
     return true;
@@ -230,6 +244,11 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
 
 bool saveSettings(const std::filesystem::path& path, const AppSettings& settings,
                   std::string& error) {
+    if (settings.squelchThresholdDbfs < kSquelchMinDbfs
+            || settings.squelchThresholdDbfs > kSquelchMaxDbfs) {
+        error = "Squelch threshold must be between -80 and 0 dBFS";
+        return false;
+    }
     if (!validPttPort(settings.pttPort)) {
         error = "PTT device path must be empty or absolute";
         return false;
@@ -238,7 +257,7 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return false;
     }
     std::ostringstream output;
-    output << "modemy 5\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 6\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << "device_index=" << settings.deviceIndex << '\n'
            << "device_label=" << std::quoted(settings.deviceLabel) << '\n'
            << "modem=" << std::quoted(settings.modem) << '\n'
@@ -248,7 +267,9 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
            << "reverse_polarity=" << (settings.reversePolarity ? 1 : 0) << '\n'
            << "output_level_percent=" << settings.outputLevelPercent << '\n'
            << "afc_enabled=" << (settings.afcEnabled ? 1 : 0) << '\n'
-           << "ptt_port=" << std::quoted(settings.pttPort) << '\n';
+           << "ptt_port=" << std::quoted(settings.pttPort) << '\n'
+           << "squelch_enabled=" << (settings.squelchEnabled ? 1 : 0) << '\n'
+           << "squelch_threshold_dbfs=" << settings.squelchThresholdDbfs << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

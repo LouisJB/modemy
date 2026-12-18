@@ -7,6 +7,7 @@
 #include <iterator>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -29,6 +30,8 @@ bool testSettings(const std::filesystem::path& directory) {
     original.shift = 450;
     original.reversePolarity = true;
     original.afcEnabled = true;
+    original.squelchEnabled = true;
+    original.squelchThresholdDbfs = -52;
     original.outputLevelPercent = 45;
     original.pttPort = "/dev/serial/by-id/USB \"radio\"";
     rtty::AppSettings loaded;
@@ -47,6 +50,8 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.shift == original.shift
                       && loaded.reversePolarity == original.reversePolarity
                       && loaded.afcEnabled == original.afcEnabled
+                      && loaded.squelchEnabled == original.squelchEnabled
+                      && loaded.squelchThresholdDbfs == original.squelchThresholdDbfs
                       && loaded.outputLevelPercent == original.outputLevelPercent
                       && loaded.pttPort == original.pttPort,
                       "Settings did not round-trip")) {
@@ -56,8 +61,10 @@ bool testSettings(const std::filesystem::path& directory) {
         std::ifstream input(path);
         const std::string contents{std::istreambuf_iterator<char>(input),
                                    std::istreambuf_iterator<char>()};
-        if (!check(contents.find("modemy 5\n") == 0
+        if (!check(contents.find("modemy 6\n") == 0
                    && contents.find("device_index=3\n") != std::string::npos
+                   && contents.find("squelch_enabled=1\n") != std::string::npos
+                   && contents.find("squelch_threshold_dbfs=-52\n") != std::string::npos
                    && contents.find("ptt_port=\"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
                        != std::string::npos,
                    "Settings were not saved as named properties")) {
@@ -135,7 +142,8 @@ bool testSettings(const std::filesystem::path& directory) {
     if (!check(rtty::loadSettings(path, loaded, found, error) && found
                && loaded.modem == "Olivia 8/500" && loaded.afcEnabled
                && loaded.deviceLabel == "USB=audio #1" && loaded.deviceIndex == 3
-               && loaded.pttPort == "/dev/ttyUSB5",
+               && loaded.pttPort == "/dev/ttyUSB5" && !loaded.squelchEnabled
+               && loaded.squelchThresholdDbfs == -40,
                "Reordered equals-delimited settings with comments did not load")) {
         return false;
     }
@@ -157,6 +165,36 @@ bool testSettings(const std::filesystem::path& directory) {
     if (!check(!rtty::loadSettings(path, loaded, found, error) && !error.empty(),
                "Incomplete named settings were accepted")) {
         return false;
+    }
+    original.squelchThresholdDbfs = -81;
+    if (!check(!rtty::saveSettings(path, original, error) && !error.empty(),
+               "Out-of-range squelch threshold was saved")) {
+        return false;
+    }
+    original.squelchThresholdDbfs = -52;
+    if (!check(rtty::saveSettings(path, original, error), "Could not save squelch settings")) {
+        return false;
+    }
+    std::ifstream saved(path);
+    const std::string validSettings{std::istreambuf_iterator<char>(saved),
+                                    std::istreambuf_iterator<char>()};
+    for (const auto& pair : {std::pair<std::string, std::string>{
+                                  "squelch_enabled=1", "squelch_enabled=2"},
+                              {"squelch_threshold_dbfs=-52",
+                               "squelch_threshold_dbfs=-81"}}) {
+        std::string invalid = validSettings;
+        const auto position = invalid.find(pair.first);
+        if (!check(position != std::string::npos, "Missing saved squelch setting")) {
+            return false;
+        }
+        invalid.replace(position, pair.first.size(), pair.second);
+        std::ofstream corrupt(path);
+        corrupt << invalid;
+        corrupt.close();
+        if (!check(!rtty::loadSettings(path, loaded, found, error) && !error.empty(),
+                   "Invalid squelch setting was accepted")) {
+            return false;
+        }
     }
     {
         std::ofstream corrupt(path);

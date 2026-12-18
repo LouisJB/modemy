@@ -1,5 +1,7 @@
 #pragma once
 
+#include "rtty/squelch.hpp"
+
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -15,6 +17,8 @@ struct AppSettings {
     double shift = 170.0;
     bool reversePolarity = false;
     bool afcEnabled = false;
+    bool squelchEnabled = false;
+    int squelchThresholdDbfs = kSquelchDefaultDbfs;
     double outputLevelPercent = 35.0;
     std::string pttPort;
 };

@@ -2,6 +2,7 @@
 
 #include "rtty/modem.hpp"
 #include "rtty/audio_spectrum.hpp"
+#include "rtty/squelch.hpp"
 
 #include <atomic>
 #include <mutex>
@@ -12,7 +13,7 @@ namespace rtty {
 
 class AudioCapture {
 public:
-    AudioCapture(ReceiveModem& modem, double sampleRate);
+    AudioCapture(ReceiveModem& modem, double sampleRate, Squelch& squelch);
     ~AudioCapture();
 
     AudioCapture(const AudioCapture&) = delete;
@@ -33,6 +34,7 @@ private:
 
     ReceiveModem& modem_;
     double sampleRate_;
+    Squelch& squelch_;
     AudioSpectrum spectrum_;
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};

@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <thread>
 
+#include "rtty/modems/rtty/transmit.hpp"
+
 extern "C" {
 
 PaError Pa_Initialize() { return paNoError; }
@@ -52,7 +54,28 @@ PaError Pa_StopStream(PaStream*) { return paNoError; }
 PaError Pa_CloseStream(PaStream*) { return paNoError; }
 
 PaError Pa_ReadStream(PaStream*, void* buffer, unsigned long frames) {
-    std::fill_n(static_cast<float*>(buffer), frames, 0.0F);
+    auto* samples = static_cast<float*>(buffer);
+    if (std::getenv("MODEMY_TEST_SIGNAL")) {
+        static rtty::modems::rtty::RttyTransmitModem transmitter(48000, 45.45, 2210, 170);
+        static const bool queued = [] {
+            std::string error;
+            for (int i = 0; i < 1000; ++i) {
+                if (!transmitter.enqueueCharacter('Q', error)) {
+                    return false;
+                }
+            }
+            return true;
+        }();
+        if (!queued) {
+            return paInternalError;
+        }
+        transmitter.render(samples, frames);
+        for (unsigned long i = 0; i < frames; ++i) {
+            samples[i] *= 0.1F;
+        }
+    } else {
+        std::fill_n(samples, frames, 0.0F);
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     return paNoError;
 }

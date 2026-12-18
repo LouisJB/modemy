@@ -153,6 +153,12 @@ target_link_libraries(settings_test PRIVATE app_settings)
 target_compile_options(settings_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME settings_test COMMAND settings_test)
 
+add_executable(squelch_test tests/squelch_test.cpp)
+target_include_directories(squelch_test PRIVATE include)
+target_compile_options(squelch_test PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(squelch_test PRIVATE Threads::Threads)
+add_test(NAME squelch_test COMMAND squelch_test)
+
 add_executable(rx_startup_fixture
     src/audio_capture.cpp
     src/audio_spectrum.cpp

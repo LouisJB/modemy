@@ -120,6 +120,26 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F10`: Quit and save settings
 - `F11`: Save the current RX buffer to a timestamped text file
 - `F12`: Select a mode
+- `s`: Toggle RX squelch
+- `[` / `]`: Lower/raise the squelch threshold by 1 dB
+
+### RX squelch
+
+Squelch is initially off. When enabled, it suppresses decoded text below the
+selected input level; it does not play or mute a speaker. The `SQL` row shows
+`OFF`, `WAIT` (capture stopped), `MUTED`, or `OPEN`, the threshold `T`, and
+the current input level `L`, both in dBFS. The threshold ranges from -80 to
+0 dBFS and defaults to -40 dBFS. Set it above the observed idle level and
+below the desired signal level.
+
+The gate opens immediately at the threshold and closes after 300 ms below
+3 dB beneath it. The decoder, level meter, and waterfall keep running while
+muted. This first version measures overall input RMS, not the tuned signal
+or SNR: loud background noise or another signal can open it, and weak signals
+may be suppressed. A signal already present when squelch opens can yield
+partial or stray characters. Some FEC modes output text in delayed blocks, so
+closing the gate can also suppress a valid delayed block. Adjust or disable
+squelch if it interferes with reception.
 
 ## Transmitter controls
 
@@ -288,7 +308,8 @@ saves create separate files.
 On a normal F10 exit, RX and TX separately save their selected audio device,
 mode, RTTY baud, audio center, shift, and polarity to `~/.modemy/rx.conf` and
 `~/.modemy/tx.conf`. TX also saves its output level and PTT device; RX saves
-whether RTTY AFC is enabled. These settings are restored on the next launch;
+whether RTTY AFC and squelch are enabled, and the squelch threshold. These
+settings are restored on the next launch;
 transmitted and received text is not restored automatically. Ctrl+C does not
 perform this save.
 If multiple instances of the same app run at once, the last one to exit saves
@@ -300,7 +321,7 @@ and left unchanged.
 Settings files use named properties. For example, a TX configuration might be:
 
 ```text
-modemy 5
+modemy 6
 device_index=3
 device_label="USB Audio (ALSA)"
 modem="RTTY"
@@ -311,19 +332,22 @@ reverse_polarity=0
 output_level_percent=35
 afc_enabled=0
 ptt_port="/dev/ttyUSB5"
+squelch_enabled=0
+squelch_threshold_dbfs=-40
 ```
 
-`reverse_polarity` and `afc_enabled` use `0` for off and `1` for on; an empty
-`ptt_port=""` disables PTT. String values containing spaces should be quoted.
+`reverse_polarity`, `afc_enabled`, and `squelch_enabled` use `0` for off and
+`1` for on; an empty `ptt_port=""` disables PTT. String values containing
+spaces should be quoted.
 Properties may be reordered, and `#` starts a comment. All properties are
 required; invalid, missing, duplicate, or unknown properties are reported
 instead of being silently ignored. Edit the file while the application is
 closed: a normal exit replaces it with the current settings, so custom comments
 and property ordering are not preserved.
 
-Existing version 1-4 settings continue to load and are rewritten in the named
-version 5 format on the next normal exit. Older Modemy builds cannot read the
-new format, so keep a backup if you need to use them.
+Existing version 1-5 settings continue to load with squelch off and are
+rewritten in the named version 6 format on the next normal exit. Older Modemy
+builds cannot read the new format, so keep a backup if you need to use them.
 
 Without saved settings, the initial configuration is 45.45 baud, 2210 Hz audio
 center, 170 Hz shift, and normal polarity. This produces tones at 2125 Hz and

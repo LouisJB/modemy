@@ -83,8 +83,11 @@ struct SharedState {
 void configureReceiveModem(rtty::ReceiveModem& modem,
                            SharedState& shared,
                            const rtty::ModemDescriptor& descriptor,
-                           bool afcEnabled) {
-    modem.setTextCallback([&shared](char character) {
+                           bool afcEnabled, rtty::Squelch& squelch) {
+    modem.setTextCallback([&shared, &squelch](char character) {
+        if (!squelch.allowsText()) {
+            return;
+        }
         std::lock_guard<std::mutex> lock(shared.mutex);
         if (character == '\b') {
             rtty::erasePreviousCharacter(shared.decodedText);
@@ -443,7 +446,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             bool signalLocked,
             double baudRate, double centerFrequency,
             double rangeValue,
-            bool reversePolarity, bool afcEnabled, bool colorsEnabled) {
+            bool reversePolarity, bool afcEnabled, bool colorsEnabled,
+            const rtty::Squelch& squelch) {
     const UiSnapshot current = snapshot(state);
     erase();
     int rows;
@@ -604,9 +608,24 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         }
     }
 
-    int textHeader = 7;
+    const auto sql = squelch.status();
+    const char* sqlState = !sql.enabled ? "OFF"
+        : !audioActive ? "WAIT" : sql.open ? "OPEN" : "MUTED";
+    attron(style(sql.enabled && audioActive && sql.open ? kPairActive : kPairInfo, A_BOLD));
+    std::ostringstream sqlLabel;
+    sqlLabel << "SQL " << sqlState << " T:" << sql.thresholdDbfs << " L:";
+    if (audioActive) {
+        sqlLabel << static_cast<int>(std::lround(sql.levelDbfs));
+    } else {
+        sqlLabel << "--";
+    }
+    sqlLabel << " dBFS s [/]";
+    mvaddnstr(7, 2, sqlLabel.str().c_str(), std::max(0, columns - 4));
+    attroff(style(sql.enabled && audioActive && sql.open ? kPairActive : kPairInfo, A_BOLD));
+
+    int textHeader = 8;
     if (rows >= 22 && columns >= 40) {
-        const int waterfallRows = std::min(12, rows - 18);
+        const int waterfallRows = std::min(12, rows - 19);
         const int overviewRows = waterfallRows / 2;
         const int fineRows = waterfallRows - overviewRows;
         const int width = columns - 4;
@@ -777,6 +796,8 @@ int main(int argc, char** argv) {
     int selectedModem = 0;
     bool reversePolarity = options.reversePolarity;
     bool afcEnabled = settingsFound && settings.afcEnabled;
+    rtty::Squelch squelch(settingsFound && settings.squelchEnabled,
+                          settings.squelchThresholdDbfs);
     double rttyBaudRate = options.baudRate;
     const auto& modems = rtty::modemCatalog();
     if (settingsFound) {
@@ -802,9 +823,9 @@ int main(int argc, char** argv) {
     auto decoder = rtty::createReceiveModem(
         initialModem, {kSampleRate, rttyBaudRate, options.centerFrequency,
                     options.shift, reversePolarity});
-    configureReceiveModem(*decoder, shared, initialModem, afcEnabled);
+    configureReceiveModem(*decoder, shared, initialModem, afcEnabled, squelch);
     auto capture = std::make_unique<rtty::AudioCapture>(
-        *decoder, kSampleRate);
+        *decoder, kSampleRate, squelch);
     initscr();
     cbreak();
     noecho();
@@ -899,7 +920,7 @@ int main(int argc, char** argv) {
                baudRate,
                centerFrequency,
                rtty::modemRangeValue(modem, options.shift),
-               reversePolarity, afcEnabled, colorsEnabled);
+               reversePolarity, afcEnabled, colorsEnabled, squelch);
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
             std::lock_guard<std::mutex> lock(shared.mutex);
@@ -911,6 +932,25 @@ int main(int argc, char** argv) {
             continue;
         }
         switch (key) {
+        case 's':
+        case 'S': {
+            const bool enabled = !squelch.status().enabled;
+            squelch.setEnabled(enabled);
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.message = enabled ? "Squelch enabled" : "Squelch disabled";
+            break;
+        }
+        case '[':
+        case ']': {
+            const int direction = key == ']' ? 1 : -1;
+            const int threshold = std::clamp(squelch.status().thresholdDbfs + direction,
+                rtty::kSquelchMinDbfs, rtty::kSquelchMaxDbfs);
+            if (!squelch.setThreshold(threshold)) {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = "Invalid squelch threshold";
+            }
+            break;
+        }
         case KEY_F(1):
             if (rttyMode) {
                 auto& rttyDecoder =
@@ -1062,9 +1102,9 @@ int main(int argc, char** argv) {
                         selected,
                         {kSampleRate, rttyBaudRate, centerFrequency,
                          options.shift, reversePolarity});
-                    configureReceiveModem(*decoder, shared, selected, afcEnabled);
+                    configureReceiveModem(*decoder, shared, selected, afcEnabled, squelch);
                     capture = std::make_unique<rtty::AudioCapture>(
-                        *decoder, kSampleRate);
+                        *decoder, kSampleRate, squelch);
                     if (wasListening) {
                         capture->start(selectedDevice);
                     }
@@ -1101,6 +1141,8 @@ int main(int argc, char** argv) {
     settings.shift = options.shift;
     settings.reversePolarity = reversePolarity;
     settings.afcEnabled = afcEnabled;
+    settings.squelchEnabled = squelch.status().enabled;
+    settings.squelchThresholdDbfs = squelch.status().thresholdDbfs;
     const bool saved = rtty::saveSettings(directory / "rx.conf", settings, settingsError);
     Pa_Terminate();
     if (!saved) {

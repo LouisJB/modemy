@@ -11,6 +11,7 @@
 #include <string>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -24,7 +25,8 @@ namespace {
 class Receiver {
 public:
     Receiver(const char* executable, const std::filesystem::path& home,
-             bool inputZero, bool invalidDevice = false, bool interactive = true) {
+             bool inputZero, bool invalidDevice = false, bool interactive = true,
+             bool signal = false) {
         winsize size{};
         size.ws_row = 40;
         size.ws_col = 120;
@@ -58,6 +60,11 @@ public:
                 setenv("MODEMY_TEST_INPUT_ZERO", "1", 1);
             } else {
                 unsetenv("MODEMY_TEST_INPUT_ZERO");
+            }
+            if (signal) {
+                setenv("MODEMY_TEST_SIGNAL", "1", 1);
+            } else {
+                unsetenv("MODEMY_TEST_SIGNAL");
             }
             if (invalidDevice) {
                 execl(executable, executable, "--device", "0", nullptr);
@@ -193,11 +200,15 @@ bool testCancel(const char* executable, const std::filesystem::path& home) {
 bool testExistingDefault(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directory(home);
     Receiver rx(executable, home, true);
-    if (!rx.waitFor("F9 Copy F10 Quit") || !rx.send("\033[21~") || !rx.exitsWith(0)) {
+    if (!rx.waitFor("F9 Copy F10 Quit") || !rx.send("s")
+            || !rx.waitFor("Squelch enabled") || !rx.send("]")
+            || !rx.send("\033[21~") || !rx.exitsWith(0)) {
         return false;
     }
     const std::string settings = readFile(home / ".modemy" / "rx.conf");
-    return settings.find("device_index=0\n") != std::string::npos;
+    return settings.find("device_index=0\n") != std::string::npos
+        && settings.find("squelch_enabled=1\n") != std::string::npos
+        && settings.find("squelch_threshold_dbfs=-39\n") != std::string::npos;
 }
 
 bool testInvalidExplicitDevice(const char* executable, const std::filesystem::path& home) {
@@ -229,6 +240,64 @@ bool testMissingSavedDevice(const char* executable, const std::filesystem::path&
         && readFile(path) == original;
 }
 
+bool testSquelch(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream config(home / ".modemy" / "rx.conf");
+        config << "modemy 6\ndevice_index=0\ndevice_label=\"Output only (Fake Audio)\"\n"
+                  "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                  "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                  "afc_enabled=0\nptt_port=\"\"\nsquelch_enabled=1\n"
+                  "squelch_threshold_dbfs=-10\n";
+    }
+    Receiver rx(executable, home, true, false, true, true);
+    if (!rx.waitFor("MUTED")) {
+        return false;
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    if (!rx.send("\033[23~") || !rx.waitFor("RX buffer is empty")
+            || !rx.send("s") || !rx.waitFor("quelch disabled")) {
+        return false;
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    if (!rx.send("\033[23~") || !rx.waitFor("aved ~/.modemy/")) {
+        return false;
+    }
+    std::string decoded;
+    for (const auto& entry : std::filesystem::directory_iterator(home / ".modemy")) {
+        if (entry.path().extension() == ".txt") {
+            decoded += readFile(entry.path());
+        }
+    }
+    if (decoded.find('Q') == std::string::npos) {
+        std::cerr << "Disabled squelch did not allow decoded RTTY text\n";
+        return false;
+    }
+    if (!rx.send("\033OR") || !rx.waitFor("RX buffer cleared")
+            || !rx.send("s") || !rx.waitFor("quelch enabled")
+            || !rx.send(std::string(20, '['))) {
+        return false;
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    if (!rx.send("\033[23~") || !rx.send("\033[21~") || !rx.exitsWith(0)) {
+        return false;
+    }
+    int savedFiles = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(home / ".modemy")) {
+        if (entry.path().extension() == ".txt" && readFile(entry.path()).find('Q')
+                != std::string::npos) {
+            ++savedFiles;
+        }
+    }
+    if (savedFiles < 2) {
+        std::cerr << "Open squelch did not allow decoded RTTY text\n";
+        return false;
+    }
+    const std::string config = readFile(home / ".modemy" / "rx.conf");
+    return config.find("squelch_enabled=1\n") != std::string::npos
+        && config.find("squelch_threshold_dbfs=-30\n") != std::string::npos;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -248,7 +317,8 @@ int main(int argc, char** argv) {
         && testExistingDefault(argv[1], directory / "default")
         && testInvalidExplicitDevice(argv[1], directory / "invalid")
         && testNonInteractive(argv[1], directory / "noninteractive")
-        && testMissingSavedDevice(argv[1], directory / "missing");
+        && testMissingSavedDevice(argv[1], directory / "missing")
+        && testSquelch(argv[1], directory / "squelch");
     std::error_code error;
     std::filesystem::remove_all(directory, error);
     if (error) {
