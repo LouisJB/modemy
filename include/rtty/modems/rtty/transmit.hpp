@@ -44,12 +44,14 @@ private:
     std::mutex mutex_;
     bool stopRequested_ = false;
     bool finishRequested_ = false;
+    bool idleMarkPending_ = false;
 
     std::uint64_t totalHalfBits_ = 0;
     std::size_t preambleSamplesRemaining_;
     std::size_t symbolSamplesRemaining_ = 0;
     std::size_t stopTailSamplesRemaining_ = 0;
     bool currentSymbolMark_ = true;
+    bool currentSymbolCounts_ = false;
     bool stopTailStarted_ = false;
     bool finished_ = false;
     double phase_ = 0.0;

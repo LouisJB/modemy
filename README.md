@@ -222,6 +222,10 @@ needed. F5 does not change the preset's baud rate. The regular RTTY mode keeps
 its existing adjustable baud rate and configured shift. RX detects the first
 stop bit but does not validate the full 1.5-stop-bit duration.
 
+While TX is active with no text queued, RTTY and RTTY WX transmit repeating
+ITA2 letters-shift idle frames, which toggle the tones without printing text.
+Text entered during an idle frame starts after that frame completes.
+
 ### Receiver tuning aid
 
 For RTTY and RTTY WX, the RX detector row shows a tuning scale and estimated

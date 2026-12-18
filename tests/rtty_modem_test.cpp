@@ -535,6 +535,120 @@ bool testEncoderFinishAfterQueue() {
     return true;
 }
 
+bool testIdleAndLiveText(bool reverse) {
+    constexpr double baud = 50.0;
+    constexpr std::size_t bitSamples = 960;
+    constexpr std::size_t preamble = 12000;
+    rtty::modems::rtty::RttyTransmitModem encoder(
+        kSampleRate, baud, 2210.0, kShift, reverse);
+    std::vector<float> audio;
+    const auto render = [&](std::size_t count) {
+        const auto start = audio.size();
+        audio.resize(start + count);
+        return encoder.render(audio.data() + start, count);
+    };
+    if (render(preamble + 15 * bitSamples + bitSamples / 2)
+            || encoder.queuedCharacters() != 0 || encoder.renderedCharacters() != 0) {
+        std::cerr << "Idle frames changed TX progress or stopped transmission\n";
+        return false;
+    }
+
+    const auto tonePower = [&](std::size_t middle, double frequency) {
+        double re = 0.0;
+        double im = 0.0;
+        for (std::size_t i = middle - 240; i < middle + 240; ++i) {
+            const double phase = 2.0 * kPi * frequency * i / kSampleRate;
+            re += audio[i] * std::cos(phase);
+            im += audio[i] * std::sin(phase);
+        }
+        return re * re + im * im;
+    };
+    const auto matchesTone = [&](double bit, bool mark) {
+        const auto middle = preamble + static_cast<std::size_t>(bit * bitSamples);
+        const double markHz = reverse ? kMarkFrequency + kShift : kMarkFrequency;
+        const double spaceHz = reverse ? kMarkFrequency : kMarkFrequency + kShift;
+        return tonePower(middle, mark ? markHz : spaceHz)
+            > 10.0 * tonePower(middle, mark ? spaceHz : markHz);
+    };
+    if (!matchesTone(0.5, false) || !matchesTone(1.5, true)
+            || !matchesTone(5.5, true) || !matchesTone(6.5, true)
+            || !matchesTone(7.25, true) || !matchesTone(7.75, false)
+            || !matchesTone(9.0, true)) {
+        std::cerr << "Idle is not a repeating ITA2 letters-shift frame\n";
+        return false;
+    }
+
+    std::string error;
+    if (!encoder.enqueueCharacter('1', error) || render(7 * bitSamples)
+            || encoder.renderedCharacters() != 0
+            || render(15 * bitSamples - 1) || encoder.renderedCharacters() != 0
+            || render(1) || encoder.renderedCharacters() != 1) {
+        std::cerr << "Idle interrupted text framing or advanced TX progress early\n";
+        return false;
+    }
+
+    if (render(bitSamples / 2) || !encoder.enqueueCharacter('2', error)) {
+        std::cerr << "Could not queue figures during idle: " << error << '\n';
+        return false;
+    }
+    encoder.finishAfterQueue();
+    if (!render(7 * bitSamples + 15 * bitSamples + 2 * bitSamples + 512)
+            || encoder.queuedCharacters() != 2 || encoder.renderedCharacters() != 2) {
+        std::cerr << "Idle-to-text finish or TX progress failed\n";
+        return false;
+    }
+    rtty::modems::rtty::RttyReceiveModem decoder(
+        kSampleRate, baud, kMarkFrequency, kShift, reverse);
+    std::string decoded;
+    decoder.setTextCallback([&](char c) { decoded += c; });
+    for (std::size_t offset = 0; offset < audio.size(); offset += 256) {
+        decoder.process(audio.data() + offset,
+                        std::min<std::size_t>(256, audio.size() - offset));
+    }
+    if (decoded != "12") {
+        std::cerr << "Idle or figures shift decoded incorrectly: \"" << decoded << "\"\n";
+        return false;
+    }
+    return true;
+}
+
+bool testFinishDuringIdle() {
+    constexpr std::size_t bitSamples = 960;
+    rtty::modems::rtty::RttyTransmitModem encoder(kSampleRate, 50.0, 2210.0, kShift);
+    std::vector<float> samples(12000 + bitSamples / 2);
+    if (encoder.render(samples.data(), samples.size())) {
+        return false;
+    }
+    encoder.finishAfterQueue();
+    samples.resize(7 * bitSamples + 2 * bitSamples + 1);
+    if (!encoder.render(samples.data(), samples.size())
+            || encoder.renderedCharacters() != 0 || samples.back() != 0.0F) {
+        std::cerr << "Finishing during idle did not drain the frame and mark tail\n";
+        return false;
+    }
+    return true;
+}
+
+bool testStopDuringIdle() {
+    constexpr std::size_t bitSamples = 960;
+    rtty::modems::rtty::RttyTransmitModem encoder(kSampleRate, 50.0, 2210.0, kShift);
+    std::vector<float> samples(12000 + bitSamples / 2);
+    std::string error;
+    if (encoder.render(samples.data(), samples.size())
+            || !encoder.enqueueCharacter('1', error)) {
+        std::cerr << "Could not queue text during idle: " << error << '\n';
+        return false;
+    }
+    encoder.requestStop();
+    samples.resize(2 * bitSamples + 1);
+    if (!encoder.render(samples.data(), samples.size())
+            || encoder.renderedCharacters() != 0 || samples.back() != 0.0F) {
+        std::cerr << "Immediate stop during idle did not discard queued text\n";
+        return false;
+    }
+    return true;
+}
+
 bool testOutputLevelRamp() {
     std::array<float, 4> samples = {1.0F, 1.0F, 1.0F, 1.0F};
     rtty::applyOutputLevel(samples.data(), samples.size(), 0.2F, 0.6F);
@@ -563,6 +677,8 @@ int main() {
             || !testRegularRttyCatalog()
             || !testWeatherRtty(false) || !testWeatherRtty(true)
             || !testEncoderErrorsAndStop() || !testEncoderFinishAfterQueue()
+            || !testIdleAndLiveText(false) || !testIdleAndLiveText(true)
+            || !testFinishDuringIdle() || !testStopDuringIdle()
             || !testOutputLevelRamp()) {
         return 1;
     }

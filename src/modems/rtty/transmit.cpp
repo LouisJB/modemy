@@ -179,27 +179,32 @@ bool RttyTransmitModem::render(float* samples, std::size_t count) {
 
         if (symbolSamplesRemaining_ == 0) {
             Symbol symbol{};
-            bool haveSymbol = false;
+            bool countsProgress = false;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                if (!symbols_.empty()) {
+                if (idleMarkPending_) {
+                    symbol = {true, 13};
+                    idleMarkPending_ = false;
+                } else if (!symbols_.empty()) {
                     symbol = symbols_.front();
                     symbols_.pop_front();
-                    haveSymbol = true;
+                    countsProgress = true;
                 } else if (finishRequested_) {
                     stopTailSamplesRemaining_ = static_cast<std::size_t>(
                         std::round(2.0 * sampleRate_ / baudRate_));
                     stopTailStarted_ = true;
+                } else {
+                    // Idle is an ITA2 letters shift: start bit, five mark bits, stop.
+                    symbol = {false, 2};
+                    idleMarkPending_ = true;
+                    figuresMode_ = false;
                 }
             }
-            if (!haveSymbol) {
-                if (stopTailStarted_) {
-                    continue;
-                }
-                renderTone(samples + offset, count - offset, true);
-                return false;
+            if (stopTailStarted_) {
+                continue;
             }
             currentSymbolMark_ = symbol.mark;
+            currentSymbolCounts_ = countsProgress;
             symbolSamplesRemaining_ = samplesForHalfBits(symbol.halfBits);
         }
 
@@ -208,7 +213,7 @@ bool RttyTransmitModem::render(float* samples, std::size_t count) {
         renderTone(samples + offset, generated, currentSymbolMark_);
         offset += generated;
         symbolSamplesRemaining_ -= generated;
-        if (symbolSamplesRemaining_ == 0) {
+        if (symbolSamplesRemaining_ == 0 && currentSymbolCounts_) {
             progress_.completeUnit();
         }
     }
