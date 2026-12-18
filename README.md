@@ -1,9 +1,27 @@
-# RTTY RX/TX
+# Modemy
 
-A small cross-platform RTTY audio receiver and transmitter for Linux and macOS.
-Both are terminal applications using PortAudio and share ITA2/Baudot coding.
-The receiver uses a two-tone Goertzel detector; the transmitter generates
-audio tones directly.
+Modemy is a cross-platform terminal-based receiver and transmitter for RTTY
+and other digital radio modes. It runs on Linux and macOS and uses PortAudio
+to exchange audio with a radio or virtual audio device.
+
+## Supported modes
+
+All modes below support both RX and TX. Select a mode with `F12` in either
+application; RX and TX are configured independently.
+
+| Mode | Rate and characteristics |
+| --- | --- |
+| RTTY | `F5` selects 45.45, 50, or 75 baud; default 170 Hz shift; ITA2 |
+| RTTY WX | 50 baud, 450 Hz shift; ITA2 weather preset |
+| MFSK16 | 16 tones, 15.625 baud; FEC |
+| MFSK32 | 16 tones, 31.25 baud; FEC |
+| BPSK31 | 31.25 baud; PSK31 Varicode |
+| BPSK63 | 62.5 baud; PSK31 Varicode |
+| DominoEX11 | 18-tone IFK+, approximately 10.77 baud; no FEC |
+| Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
+| Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
+
+See the mode notes below for implementation and interoperability limitations.
 
 ## Build
 
@@ -34,16 +52,24 @@ Build and run tests with the convenience scripts:
 ```
 
 `run.sh` and `run-rx.sh` build the executable first if it is missing, then start
-the receiver:
+the receiver. Run `./build.sh` after updating the source; the run scripts do
+not rebuild an existing executable automatically.
 
 ```sh
 ./run.sh
 ```
 
 On first launch the receiver opens PortAudio input device 0 and starts listening.
-If device 0 has no input, select another device with `--device INDEX`.
-Press `F4` to choose another input or `F2` to stop and restart listening.
-Grant microphone access if macOS asks.
+If device 0 has no input, list the available inputs and select one:
+
+```sh
+./run-rx.sh --list-devices
+./run-rx.sh --device INDEX
+```
+
+Replace `INDEX` with an input device number. Press `F4` to choose another
+input; selection stops capture, so press `F2` to listen again. Grant microphone
+access if macOS asks.
 
 The transmitter runs independently, so RX and TX can be opened in separate
 terminal windows or `tmux` panes:
@@ -54,8 +80,8 @@ terminal windows or `tmux` panes:
 
 Type a message and press `F2` or `Ctrl+T` to open the audio output and send the
 buffer. While it is transmitting, additional typed characters are queued and
-sent live. `Ctrl+R` finishes the text already queued, then closes the audio
-output after a short mark tail and clears the TX buffer. Pressing `F2` during
+sent live. `Ctrl+R` finishes the text already queued, closes the audio
+output, and clears the TX buffer. Pressing `F2` during
 transmission stops without draining the queue and retains unsent text. Press
 `F2` again to send the remaining text rather than replaying the whole buffer.
 `F4` selects an output device. `F10` exits. Optional serial RTS PTT can be
@@ -68,7 +94,7 @@ around the restart boundary, especially in interleaved modes.
 The top-right TX timer shows elapsed seconds while transmitting, then holds the
 final count for three seconds after the audio output closes.
 
-## Controls
+## Receiver controls
 
 On color-capable terminals, received text is rendered in CRT green, with
 distinct colors for receiver state, signal detection, controls, and status.
@@ -81,17 +107,17 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F1`: Toggle AFC for RTTY and RTTY WX
 - `F2`: Start or stop audio capture
 - `F3`: Clear decoded text
-- `F4`: Select an audio input device
-- `F5`: Cycle RTTY baud rates (45.45, 50, 75)
-- `F6`: Toggle RTTY reverse polarity
+- `F4`: Select an audio input device (stops capture; use `F2` to restart)
+- `F5`: Cycle baud rates in regular RTTY (45.45, 50, 75)
+- `F6`: Toggle reverse polarity in RTTY or RTTY WX
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
 - Left / Right arrows: Decrease/increase audio center by 10 Hz
 - Shift + Left / Right: Decrease/increase audio center by 1 Hz
 - Ctrl + Left / Right: Decrease/increase audio center by 100 Hz
-- `F9`: Copy decoded text to the system clipboard
-- `F10`: Quit
+- `F9`: Copy decoded text to the system clipboard (requires `pbcopy`, `wl-copy`, `xclip`, or `xsel`)
+- `F10`: Quit and save settings
 - `F11`: Save the current RX buffer to a timestamped text file
-- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, Olivia 8/250, or Olivia 8/500
+- `F12`: Select a mode
 
 ## Transmitter controls
 
@@ -100,13 +126,16 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
 - `F3`: Clear the composed buffer (while stopped)
 - `F4`: Select an audio output device (while stopped)
-- `F5`: Cycle baud rates (45.45, 50, 75) (while stopped)
-- `F6`: Toggle reverse polarity (while stopped)
+- `F5`: Cycle regular RTTY baud rates (45.45, 50, 75) (while stopped)
+- `F6`: Toggle RTTY or RTTY WX reverse polarity (while stopped)
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
-- `F1` / `F9`: Decrease/increase TX output level by 5% (live, 0-100%)
-- `F10`: Quit
+- `F1` / `F9`: Decrease/increase TX output level by 5 percentage points (live, 0-100%)
+- `F10`: Quit and save settings
 - `F11`: Configure an optional serial device for RTS PTT (while stopped)
-- `F12`: Select RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, Olivia 8/250, or Olivia 8/500 (while stopped)
+- `F12`: Select a mode (while stopped)
+
+In device-selection menus, use Up/Down (or `j`/`k`) and Enter; Esc cancels.
+The mode menu uses Up/Down and Enter; Esc cancels.
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
@@ -114,9 +143,10 @@ lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, and 
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
 
-Backspace edits the unsent TX buffer in every mode. During transmission,
-MFSK16/32, BPSK31/63, and DominoEX11 queue a backspace after any already queued
-text; RTTY/ITA2 and the experimental Olivia implementation do not support it.
+While stopped, Backspace edits the unsent TX buffer in every mode. During
+transmission, MFSK16/32, BPSK31/63, and DominoEX11 queue a backspace after any
+already queued text; RTTY/ITA2 and the experimental Olivia implementation do
+not support it.
 When stopped, editing already transmitted text queues a backspace for the next
 start in the supported modes; RTTY and Olivia cannot erase transmitted text.
 Backspace cannot cross a transmitted line break.
@@ -128,6 +158,12 @@ implements the shared receive/transmit interfaces, independently of
 PortAudio. Mode metadata and construction are centralized in the modem
 catalog; modem implementations and mode-specific coding live under
 `include/rtty/modems/` and `src/modems/`.
+
+Set the initial TX level from the command line if desired:
+
+```sh
+./build/rtty-tx --output-level 25
+```
 
 ### Serial RTS PTT
 
@@ -153,11 +189,17 @@ some drivers. Crashes, disconnection, or a stuck audio driver can also prevent
 normal PTT release. Test first with a dummy load and verify that the radio
 returns to receive; RTS PTT has not yet been verified with a physical radio.
 
+## Mode details
+
+### RTTY and RTTY WX
+
 RTTY WX is an HF weather-RTTY preset using 50 baud, 450 Hz tone shift, 5-bit
 ITA2 and 1.5 stop bits. Select it with F12; F6 reverses tone polarity when
 needed. F5 does not change the preset's baud rate. The regular RTTY mode keeps
 its existing adjustable baud rate and configured shift. RX detects the first
 stop bit but does not validate the full 1.5-stop-bit duration.
+
+### Receiver tuning aid
 
 For RTTY and RTTY WX, the RX detector row shows a tuning scale and estimated
 frequency error in Hz: a positive error means the signal is above the displayed
@@ -185,6 +227,8 @@ not the entire audio device range; the detail view follows the selected center
 even outside that band. The waterfall is hidden on terminals smaller than
 40 columns by 22 rows and while capture is stopped shows no history.
 
+### MFSK
+
 MFSK16 uses 16 tones at 15.625 baud with 15.625 Hz tone spacing, Gray mapping,
 the MFSK varicode, a rate-1/2 constraint-length-7 convolutional code,
 10-stage diagonal interleaving, and soft-decision Viterbi decoding. Its baud
@@ -197,6 +241,8 @@ this preamble. Both MFSK modes share the parameterized implementation; F5 baud
 and F6 polarity controls apply only to RTTY. MFSK32 has been verified with
 clean application loopback, but has not yet been cross-tested against fldigi.
 
+### BPSK
+
 BPSK31 and BPSK63 use differential binary phase-shift keying at 31.25 and
 62.5 baud respectively, raised-cosine phase transitions, and PSK31 Varicode
 with two zero delimiter bits per character. Their receiver acquires timing
@@ -204,6 +250,8 @@ from the alternating-phase preamble and detects the shaped transitions.
 Neither mode has forward-error correction. Both have application loopback and
 synthetic tuning/clock-offset coverage; external fldigi interoperability
 still needs testing.
+
+### DominoEX
 
 DominoEX11 uses fldigi-compatible 18-tone IFK+ frequency-step modulation at
 11025/1024 symbols per second, with matching tone spacing and DominoEX
@@ -213,6 +261,8 @@ and tracks symbol timing from tone transitions.
 DominoEX FEC is not implemented; leave fldigi's optional FEC setting off. It
 has synthetic and application-loopback coverage; external fldigi audio testing
 is still needed.
+
+### Olivia
 
 Olivia 8/250 and 8/500 are experimental clean-signal RX/TX implementations
 with eight tones. 8/250 uses 31.25 baud and three ASCII characters per
@@ -224,11 +274,7 @@ weak or noisy signals. Start RX before TX to avoid missing the first block.
 The block coder was checked against a public-domain Olivia 16/500 recording;
 audio interoperability for either mode with fldigi has **not** yet been verified.
 
-Set the initial TX level from the command line if desired:
-
-```sh
-./build/rtty-tx --output-level 25
-```
+## Settings and saved text
 
 The RX text view ends with a `|` marker showing where the next decoded
 character will appear. The marker is display-only and is not copied or saved.
@@ -238,9 +284,10 @@ saves create separate files.
 
 On a normal F10 exit, RX and TX separately save their selected audio device,
 mode, RTTY baud, audio center, shift, and polarity to `~/.modemy/rx.conf` and
-`~/.modemy/tx.conf`. TX also saves its output level. These settings are restored
-on the next launch; transmitted and received text is not restored automatically.
-RX also saves whether RTTY AFC is enabled.
+`~/.modemy/tx.conf`. TX also saves its output level and PTT device; RX saves
+whether RTTY AFC is enabled. These settings are restored on the next launch;
+transmitted and received text is not restored automatically. Ctrl+C does not
+perform this save.
 If multiple instances of the same app run at once, the last one to exit saves
 its settings. If a saved device is unavailable or ambiguous, the app reports
 the problem instead of silently choosing another; use `--list-devices` and
@@ -271,10 +318,10 @@ The transmitter has corresponding output-device and modulation options:
 ./build/rtty-tx --device 2 --baud 50 --center 2210 --shift 170 --reverse
 ```
 
-## Initial limitations
+## Limitations
 
 - Mono audio input at 48 kHz
-- ITA2 text with letters/figures shifts
+- RTTY uses ITA2 with letters/figures shifts and a limited character set
 - RTTY symbol timing does not have continuous timing recovery; AFC is RTTY-only
 - No filtering controls or graphical interface yet
 
