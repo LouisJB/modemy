@@ -20,7 +20,8 @@ AudioSpectrum::AudioSpectrum(double sampleRate) : sampleRate_(sampleRate) {
     }
 }
 
-void AudioSpectrum::process(const float* samples, std::size_t count) {
+void AudioSpectrum::process(const float* samples, std::size_t count,
+                            const std::function<void(const Frame&, std::size_t)>& onAnalysis) {
     if (samples == nullptr) {
         return;
     }
@@ -30,13 +31,24 @@ void AudioSpectrum::process(const float* samples, std::size_t count) {
         if (samplesSeen_ < kFftSize) {
             ++samplesSeen_;
             if (samplesSeen_ == kFftSize) {
-                calculateFrame();
+                calculateFrame(onAnalysis, kFftSize, true);
                 sinceFrame_ = 0;
+                sinceHistory_ = 0;
             }
-        } else if (++sinceFrame_ >= std::max<std::size_t>(
-                       1, static_cast<std::size_t>(sampleRate_ / 3.0))) {
-            calculateFrame();
-            sinceFrame_ = 0;
+        } else {
+            ++sinceFrame_;
+            ++sinceHistory_;
+            const auto historyInterval = std::max<std::size_t>(
+                1, static_cast<std::size_t>(sampleRate_ / 3.0));
+            const auto frameInterval = onAnalysis ? kFftSize / 8 : historyInterval;
+            if (sinceFrame_ >= frameInterval || sinceHistory_ >= historyInterval) {
+                const bool saveHistory = sinceHistory_ >= historyInterval;
+                calculateFrame(onAnalysis, sinceFrame_, saveHistory);
+                sinceFrame_ = 0;
+                if (saveHistory) {
+                    sinceHistory_ = 0;
+                }
+            }
         }
     }
 }
@@ -46,6 +58,7 @@ void AudioSpectrum::reset() {
     nextSample_ = 0;
     samplesSeen_ = 0;
     sinceFrame_ = 0;
+    sinceHistory_ = 0;
     std::lock_guard<std::mutex> lock(mutex_);
     history_.clear();
 }
@@ -55,7 +68,9 @@ AudioSpectrum::History AudioSpectrum::snapshot() const {
     return {history_.begin(), history_.end()};
 }
 
-void AudioSpectrum::calculateFrame() {
+void AudioSpectrum::calculateFrame(
+        const std::function<void(const Frame&, std::size_t)>& onAnalysis,
+        std::size_t elapsedSamples, bool saveHistory) {
     for (std::size_t i = 0; i < kFftSize; ++i) {
         fft_[i] = samples_[(nextSample_ + i) % kFftSize] * window_[i];
     }
@@ -92,11 +107,66 @@ void AudioSpectrum::calculateFrame() {
             ? static_cast<float>(std::max<double>(kFloorDb, 20.0 * std::log10(magnitude)))
             : kFloorDb;
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    history_.push_front(std::move(frame));
-    if (history_.size() > kHistorySize) {
-        history_.pop_back();
+    if (onAnalysis) {
+        onAnalysis(frame, elapsedSamples);
     }
+    if (saveHistory) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        history_.push_front(std::move(frame));
+        if (history_.size() > kHistorySize) {
+            history_.pop_back();
+        }
+    }
+}
+
+SpectrumBandLevels spectrumBandLevels(const AudioSpectrum::Frame& frame,
+                                      double sampleRate, double centerHz,
+                                      double halfWidthHz) {
+    if (!std::isfinite(sampleRate) || sampleRate <= 0.0
+            || !std::isfinite(centerHz) || !std::isfinite(halfWidthHz)
+            || centerHz <= 0.0 || centerHz >= sampleRate / 2.0
+            || halfWidthHz <= 0.0) {
+        throw std::invalid_argument("Invalid squelch analysis band");
+    }
+    const double binHz = sampleRate / AudioSpectrum::kFftSize;
+    const double nyquist = sampleRate / 2.0;
+    const double low = std::max(0.0, centerHz - halfWidthHz);
+    const double high = std::min(nyquist, centerHz + halfWidthHz);
+    const double width = high - low;
+    const auto power = [&](double start, double end) {
+        if (end <= start) {
+            return 0.0;
+        }
+        double sum = 0.0;
+        const auto first = static_cast<std::size_t>(
+            std::max(1.0, std::ceil(start / binHz - 0.5)));
+        const auto last = std::min(frame.size() - 2, static_cast<std::size_t>(
+            std::floor(end / binHz + 0.5)));
+        for (std::size_t i = first; i <= last; ++i) {
+            const double binCenter = i * binHz;
+            const double overlap = std::max(0.0, std::min(end, binCenter + binHz / 2)
+                                                   - std::max(start, binCenter - binHz / 2));
+            if (overlap > 0.0) {
+                sum += overlap / binHz * std::pow(10.0, frame[i] / 10.0);
+            }
+        }
+        // The one-sided Hann spectrum sums to three times the signal's RMS power.
+        return sum / 3.0;
+    };
+    const double lowerEnd = std::max(0.0, low - 2.0 * binHz);
+    const double lowerStart = std::max(0.0, lowerEnd - width);
+    const double upperStart = std::min(nyquist, high + 2.0 * binHz);
+    const double upperEnd = std::min(nyquist, upperStart + width);
+    const double referenceWidth = lowerEnd - lowerStart + upperEnd - upperStart;
+    SpectrumBandLevels result;
+    result.signalRms = std::sqrt(power(low, high));
+    if (referenceWidth >= binHz) {
+        result.referenceRms = std::sqrt(
+            (power(lowerStart, lowerEnd) + power(upperStart, upperEnd))
+            * width / referenceWidth);
+        result.referenceAvailable = true;
+    }
+    return result;
 }
 
 std::vector<float> spectrumColumns(const AudioSpectrum::Frame& frame,

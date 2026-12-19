@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 
 namespace rtty {
@@ -59,6 +60,17 @@ bool AudioCapture::clipped() const {
 
 AudioSpectrum::History AudioCapture::spectrum() const {
     return spectrum_.snapshot();
+}
+
+void AudioCapture::setSquelchBand(double centerHz, double halfWidthHz) {
+    if (!std::isfinite(centerHz) || centerHz <= 0.0
+            || centerHz >= sampleRate_ / 2.0 || !std::isfinite(halfWidthHz)
+            || halfWidthHz <= 0.0) {
+        throw std::invalid_argument("Invalid squelch analysis band");
+    }
+    std::lock_guard<std::mutex> lock(bandMutex_);
+    bandCenterHz_ = centerHz;
+    bandHalfWidthHz_ = halfWidthHz;
 }
 
 std::string AudioCapture::error() const {
@@ -137,7 +149,29 @@ void AudioCapture::run(int deviceIndex) {
         if (peak >= 0.999) {
             clipped_.store(true);
         }
-        spectrum_.process(buffer.data(), buffer.size());
+        if (squelch_.status().mode == SquelchMode::Wideband) {
+            spectrum_.process(buffer.data(), buffer.size());
+        } else {
+            double centerHz;
+            double halfWidthHz;
+            {
+                std::lock_guard<std::mutex> lock(bandMutex_);
+                centerHz = bandCenterHz_;
+                halfWidthHz = bandHalfWidthHz_;
+            }
+            if (centerHz > 0.0 && halfWidthHz > 0.0) {
+                spectrum_.process(buffer.data(), buffer.size(),
+                    [&](const AudioSpectrum::Frame& frame, std::size_t elapsed) {
+                        const auto levels = spectrumBandLevels(
+                            frame, sampleRate_, centerHz, halfWidthHz);
+                        squelch_.processBand(levels.signalRms, levels.referenceRms,
+                                             levels.referenceAvailable, elapsed, sampleRate_);
+                    });
+            } else {
+                setError("Squelch analysis band is not configured");
+                break;
+            }
+        }
         modem_.process(buffer.data(), buffer.size());
     }
 

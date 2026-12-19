@@ -125,6 +125,10 @@ public:
         return true;
     }
 
+    void clearOutput() {
+        output_.clear();
+    }
+
     bool exitsWith(int code) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (std::chrono::steady_clock::now() < deadline) {
@@ -202,13 +206,23 @@ bool testExistingDefault(const char* executable, const std::filesystem::path& ho
     Receiver rx(executable, home, true);
     if (!rx.waitFor("F9 Copy F10 Quit") || !rx.send("s")
             || !rx.waitFor("Squelch enabled") || !rx.send("]")
+            || !rx.send("m") || !rx.waitFor("BAND") || !rx.send("]")
+            || !rx.send("m") || !rx.waitFor("REL") || !rx.send("]]")
             || !rx.send("\033[21~") || !rx.exitsWith(0)) {
         return false;
     }
     const std::string settings = readFile(home / ".modemy" / "rx.conf");
-    return settings.find("device_index=0\n") != std::string::npos
-        && settings.find("squelch_enabled=1\n") != std::string::npos
-        && settings.find("squelch_threshold_dbfs=-39\n") != std::string::npos;
+    if (settings.find("device_index=0\n") == std::string::npos
+        || settings.find("squelch_enabled=1\n") == std::string::npos
+        || settings.find("squelch_threshold_dbfs=-39\n") == std::string::npos
+        || settings.find("squelch_mode=relative\n") == std::string::npos
+        || settings.find("squelch_band_threshold_dbfs=-39\n") == std::string::npos
+        || settings.find("squelch_relative_threshold_db=8\n") == std::string::npos) {
+        return false;
+    }
+    Receiver restored(executable, home, true);
+    return restored.waitFor("REL") && restored.send("\033[21~")
+        && restored.exitsWith(0);
 }
 
 bool testInvalidExplicitDevice(const char* executable, const std::filesystem::path& home) {
@@ -298,6 +312,46 @@ bool testSquelch(const char* executable, const std::filesystem::path& home) {
         && config.find("squelch_threshold_dbfs=-30\n") != std::string::npos;
 }
 
+bool testTunedSquelch(const char* executable, const std::filesystem::path& home,
+                      const char* mode, const char* label) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream config(home / ".modemy" / "rx.conf");
+        config << "modemy 7\ndevice_index=0\ndevice_label=\"Output only (Fake Audio)\"\n"
+                  "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                  "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                  "afc_enabled=0\nptt_port=\"\"\nsquelch_enabled=1\n"
+                  "squelch_threshold_dbfs=-40\nsquelch_mode=" << mode
+               << "\nsquelch_band_threshold_dbfs=-40\n"
+                  "squelch_relative_threshold_db=6\n";
+    }
+    Receiver rx(executable, home, true, false, true, true);
+    if (!rx.waitFor(label) || !rx.waitFor("OPEN")) {
+        return false;
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    if (!rx.send("\033[23~") || !rx.waitFor("aved ~/.modemy/")) {
+        return false;
+    }
+    rx.clearOutput();
+    std::string retune;
+    for (int i = 0; i < 10; ++i) {
+        retune += "\033[1;5C";
+    }
+    if (!rx.send(retune) || !rx.waitFor("MUTED")
+            || !rx.send("\033[21~") || !rx.exitsWith(0)) {
+        return false;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(home / ".modemy")) {
+        if (entry.path().extension() == ".txt"
+                && readFile(entry.path()).find('Q') != std::string::npos) {
+            return true;
+        }
+    }
+    std::cerr << label << " squelch did not pass decoded RTTY text\n";
+    return false;
+}
+
 bool testWaterfallTerminals(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home / "color");
     Receiver color(executable, home / "color", true, false, true, true, "xterm-256color");
@@ -333,6 +387,8 @@ int main(int argc, char** argv) {
         && testNonInteractive(argv[1], directory / "noninteractive")
         && testMissingSavedDevice(argv[1], directory / "missing")
         && testSquelch(argv[1], directory / "squelch")
+        && testTunedSquelch(argv[1], directory / "band", "band", "BAND")
+        && testTunedSquelch(argv[1], directory / "relative", "relative", "REL")
         && testWaterfallTerminals(argv[1], directory / "waterfall");
     std::error_code error;
     std::filesystem::remove_all(directory, error);

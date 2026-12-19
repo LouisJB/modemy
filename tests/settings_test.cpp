@@ -32,6 +32,9 @@ bool testSettings(const std::filesystem::path& directory) {
     original.afcEnabled = true;
     original.squelchEnabled = true;
     original.squelchThresholdDbfs = -52;
+    original.squelchMode = rtty::SquelchMode::Relative;
+    original.squelchBandThresholdDbfs = -61;
+    original.squelchRelativeThresholdDb = 9;
     original.outputLevelPercent = 45;
     original.pttPort = "/dev/serial/by-id/USB \"radio\"";
     rtty::AppSettings loaded;
@@ -52,6 +55,9 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.afcEnabled == original.afcEnabled
                       && loaded.squelchEnabled == original.squelchEnabled
                       && loaded.squelchThresholdDbfs == original.squelchThresholdDbfs
+                      && loaded.squelchMode == original.squelchMode
+                      && loaded.squelchBandThresholdDbfs == original.squelchBandThresholdDbfs
+                      && loaded.squelchRelativeThresholdDb == original.squelchRelativeThresholdDb
                       && loaded.outputLevelPercent == original.outputLevelPercent
                       && loaded.pttPort == original.pttPort,
                       "Settings did not round-trip")) {
@@ -61,10 +67,13 @@ bool testSettings(const std::filesystem::path& directory) {
         std::ifstream input(path);
         const std::string contents{std::istreambuf_iterator<char>(input),
                                    std::istreambuf_iterator<char>()};
-        if (!check(contents.find("modemy 6\n") == 0
+        if (!check(contents.find("modemy 7\n") == 0
                    && contents.find("device_index=3\n") != std::string::npos
                    && contents.find("squelch_enabled=1\n") != std::string::npos
                    && contents.find("squelch_threshold_dbfs=-52\n") != std::string::npos
+                   && contents.find("squelch_mode=relative\n") != std::string::npos
+                   && contents.find("squelch_band_threshold_dbfs=-61\n") != std::string::npos
+                   && contents.find("squelch_relative_threshold_db=9\n") != std::string::npos
                    && contents.find("ptt_port=\"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
                        != std::string::npos,
                    "Settings were not saved as named properties")) {
@@ -166,6 +175,22 @@ bool testSettings(const std::filesystem::path& directory) {
                "Incomplete named settings were accepted")) {
         return false;
     }
+    {
+        std::ofstream legacy(path);
+        legacy << "modemy 6\ndevice_index=3\ndevice_label=\"Device\"\n"
+                  "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                  "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                  "afc_enabled=0\nptt_port=\"\"\nsquelch_enabled=1\n"
+                  "squelch_threshold_dbfs=-50\n";
+    }
+    if (!check(rtty::loadSettings(path, loaded, found, error) && found
+               && loaded.squelchEnabled && loaded.squelchThresholdDbfs == -50
+               && loaded.squelchMode == rtty::SquelchMode::Wideband
+               && loaded.squelchBandThresholdDbfs == rtty::kSquelchDefaultDbfs
+               && loaded.squelchRelativeThresholdDb == rtty::kSquelchDefaultRelativeDb,
+               "Version 6 squelch settings did not preserve wideband behavior")) {
+        return false;
+    }
     original.squelchThresholdDbfs = -81;
     if (!check(!rtty::saveSettings(path, original, error) && !error.empty(),
                "Out-of-range squelch threshold was saved")) {
@@ -178,10 +203,32 @@ bool testSettings(const std::filesystem::path& directory) {
     std::ifstream saved(path);
     const std::string validSettings{std::istreambuf_iterator<char>(saved),
                                     std::istreambuf_iterator<char>()};
+    {
+        std::string commented = validSettings;
+        const auto position = commented.find("squelch_mode=relative\n");
+        if (!check(position != std::string::npos, "Missing saved squelch mode")) {
+            return false;
+        }
+        commented.insert(position + std::string("squelch_mode=relative").size(),
+                         "#comment");
+        std::ofstream output(path);
+        output << commented;
+        output.close();
+        if (!check(rtty::loadSettings(path, loaded, found, error)
+                   && loaded.squelchMode == rtty::SquelchMode::Relative,
+                   "Inline comment after squelch mode was rejected")) {
+            return false;
+        }
+    }
     for (const auto& pair : {std::pair<std::string, std::string>{
                                   "squelch_enabled=1", "squelch_enabled=2"},
                               {"squelch_threshold_dbfs=-52",
-                               "squelch_threshold_dbfs=-81"}}) {
+                               "squelch_threshold_dbfs=-81"},
+                              {"squelch_mode=relative", "squelch_mode=unknown"},
+                              {"squelch_band_threshold_dbfs=-61",
+                               "squelch_band_threshold_dbfs=1"},
+                              {"squelch_relative_threshold_db=9",
+                               "squelch_relative_threshold_db=41"}}) {
         std::string invalid = validSettings;
         const auto position = invalid.find(pair.first);
         if (!check(position != std::string::npos, "Missing saved squelch setting")) {

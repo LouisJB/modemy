@@ -652,16 +652,20 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
     const auto sql = squelch.status();
     const char* sqlState = !sql.enabled ? "OFF"
-        : !audioActive ? "WAIT" : sql.open ? "OPEN" : "MUTED";
+        : !audioActive ? "WAIT" : sql.referenceMissing ? "NO REF"
+        : !sql.measurementValid ? "WAIT" : sql.open ? "OPEN" : "MUTED";
+    const char* sqlMode = sql.mode == rtty::SquelchMode::Wideband ? "WIDE"
+        : sql.mode == rtty::SquelchMode::Band ? "BAND" : "REL";
     attron(style(sql.enabled && audioActive && sql.open ? kPairActive : kPairInfo, A_BOLD));
     std::ostringstream sqlLabel;
-    sqlLabel << "SQL " << sqlState << " T:" << sql.thresholdDbfs << " L:";
-    if (audioActive) {
-        sqlLabel << static_cast<int>(std::lround(sql.levelDbfs));
+    sqlLabel << "SQL " << sqlState << ' ' << sqlMode << " T:" << sql.threshold() << " L:";
+    if (audioActive && sql.measurementValid) {
+        sqlLabel << static_cast<int>(std::lround(sql.level));
     } else {
         sqlLabel << "--";
     }
-    sqlLabel << " dBFS s [/]";
+    sqlLabel << (sql.mode == rtty::SquelchMode::Relative ? " dB" : " dBFS")
+             << " s/m [/]";
     mvaddnstr(7, 2, sqlLabel.str().c_str(), std::max(0, columns - 4));
     attroff(style(sql.enabled && audioActive && sql.open ? kPairActive : kPairInfo, A_BOLD));
 
@@ -839,7 +843,9 @@ int main(int argc, char** argv) {
     bool reversePolarity = options.reversePolarity;
     bool afcEnabled = settingsFound && settings.afcEnabled;
     rtty::Squelch squelch(settingsFound && settings.squelchEnabled,
-                          settings.squelchThresholdDbfs);
+                          settings.squelchThresholdDbfs, settings.squelchMode,
+                          settings.squelchBandThresholdDbfs,
+                          settings.squelchRelativeThresholdDb);
     double rttyBaudRate = options.baudRate;
     const auto& modems = rtty::modemCatalog();
     if (settingsFound) {
@@ -868,6 +874,9 @@ int main(int argc, char** argv) {
     configureReceiveModem(*decoder, shared, initialModem, afcEnabled, squelch);
     auto capture = std::make_unique<rtty::AudioCapture>(
         *decoder, kSampleRate, squelch);
+    capture->setSquelchBand(options.centerFrequency,
+        initialHalfSpan + (initialModem.adjustableBaud
+            ? rttyBaudRate : initialModem.fixedBaudRate) / 2.0);
     initscr();
     cbreak();
     noecho();
@@ -946,6 +955,8 @@ int main(int argc, char** argv) {
             ? static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
                   .baudRate()
             : modem.fixedBaudRate;
+        capture->setSquelchBand(effectiveCenter(),
+            rtty::modemHalfSpan(modem, options.shift) + baudRate / 2.0);
         const bool signalLocked =
             (modem.family == rtty::ModemFamily::Mfsk
                 && static_cast<rtty::modems::mfsk::ReceiveModem&>(*decoder)
@@ -984,11 +995,24 @@ int main(int argc, char** argv) {
             shared.message = enabled ? "Squelch enabled" : "Squelch disabled";
             break;
         }
+        case 'm':
+        case 'M': {
+            const auto mode = squelch.status().mode;
+            squelch.setMode(mode == rtty::SquelchMode::Wideband
+                ? rtty::SquelchMode::Band
+                : mode == rtty::SquelchMode::Band
+                    ? rtty::SquelchMode::Relative : rtty::SquelchMode::Wideband);
+            break;
+        }
         case '[':
         case ']': {
             const int direction = key == ']' ? 1 : -1;
-            const int threshold = std::clamp(squelch.status().thresholdDbfs + direction,
-                rtty::kSquelchMinDbfs, rtty::kSquelchMaxDbfs);
+            const auto sql = squelch.status();
+            const int threshold = std::clamp(sql.threshold() + direction,
+                sql.mode == rtty::SquelchMode::Relative
+                    ? rtty::kSquelchMinRelativeDb : rtty::kSquelchMinDbfs,
+                sql.mode == rtty::SquelchMode::Relative
+                    ? rtty::kSquelchMaxRelativeDb : rtty::kSquelchMaxDbfs);
             if (!squelch.setThreshold(threshold)) {
                 std::lock_guard<std::mutex> lock(shared.mutex);
                 shared.message = "Invalid squelch threshold";
@@ -1149,6 +1173,10 @@ int main(int argc, char** argv) {
                     configureReceiveModem(*decoder, shared, selected, afcEnabled, squelch);
                     capture = std::make_unique<rtty::AudioCapture>(
                         *decoder, kSampleRate, squelch);
+                    capture->setSquelchBand(centerFrequency,
+                        rtty::modemHalfSpan(selected, options.shift)
+                            + (selected.adjustableBaud
+                                ? rttyBaudRate : selected.fixedBaudRate) / 2.0);
                     if (wasListening) {
                         capture->start(selectedDevice);
                     }
@@ -1188,6 +1216,9 @@ int main(int argc, char** argv) {
     settings.afcEnabled = afcEnabled;
     settings.squelchEnabled = squelch.status().enabled;
     settings.squelchThresholdDbfs = squelch.status().thresholdDbfs;
+    settings.squelchMode = squelch.status().mode;
+    settings.squelchBandThresholdDbfs = squelch.status().bandThresholdDbfs;
+    settings.squelchRelativeThresholdDb = squelch.status().relativeThresholdDb;
     const bool saved = rtty::saveSettings(directory / "rx.conf", settings, settingsError);
     Pa_Terminate();
     if (!saved) {

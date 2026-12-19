@@ -1,9 +1,11 @@
 #include "rtty/audio_spectrum.hpp"
+#include "rtty/squelch.hpp"
 #include "rtty/waterfall.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <random>
 #include <vector>
 
 namespace {
@@ -79,6 +81,139 @@ bool testProjectionEdges() {
     return true;
 }
 
+bool testSquelchBands() {
+    std::mt19937 generator(42);
+    std::normal_distribution<double> noise(0.0, 0.1);
+    std::vector<float> idle(rtty::AudioSpectrum::kFftSize);
+    std::vector<float> signal(idle.size());
+    std::vector<float> attenuated(idle.size());
+    double idlePower = 0.0;
+    double signalPower = 0.0;
+    for (std::size_t i = 0; i < idle.size(); ++i) {
+        const double time = i / kRate;
+        const double background = noise(generator)
+            + 0.6 * std::sin(2 * kPi * 3000.0 * time);
+        const double withSignal = background + 0.04 * std::sin(2 * kPi * 1500.0 * time);
+        idle[i] = static_cast<float>(background);
+        signal[i] = static_cast<float>(withSignal);
+        idlePower += background * background;
+        signalPower += withSignal * withSignal;
+    }
+    const double agcGain = std::sqrt(idlePower / signalPower);
+    for (std::size_t i = 0; i < signal.size(); ++i) {
+        signal[i] *= static_cast<float>(agcGain);
+        attenuated[i] = signal[i] * 0.1F;
+    }
+    const auto measure = [](const std::vector<float>& samples, double center) {
+        rtty::AudioSpectrum spectrum(kRate);
+        spectrum.process(samples.data(), samples.size());
+        return rtty::spectrumBandLevels(spectrum.snapshot().front(),
+                                        kRate, center, 75.0);
+    };
+    const auto idleBand = measure(idle, 1500.0);
+    const auto signalBand = measure(signal, 1500.0);
+    const auto quietBand = measure(attenuated, 1500.0);
+    const auto retunedBand = measure(signal, 2000.0);
+    const auto ratio = [](const rtty::SpectrumBandLevels& levels) {
+        return 20.0 * std::log10(levels.signalRms / levels.referenceRms);
+    };
+    if (!idleBand.referenceAvailable || !signalBand.referenceAvailable
+            || std::abs(ratio(idleBand)) > 5.0
+            || ratio(signalBand) < 6.0
+            || std::abs(ratio(signalBand) - ratio(quietBand)) > 0.1
+            || signalBand.signalRms < idleBand.signalRms * 2.0
+            || retunedBand.signalRms >= signalBand.signalRms / 2.0) {
+        std::cerr << "Squelch band did not separate the signal from noise, gain, or tuning\n";
+        return false;
+    }
+    rtty::AudioSpectrum spectrum(kRate);
+    std::vector<float> tone(rtty::AudioSpectrum::kFftSize);
+    for (std::size_t i = 0; i < tone.size(); ++i) {
+        tone[i] = static_cast<float>(0.25 * std::sin(2 * kPi * 1500.0 * i / kRate));
+    }
+    spectrum.process(tone.data(), tone.size());
+    const auto calibrated = rtty::spectrumBandLevels(
+        spectrum.snapshot().front(), kRate, 1500.0, 75.0);
+    if (std::abs(calibrated.signalRms - 0.25 / std::sqrt(2.0)) > 0.002) {
+        std::cerr << "Squelch band RMS is not calibrated\n";
+        return false;
+    }
+    const auto noReference = rtty::spectrumBandLevels(
+        spectrum.snapshot().front(), kRate, kRate / 4.0, kRate / 4.0);
+    if (noReference.referenceAvailable) {
+        std::cerr << "A full-width band unexpectedly has a noise reference\n";
+        return false;
+    }
+    return true;
+}
+
+bool testAnalysisCadence() {
+    rtty::AudioSpectrum spectrum(kRate);
+    std::vector<float> silence(rtty::AudioSpectrum::kFftSize + 16000, 0.0F);
+    std::vector<std::size_t> intervals;
+    spectrum.process(silence.data(), silence.size(),
+        [&](const rtty::AudioSpectrum::Frame&, std::size_t elapsed) {
+            intervals.push_back(elapsed);
+        });
+    std::size_t total = 0;
+    for (const auto interval : intervals) {
+        total += interval;
+    }
+    if (intervals.size() < 15 || intervals.front() != rtty::AudioSpectrum::kFftSize
+            || total != silence.size() || spectrum.snapshot().size() != 2) {
+        std::cerr << "Fast squelch analysis changed waterfall timing or lost sample time\n";
+        return false;
+    }
+    return true;
+}
+
+bool testNoiseGate(double halfWidth, double toneHz) {
+    rtty::AudioSpectrum spectrum(kRate);
+    rtty::Squelch squelch(true, -40, rtty::SquelchMode::Relative);
+    std::mt19937 generator(31415);
+    std::normal_distribution<double> noise(0.0, 0.1);
+    std::vector<float> samples(static_cast<std::size_t>(kRate * 9.0));
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const double time = i / kRate;
+        const double tone = time >= 3.0 && time < 6.0
+            ? 0.04 * std::sin(2 * kPi * toneHz * time) : 0.0;
+        samples[i] = static_cast<float>(noise(generator) + tone
+            + 0.3 * std::sin(2 * kPi * 3000.0 * time));
+    }
+    double measuredTime = 0.0;
+    std::size_t idleFrames = 0;
+    std::size_t falseOpenFrames = 0;
+    std::size_t signalFrames = 0;
+    std::size_t openFrames = 0;
+    for (std::size_t offset = 0; offset < samples.size(); offset += 512) {
+        const auto count = std::min<std::size_t>(512, samples.size() - offset);
+        spectrum.process(samples.data() + offset, count,
+            [&](const rtty::AudioSpectrum::Frame& frame, std::size_t elapsed) {
+                measuredTime += elapsed / kRate;
+                const auto levels = rtty::spectrumBandLevels(frame, kRate, 2210.0, halfWidth);
+                squelch.processBand(levels.signalRms, levels.referenceRms,
+                                    levels.referenceAvailable, elapsed, kRate);
+                if ((measuredTime >= 0.5 && measuredTime < 3.0)
+                        || measuredTime >= 6.7) {
+                    ++idleFrames;
+                    falseOpenFrames += squelch.allowsText();
+                } else if (measuredTime >= 3.5 && measuredTime < 6.0) {
+                    ++signalFrames;
+                    openFrames += squelch.allowsText();
+                }
+            });
+    }
+    if (idleFrames == 0 || signalFrames == 0
+            || falseOpenFrames * 10 > idleFrames
+            || openFrames * 10 < signalFrames * 9) {
+        std::cerr << "Noise gate performance failed for half-width " << halfWidth
+                  << ": false opens " << falseOpenFrames << '/' << idleFrames
+                  << ", signal opens " << openFrames << '/' << signalFrames << '\n';
+        return false;
+    }
+    return true;
+}
+
 bool testWaterfallLevels() {
     const auto floor = rtty::tui::waterfallCell(-100.0F);
     const auto weak = rtty::tui::waterfallCell(-75.0F);
@@ -102,5 +237,7 @@ bool testWaterfallLevels() {
 
 int main() {
     return testFrequencyAndHistory() && testProjectionEdges()
+        && testSquelchBands() && testAnalysisCadence()
+        && testNoiseGate(108.0, 2295.0) && testNoiseGate(31.25, 2210.0)
         && testWaterfallLevels() ? 0 : 1;
 }

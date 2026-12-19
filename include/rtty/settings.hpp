@@ -19,6 +19,9 @@ struct AppSettings {
     bool afcEnabled = false;
     bool squelchEnabled = false;
     int squelchThresholdDbfs = kSquelchDefaultDbfs;
+    SquelchMode squelchMode = SquelchMode::Wideband;
+    int squelchBandThresholdDbfs = kSquelchDefaultDbfs;
+    int squelchRelativeThresholdDb = kSquelchDefaultRelativeDb;
     double outputLevelPercent = 35.0;
     std::string pttPort;
 };

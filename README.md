@@ -125,22 +125,37 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F11`: Save the current RX buffer to a timestamped text file
 - `F12`: Select a mode
 - `s`: Toggle RX squelch
+- `m`: Cycle squelch measurement mode
 - `[` / `]`: Lower/raise the squelch threshold by 1 dB
 
 ### RX squelch
 
-Squelch is initially off. When enabled, it suppresses decoded text below the
-selected input level; it does not play or mute a speaker. The `SQL` row shows
-`OFF`, `WAIT` (capture stopped), `MUTED`, or `OPEN`, the threshold `T`, and
-the current input level `L`, both in dBFS. The threshold ranges from -80 to
-0 dBFS and defaults to -40 dBFS. Set it above the observed idle level and
-below the desired signal level.
+Squelch is initially off. It suppresses decoded text; it does not play or mute
+a speaker. The `SQL` row shows `OFF`, `WAIT` (capture stopped or awaiting
+measurement), `MUTED`, `OPEN`, or `NO REF` (no usable reference band), the
+measurement mode, threshold `T`, and current level `L`.
+
+Press `m` to choose:
+
+- `WIDE`: overall input RMS, as in previous versions.
+- `BAND`: RMS around the modem's tuned frequency and tone range, with a margin
+  for modulation. This reduces the influence of signals outside the range.
+- `REL`: tuned-band power relative to nearby bands of equal total bandwidth,
+  expressed in dB. This estimate can be more useful when radio AGC keeps the
+  overall audio level constant. It is not a calibrated decoder SNR.
+
+Each mode remembers its own threshold. `WIDE` and `BAND` use -80 to 0 dBFS
+(default -40); `REL` uses 0 to 40 dB (default 6). Set the threshold above
+the observed idle level and below the desired signal level. The top input
+meter always shows overall input RMS, regardless of squelch mode.
 
 The gate opens immediately at the threshold and closes after 300 ms below
 3 dB beneath it. The decoder, level meter, and waterfall keep running while
-muted. This first version measures overall input RMS, not the tuned signal
-or SNR: loud background noise or another signal can open it, and weak signals
-may be suppressed. A signal already present when squelch opens can yield
+muted. The band measurements use an approximately 171 ms analysis window at
+48 kHz, so the start of a transmission may be missed. Nearby signals,
+uneven receiver filtering, noise within the tuned band, or changing AGC can
+still cause false openings or suppress weak signals. A signal already present
+when squelch opens can yield
 partial or stray characters. Some FEC modes output text in delayed blocks, so
 closing the gate can also suppress a valid delayed block. Adjust or disable
 squelch if it interferes with reception.
@@ -331,7 +346,7 @@ saves create separate files.
 On a normal F10 exit, RX and TX separately save their selected audio device,
 mode, RTTY baud, audio center, shift, and polarity to `~/.modemy/rx.conf` and
 `~/.modemy/tx.conf`. TX also saves its output level and PTT device; RX saves
-whether RTTY AFC and squelch are enabled, and the squelch threshold. These
+whether RTTY AFC and squelch are enabled, the squelch mode and its thresholds. These
 settings are restored on the next launch;
 transmitted and received text is not restored automatically. Ctrl+C does not
 perform this save.
@@ -344,7 +359,7 @@ and left unchanged.
 Settings files use named properties. For example, a TX configuration might be:
 
 ```text
-modemy 6
+modemy 7
 device_index=3
 device_label="USB Audio (ALSA)"
 modem="RTTY"
@@ -357,20 +372,25 @@ afc_enabled=0
 ptt_port="/dev/ttyUSB5"
 squelch_enabled=0
 squelch_threshold_dbfs=-40
+squelch_mode=wideband
+squelch_band_threshold_dbfs=-40
+squelch_relative_threshold_db=6
 ```
 
 `reverse_polarity`, `afc_enabled`, and `squelch_enabled` use `0` for off and
 `1` for on; an empty `ptt_port=""` disables PTT. String values containing
 spaces should be quoted.
+`squelch_mode` is `wideband`, `band`, or `relative`.
 Properties may be reordered, and `#` starts a comment. All properties are
 required; invalid, missing, duplicate, or unknown properties are reported
 instead of being silently ignored. Edit the file while the application is
 closed: a normal exit replaces it with the current settings, so custom comments
 and property ordering are not preserved.
 
-Existing version 1-5 settings continue to load with squelch off and are
-rewritten in the named version 6 format on the next normal exit. Older Modemy
-builds cannot read the new format, so keep a backup if you need to use them.
+Existing version 1-5 settings continue to load with squelch off; version 6
+retains its wideband squelch setting and threshold. They are rewritten in the
+named version 7 format on the next normal exit. Older Modemy builds cannot read
+the new format, so keep a backup if you need to use them.
 
 Without saved settings, the initial configuration is 45.45 baud, 2210 Hz audio
 center, 170 Hz shift, and normal polarity. This produces tones at 2125 Hz and

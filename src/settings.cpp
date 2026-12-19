@@ -129,6 +129,28 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> squelch;
         } else if (version >= 6 && key == "squelch_threshold_dbfs") {
             input >> settings.squelchThresholdDbfs;
+        } else if (version >= 7 && key == "squelch_mode") {
+            std::string mode;
+            input >> std::ws;
+            while (input.peek() != std::char_traits<char>::eof()
+                    && input.peek() != '#'
+                    && !std::isspace(static_cast<unsigned char>(input.peek()))) {
+                mode.push_back(static_cast<char>(input.get()));
+            }
+            if (mode == "wideband") {
+                settings.squelchMode = SquelchMode::Wideband;
+            } else if (mode == "band") {
+                settings.squelchMode = SquelchMode::Band;
+            } else if (mode == "relative") {
+                settings.squelchMode = SquelchMode::Relative;
+            } else {
+                error = "Invalid squelch mode: " + mode;
+                return false;
+            }
+        } else if (version >= 7 && key == "squelch_band_threshold_dbfs") {
+            input >> settings.squelchBandThresholdDbfs;
+        } else if (version >= 7 && key == "squelch_relative_threshold_db") {
+            input >> settings.squelchRelativeThresholdDb;
         } else {
             error = "Unknown settings property: " + key;
             return false;
@@ -147,11 +169,14 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             error = std::string("Missing settings property: ") + key;
             return false;
         }
-        if (version >= 6 && (seen.count("squelch_enabled") == 0
-                             || seen.count("squelch_threshold_dbfs") == 0)) {
-            error = "Missing squelch settings";
-            return false;
-        }
+    }
+    if ((version >= 6 && (seen.count("squelch_enabled") == 0
+                          || seen.count("squelch_threshold_dbfs") == 0))
+            || (version >= 7 && (seen.count("squelch_mode") == 0
+                || seen.count("squelch_band_threshold_dbfs") == 0
+                || seen.count("squelch_relative_threshold_db") == 0))) {
+        error = "Missing squelch settings";
+        return false;
     }
     return true;
 }
@@ -193,7 +218,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     int squelch = 0;
     if (!(input >> header >> version) || header != "modemy"
             || (version != 1 && version != 2 && version != 3 && version != 4
-                && version != 5 && version != 6)) {
+                && version != 5 && version != 6 && version != 7)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
@@ -225,6 +250,10 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
             || (squelch != 0 && squelch != 1)
             || loaded.squelchThresholdDbfs < kSquelchMinDbfs
             || loaded.squelchThresholdDbfs > kSquelchMaxDbfs
+            || loaded.squelchBandThresholdDbfs < kSquelchMinDbfs
+            || loaded.squelchBandThresholdDbfs > kSquelchMaxDbfs
+            || loaded.squelchRelativeThresholdDb < kSquelchMinRelativeDb
+            || loaded.squelchRelativeThresholdDb > kSquelchMaxRelativeDb
             || !std::isfinite(loaded.baudRate) || loaded.baudRate <= 0.0
             || !std::isfinite(loaded.centerFrequency)
             || !std::isfinite(loaded.shift) || loaded.shift <= 0.0
@@ -249,6 +278,23 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         error = "Squelch threshold must be between -80 and 0 dBFS";
         return false;
     }
+    if (settings.squelchBandThresholdDbfs < kSquelchMinDbfs
+            || settings.squelchBandThresholdDbfs > kSquelchMaxDbfs
+            || settings.squelchRelativeThresholdDb < kSquelchMinRelativeDb
+            || settings.squelchRelativeThresholdDb > kSquelchMaxRelativeDb) {
+        error = "Invalid band or relative squelch threshold";
+        return false;
+    }
+    const char* squelchMode = nullptr;
+    switch (settings.squelchMode) {
+    case SquelchMode::Wideband: squelchMode = "wideband"; break;
+    case SquelchMode::Band: squelchMode = "band"; break;
+    case SquelchMode::Relative: squelchMode = "relative"; break;
+    }
+    if (squelchMode == nullptr) {
+        error = "Invalid squelch mode";
+        return false;
+    }
     if (!validPttPort(settings.pttPort)) {
         error = "PTT device path must be empty or absolute";
         return false;
@@ -257,7 +303,7 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return false;
     }
     std::ostringstream output;
-    output << "modemy 6\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 7\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << "device_index=" << settings.deviceIndex << '\n'
            << "device_label=" << std::quoted(settings.deviceLabel) << '\n'
            << "modem=" << std::quoted(settings.modem) << '\n'
@@ -269,7 +315,10 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
            << "afc_enabled=" << (settings.afcEnabled ? 1 : 0) << '\n'
            << "ptt_port=" << std::quoted(settings.pttPort) << '\n'
            << "squelch_enabled=" << (settings.squelchEnabled ? 1 : 0) << '\n'
-           << "squelch_threshold_dbfs=" << settings.squelchThresholdDbfs << '\n';
+           << "squelch_threshold_dbfs=" << settings.squelchThresholdDbfs << '\n'
+           << "squelch_mode=" << squelchMode << '\n'
+           << "squelch_band_threshold_dbfs=" << settings.squelchBandThresholdDbfs << '\n'
+           << "squelch_relative_threshold_db=" << settings.squelchRelativeThresholdDb << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

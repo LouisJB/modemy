@@ -27,6 +27,7 @@ public:
     bool clipped() const;
     std::string error() const;
     AudioSpectrum::History spectrum() const;
+    void setSquelchBand(double centerHz, double halfWidthHz);
 
 private:
     void run(int deviceIndex);
@@ -36,6 +37,9 @@ private:
     double sampleRate_;
     Squelch& squelch_;
     AudioSpectrum spectrum_;
+    mutable std::mutex bandMutex_;
+    double bandCenterHz_ = 0.0;
+    double bandHalfWidthHz_ = 0.0;
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
     std::atomic<double> rmsAmplitude_{0.0};
