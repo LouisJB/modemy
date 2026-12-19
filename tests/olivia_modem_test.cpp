@@ -233,6 +233,47 @@ bool rejectInvalidParameters() {
     } catch (const std::invalid_argument&) {}
     return true;
 }
+
+bool contestiaLoopback() {
+    const auto& catalog = rtty::modemCatalog();
+    const auto entry = std::find_if(catalog.begin(), catalog.end(),
+        [](const rtty::ModemDescriptor& modem) { return modem.name == "Contestia 8/250"; });
+    if (entry == catalog.end() || entry->family != rtty::ModemFamily::Contestia
+            || entry->fixedBaudRate != 31.25
+            || rtty::modemRangeValue(*entry, 0) != 250.0) {
+        std::cerr << "Contestia is missing or incorrect in the catalog\n";
+        return false;
+    }
+    auto tx = rtty::createTransmitModem(*entry, {kRate, 45.45, kCenter, 170, false});
+    auto rx = rtty::createReceiveModem(*entry, {kRate, 45.45, kCenter + 2, 170, false});
+    std::string decoded;
+    rx->setTextCallback([&](char c) { decoded += c; });
+    std::string error;
+    const std::string message = "Hello 123!\r\n";
+    for (char c : message) {
+        if (!tx->enqueueCharacter(c, error)) {
+            std::cerr << "Contestia rejected input: " << error << '\n';
+            return false;
+        }
+    }
+    if (tx->enqueueCharacter('[', error)) {
+        std::cerr << "Contestia accepted an unsupported character\n";
+        return false;
+    }
+    tx->finishAfterQueue();
+    std::array<float, 512> audio{};
+    bool done = false;
+    for (int i = 0; i < 5000 && !done; ++i) {
+        done = tx->render(audio.data(), audio.size());
+        rx->process(audio.data(), audio.size());
+    }
+    if (!done || decoded != "HELLO 123!\n"
+            || tx->renderedCharacters() != message.size()) {
+        std::cerr << "Contestia loopback decoded \"" << decoded << "\"\n";
+        return false;
+    }
+    return true;
+}
 }
 
 int main() {
@@ -248,5 +289,7 @@ int main() {
         && catalogLoopback("Olivia 8/250", 31.25, 250.0, 1537, 2)
         && catalogLoopback("Olivia 8/500", 62.5, 500.0, 0, 0)
         && catalogLoopback("Olivia 8/500", 62.5, 500.0, 901, -2)
-        && rejectInvalidParameters() ? 0 : 1;
+        && rejectInvalidParameters() && contestiaLoopback()
+        && liveQueue(kContestia8_250Parameters)
+        && noiseDoesNotLock(kContestia8_250Parameters) ? 0 : 1;
 }

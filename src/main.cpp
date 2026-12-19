@@ -559,7 +559,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddstr(3, 2, "MODE");
     const bool bandwidthMode = modem.family == rtty::ModemFamily::Psk
         || modem.family == rtty::ModemFamily::DominoEx
-        || modem.family == rtty::ModemFamily::Olivia;
+        || modem.family == rtty::ModemFamily::Olivia
+        || modem.family == rtty::ModemFamily::Contestia;
     mvaddstr(4, 2, bandwidthMode ? "RANGE" : "TONES");
     mvaddstr(5, 2, "SIGNAL");
     mvaddstr(6, 2, "DETECTOR");
@@ -604,7 +605,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         : (signalLocked
             ? (modem.family == rtty::ModemFamily::Psk
                 ? "CARRIER LOCKED" : "SYNC LOCKED")
-            : (modem.family == rtty::ModemFamily::Olivia
+            : ((modem.family == rtty::ModemFamily::Olivia
+                || modem.family == rtty::ModemFamily::Contestia)
                 ? "WAITING FOR BLOCK" : "WAITING FOR PREAMBLE")));
     attroff(style(signalPair, A_BOLD));
     if (rttyMode) {
@@ -954,7 +956,8 @@ int main(int argc, char** argv) {
             || (modem.family == rtty::ModemFamily::DominoEx
                 && static_cast<rtty::modems::dominoex::ReceiveModem&>(
                        *decoder).synchronized())
-            || (modem.family == rtty::ModemFamily::Olivia
+            || ((modem.family == rtty::ModemFamily::Olivia
+                 || modem.family == rtty::ModemFamily::Contestia)
                 && static_cast<rtty::modems::olivia::ReceiveModem&>(
                        *decoder).synchronized());
         drawUi(shared, *capture, selectedDevice, modem, signalLocked,
@@ -1158,8 +1161,9 @@ int main(int argc, char** argv) {
                                 ? " selected; waiting for PSK preamble"
                                 : (selected.family == rtty::ModemFamily::DominoEx
                                     ? " selected; waiting for DominoEX header"
-                                    : (selected.family == rtty::ModemFamily::Olivia
-                                        ? " selected; waiting for Olivia block"
+                                    : ((selected.family == rtty::ModemFamily::Olivia
+                                        || selected.family == rtty::ModemFamily::Contestia)
+                                        ? " selected; waiting for block"
                                         : " selected; waiting for tuning preamble"))));
                 }
             }

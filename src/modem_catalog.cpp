@@ -16,7 +16,7 @@
 namespace rtty {
 namespace {
 
-constexpr std::array<ModemDescriptor, 9> kModems = {{
+constexpr std::array<ModemDescriptor, 10> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -142,12 +142,26 @@ constexpr std::array<ModemDescriptor, 9> kModems = {{
         modems::olivia::kOlivia8_500Parameters.baudRate,
         500.0,
         250.0
+    },
+    {
+        "Contestia 8/250",
+        "Contestia 8/250 RX  |  experimental",
+        "Contestia 8/250 TX  |  experimental",
+        "8 tones; 31.25 Hz spacing",
+        "Walsh FEC; block synchronization",
+        "BW",
+        ModemFamily::Contestia,
+        false,
+        false,
+        31.25,
+        250.0,
+        125.0
     }
 }};
 
 }  // namespace
 
-const std::array<ModemDescriptor, 9>& modemCatalog() {
+const std::array<ModemDescriptor, 10>& modemCatalog() {
     return kModems;
 }
 
@@ -183,10 +197,10 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
         return std::make_unique<modems::dominoex::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency);
     }
-    if (modem.family == ModemFamily::Olivia) {
+    if (modem.family == ModemFamily::Olivia || modem.family == ModemFamily::Contestia) {
         return std::make_unique<modems::olivia::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency, modems::olivia::Parameters{
-                modem.fixedBaudRate
+                modem.fixedBaudRate, modem.family == ModemFamily::Contestia
             });
     }
     return std::make_unique<modems::psk::ReceiveModem>(
@@ -214,10 +228,10 @@ std::unique_ptr<TransmitModem> createTransmitModem(
         return std::make_unique<modems::dominoex::TransmitModem>(
             settings.sampleRate, settings.centerFrequency);
     }
-    if (modem.family == ModemFamily::Olivia) {
+    if (modem.family == ModemFamily::Olivia || modem.family == ModemFamily::Contestia) {
         return std::make_unique<modems::olivia::TransmitModem>(
             settings.sampleRate, settings.centerFrequency, modems::olivia::Parameters{
-                modem.fixedBaudRate
+                modem.fixedBaudRate, modem.family == ModemFamily::Contestia
             });
     }
     return std::make_unique<modems::psk::TransmitModem>(

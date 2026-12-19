@@ -14,7 +14,8 @@ enum class ModemFamily {
     Mfsk,
     Psk,
     DominoEx,
-    Olivia
+    Olivia,
+    Contestia
 };
 
 struct ModemDescriptor {
@@ -40,7 +41,7 @@ struct ModemSettings {
     bool reversePolarity;
 };
 
-const std::array<ModemDescriptor, 9>& modemCatalog();
+const std::array<ModemDescriptor, 10>& modemCatalog();
 double modemRangeValue(const ModemDescriptor& modem, double rttyShift);
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
 std::unique_ptr<ReceiveModem> createReceiveModem(

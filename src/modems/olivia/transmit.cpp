@@ -1,4 +1,5 @@
 #include "rtty/modems/olivia/transmit.hpp"
+#include "rtty/modems/olivia/contestia.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +38,13 @@ TransmitModem::TransmitModem(double sampleRate, double centerFrequency,
 
 bool TransmitModem::enqueueCharacter(char character, std::string& error) {
     const unsigned char value = static_cast<unsigned char>(character);
-    if (!(value >= 32 && value <= 126) && value != '\r' && value != '\n') {
+    if (parameters_.contestia) {
+        std::uint8_t code = 0;
+        if (!contestia::encodeCharacter(value, code) || value == 0) {
+            error = "Character is not available in Contestia";
+            return false;
+        }
+    } else if (!(value >= 32 && value <= 126) && value != '\r' && value != '\n') {
         error = "Olivia supports printable ASCII and line breaks only";
         return false;
     }
@@ -70,7 +77,9 @@ void TransmitModem::startSymbol() {
     previousTone_ = currentTone_;
     previousPhase_ = currentPhase_;
     previousActive_ = currentActive_;
-    if (toneIndex_ == kBlockSymbols) {
+    const std::size_t blockSymbols = parameters_.contestia
+        ? contestia::kBlockSymbols : kBlockSymbols;
+    if (toneIndex_ >= blockSymbols) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (finishRequested_ && characters_.empty()) {
             currentActive_ = false;
@@ -83,7 +92,12 @@ void TransmitModem::startSymbol() {
             block[i] = characters_.front();
             characters_.pop_front();
         }
-        tones_ = encodeBlock(block);
+        if (parameters_.contestia) {
+            const auto contestiaTones = contestia::encodeBlock(block);
+            std::copy(contestiaTones.begin(), contestiaTones.end(), tones_.begin());
+        } else {
+            tones_ = encodeBlock(block);
+        }
         toneIndex_ = 0;
     }
     currentTone_ = tones_[toneIndex_++];
@@ -132,7 +146,8 @@ bool TransmitModem::render(float* samples, std::size_t count) {
             }
             if (tail_) {
                 finished_ = true;
-            } else if (toneIndex_ == kBlockSymbols) {
+            } else if (toneIndex_ == (parameters_.contestia
+                                          ? contestia::kBlockSymbols : kBlockSymbols)) {
                 completedBlockCharacters_ = blockCharacters_;
             }
         }

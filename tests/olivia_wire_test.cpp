@@ -1,5 +1,7 @@
 #include "rtty/modems/olivia/wire.hpp"
+#include "rtty/modems/olivia/contestia.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -68,9 +70,44 @@ bool testInvalidInput() {
     return true;
 }
 
+bool testContestiaReferenceBlock() {
+    namespace contestia = rtty::modems::olivia::contestia;
+    // Generated independently using fldigi's Contestia encoder.
+    constexpr std::array<unsigned int, 32> reference = {
+        5, 3, 1, 7, 7, 3, 3, 4, 5, 6, 1, 7, 6, 2, 3, 6,
+        6, 5, 0, 0, 6, 5, 0, 2, 4, 5, 6, 3, 1, 0, 4, 6
+    };
+    const std::array<std::uint8_t, 3> input{'A', 'B', 'C'};
+    std::array<unsigned int, 3> strengths{};
+    if (contestia::encodeBlock(input) != reference
+            || contestia::decodeBlock(reference, strengths) != input
+            || strengths != std::array<unsigned int, 3>{32, 32, 32}) {
+        std::cerr << "Contestia differs from the reference block\n";
+        return false;
+    }
+    const auto text = contestia::encodeBlock(
+        std::array<std::uint8_t, 3>{'a', ' ', '\r'});
+    if (contestia::decodeBlock(text, strengths)
+            != std::array<std::uint8_t, 3>{'A', ' ', '\n'}) {
+        std::cerr << "Contestia alphabet conversion failed\n";
+        return false;
+    }
+    auto corrupted = reference;
+    for (std::size_t i : {0U, 7U, 14U, 21U}) {
+        corrupted[i] ^= 7U;
+    }
+    if (contestia::decodeBlock(corrupted, strengths) != input
+            || *std::min_element(strengths.begin(), strengths.end()) < 24) {
+        std::cerr << "Contestia failed to correct corrupted tones\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     return testReferenceBlock() && testEightToneBlocks() && testInvalidInput()
+        && testContestiaReferenceBlock()
         ? 0 : 1;
 }

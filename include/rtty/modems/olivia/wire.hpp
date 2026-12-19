@@ -9,13 +9,17 @@ namespace rtty::modems::olivia {
 
 struct Parameters {
     double baudRate;
+    bool contestia = false;
 };
 
 inline constexpr Parameters kOlivia8_250Parameters{31.25};
 inline constexpr Parameters kOlivia8_500Parameters{62.5};
+inline constexpr Parameters kContestia8_250Parameters{31.25, true};
 
 inline bool validParameters(Parameters parameters) {
-    return parameters.baudRate == kOlivia8_250Parameters.baudRate
+    return parameters.contestia
+        ? parameters.baudRate == kContestia8_250Parameters.baudRate
+        : parameters.baudRate == kOlivia8_250Parameters.baudRate
         || parameters.baudRate == kOlivia8_500Parameters.baudRate;
 }
 

@@ -20,6 +20,7 @@ application; RX and TX are configured independently.
 | DominoEX11 | 18-tone IFK+, approximately 10.77 baud; no FEC |
 | Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
 | Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
+| Contestia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
 
 See the mode notes below for implementation and interoperability limitations.
 
@@ -164,13 +165,15 @@ line feed. RTTY supports ASCII characters representable in ITA2 and sends
 lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, and Olivia
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
+Contestia 8/250 converts lowercase letters to uppercase and supports spaces,
+line breaks, and printable characters from `!` through `Z`; other characters
+are rejected.
 
 While stopped, Backspace edits the unsent TX buffer in every mode. During
 transmission, MFSK16/32, BPSK31/63, and DominoEX11 queue a backspace after any
-already queued text; RTTY/ITA2 and the experimental Olivia implementation do
-not support it.
+already queued text; RTTY/ITA2, Olivia, and Contestia do not support it.
 When stopped, editing already transmitted text queues a backspace for the next
-start in the supported modes; RTTY and Olivia cannot erase transmitted text.
+start in the supported modes; RTTY, Olivia, and Contestia cannot erase transmitted text.
 Backspace cannot cross a transmitted line break.
 The receiver applies supported backspaces to the current displayed line.
 
@@ -302,6 +305,16 @@ frequency; it has no AFC or clock-drift tracking and is not yet optimized for
 weak or noisy signals. Start RX before TX to avoid missing the first block.
 The block coder was checked against a public-domain Olivia 16/500 recording;
 audio interoperability for either mode with fldigi has **not** yet been verified.
+
+### Contestia
+
+Contestia 8/250 is an experimental eight-tone RX/TX mode using 31.25 baud and
+three characters per 1.024-second FEC block. Partial blocks are padded.
+The receiver shares Olivia's clean-signal acquisition limitations and has no
+AFC or clock-drift tracking. Its block coding was checked against a reference
+encoder, and RX decoded audio from a reference transmitter. A reference
+receiver recovered a TX test message but also emitted stray characters; full
+fldigi application and radio interoperability still need testing.
 
 ## Settings and saved text
 

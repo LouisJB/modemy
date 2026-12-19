@@ -1,4 +1,5 @@
 #include "rtty/modems/olivia/receive.hpp"
+#include "rtty/modems/olivia/contestia.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -146,18 +147,45 @@ void ReceiveModem::analyzeWindow() {
     }
     Candidate& candidate = candidates_[phase];
     candidate.tones[candidate.next] = bestTone;
-    candidate.next = (candidate.next + 1) % kBlockSymbols;
-    candidate.count = std::min(candidate.count + 1, kBlockSymbols);
-    if (candidate.count < kBlockSymbols) {
+    const std::size_t blockSymbols = parameters_.contestia
+        ? contestia::kBlockSymbols : kBlockSymbols;
+    candidate.next = (candidate.next + 1) % blockSymbols;
+    candidate.count = std::min(candidate.count + 1, blockSymbols);
+    if (candidate.count < blockSymbols) {
         return;
     }
-    if (lockedCandidate_ >= 0 && ++sinceBlock_ < kBlockSymbols) {
+    if (lockedCandidate_ >= 0 && ++sinceBlock_ < blockSymbols) {
         return;
     }
     acceptBlock(candidate);
 }
 
 void ReceiveModem::acceptBlock(const Candidate& candidate) {
+    if (parameters_.contestia) {
+        std::array<unsigned int, contestia::kBlockSymbols> tones{};
+        for (std::size_t i = 0; i < tones.size(); ++i) {
+            tones[i] = candidate.tones[(candidate.next + i) % tones.size()];
+        }
+        std::array<unsigned int, 3> strengths{};
+        const auto characters = contestia::decodeBlock(tones, strengths);
+        if (*std::min_element(strengths.begin(), strengths.end()) < 24) {
+            if (lockedCandidate_ >= 0) {
+                lockedCandidate_ = -1;
+                candidates_ = {};
+                synchronized_.store(false);
+            }
+            return;
+        }
+        lockedCandidate_ = static_cast<int>((sampleCount_ / hopSize_) % candidates_.size());
+        sinceBlock_ = 0;
+        synchronized_.store(true);
+        for (const auto character : characters) {
+            if (character != 0 && callback_) {
+                callback_(static_cast<char>(character));
+            }
+        }
+        return;
+    }
     std::array<unsigned int, kBlockSymbols> tones{};
     for (std::size_t i = 0; i < tones.size(); ++i) {
         tones[i] = candidate.tones[(candidate.next + i) % tones.size()];
