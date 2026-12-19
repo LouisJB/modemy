@@ -1,119 +1,42 @@
 # Project Development Status
 
-## Project Overview
+Modemy is a C++17 terminal-based receiver and transmitter for interactive
+digital communication over radio or audio. It runs on Linux and macOS, with
+separate RX and TX applications using PortAudio.
 
-A lightweight TUI / CLI based MODEM and terminal interface
-supporting digital communication modes such as RTTY, MSFK,
-radio and audio AFSK modes.
+The [README](README.md) is the authoritative reference for installation,
+controls, configuration, mode details, and interoperability limitations.
 
-Designed primarily for interactive communication, including
-over-the-air chat and terminal-based operation. Keyboard to Keyboard.
+## Current functionality
 
-## Current Status
+- RX and TX support for RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63,
+  DominoEX11, Olivia 8/250, and Olivia 8/500.
+- Audio device selection, RX level and waterfall displays, and adjustable TX
+  audio level.
+- Optional serial RTS PTT, disabled by default; CAT control is not implemented.
+- RTTY tuning aid and optional AFC, plus adjustable RX squelch based on overall
+  input level.
+- Independent RX and TX settings, saved as named properties, and RX text export.
+- Modular modem interfaces, centralized mode selection, and automated tests.
 
-### Implemented
+## Limitations and ongoing work
 
-- TUI design, layout and ANSI colour
-- RX and TX functionality
-- Audio device selection
-- Audio level monitoring (with basic RX VU meter)
-- TX audio out level control
-- Mode selection and support
-- Audio start and stop controls
-- Clear screen
-- Key controls ctrl-r receive and ctrl-t transmit for tx side
-- Modular modem support
+- Olivia modes are experimental and have not yet been audio cross-tested with
+  fldigi. They are not yet optimized for weak or noisy signals.
+- MFSK32, BPSK31/63, and DominoEX11 have application-loopback coverage but
+  still need external fldigi interoperability testing. DominoEX FEC is not
+  implemented.
+- AFC is limited to RTTY and RTTY WX. Squelch uses overall input RMS rather
+  than tuned signal level or SNR and can suppress delayed decoded text.
+- RTS PTT has worked in a user radio test, but behavior depends on the radio,
+  serial device, and driver. See the README for operating precautions.
+- Audio input is mono at 48 kHz. Windows support is not currently provided.
 
-### Working Modems
+Development priorities are stability, preserving existing functionality, and
+incremental improvements to modem performance and interoperability. See
+[AGENTS.md](AGENTS.md) for development guidelines.
 
-- RTTY
-- MSFK16
+## Build and tests
 
-Additional modem implementations are planned.
-
-### Known Limitations / Outstanding Work
-
-- TX has a PTT-enabled concept, but no actual PTT
-  hardware or software mechanism is implemented yet.
-- PTT implementation deferred for future development.
-- Additional modem modes to follow.
-
-## Design Philosophy
-
-Designed to be:
-
-- Simple and intuitive
-- Lightweight and efficient
-- Low dependency footprint
-- Modular and extensible
-- Portable where reasonably practical
-- Suitable for interactive communication sessions
-
-## Initial Design Goals
-
-1. Modular architecture.
-2. Lightweight implementation.
-3. Terminal-based TUI with ANSI colour.
-4. Intuitive operation.
-5. Minimal-fuss audio setup.
-6. Primary platform support: Linux and macOS.
-7. Windows and other platforms may follow later.
-8. Easy one-liner start, stop, build and install deps scripts.
-9. Sensible defaults to work out of the box.
-10. New modem implementations should require
-   minimal changes to existing code.
-11. Suitable for interactive chat sessions,
-   including radio communications.
-
-## Architecture / Design Decisions
-
-- C++ core implementation.
-- General terminal-based CLI/TUI interface.
-- Low external dependency footprint.
-- Separate TX and RX applications for versatility.
-- Potential combined wrapper/interface in future (TBD).
-- Modem implementations should be modular and
-  independent wherever practical.
-- Existing working modem implementations should
-  remain unaffected by new modem additions.
-- Round trip tests for modems
-
-## Development Priorities
-
-1. Stability and reliability.
-2. Preserve existing working functionality.
-3. Maintain modularity and extensibility.
-4. Keep implementation lightweight.
-5. Cross-platform compatibility.
-6. Add new modem implementations incrementally.
-
-## Development Guidelines for AI Assistants
-
-- Inspect existing code before proposing changes.
-- Understand existing architecture and interfaces.
-- Do not unnecessarily refactor working code.
-- Avoid introducing dependencies without justification.
-- Preserve existing modem functionality.
-- Keep changes focused and incremental.
-- Explain significant architectural changes before
-  implementing them.
-- Build and test after modifications.
-- Do not commit or push changes without permission.
-
-## Build and Testing
-
-To be documented:
-
-- Build system and commands.
-- Required dependencies.
-- Test procedures.
-- Known-good test samples and expected results.
-
-## Current Development Stage
-
-Initial working implementation established.
-Core TX/RX functionality and initial modem support
-operational.
-Further development and modem expansion
-in progress.
-Support for other platforms deferred, may come on request (Windows being the main remaining choice)
+Run `./build.sh` to build and `./test.sh` to build and run the test suite.
+The [README](README.md#build) lists dependencies and platform setup.
