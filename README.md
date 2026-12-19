@@ -152,7 +152,8 @@ squelch if it interferes with reception.
 - `F5`: Cycle regular RTTY baud rates (45.45, 50, 75) (while stopped)
 - `F6`: Toggle RTTY or RTTY WX reverse polarity (while stopped)
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
-- `F1` / `F9`: Decrease/increase TX output level by 5 percentage points (live, 0-100%)
+- `F1` / `F9` or Down / Up arrows: Decrease/increase TX output level by
+  5 percentage points (live, 0-100%)
 - `F10`: Quit and save settings
 - `F11`: Configure an optional serial device for RTS PTT (while stopped)
 - `F12`: Select a mode (while stopped)

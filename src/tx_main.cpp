@@ -418,7 +418,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
     const std::string controls = std::string(
-        "F1/9 Level F2 Start/Stop F3 Clear F4 Dev ")
+        "F1/9 Up/Dn Level F2 Start/Stop F3 Clear F4 Dev ")
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
         + "F7/8 Tune F12 Mode";
@@ -650,8 +650,10 @@ int main(int argc, char** argv) {
                     }
                 }
             }
-        } else if (key == KEY_F(1) || key == KEY_F(9)) {
-            const float adjustment = key == KEY_F(9) ? 0.05F : -0.05F;
+        } else if (key == KEY_F(1) || key == KEY_F(9)
+                   || key == KEY_UP || key == KEY_DOWN) {
+            const float adjustment = key == KEY_F(9) || key == KEY_UP
+                ? 0.05F : -0.05F;
             const float candidate = std::clamp(
                 playback.outputLevel() + adjustment, 0.0F, 1.0F);
             if (playback.setOutputLevel(candidate)) {
