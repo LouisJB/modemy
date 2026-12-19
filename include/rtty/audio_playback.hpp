@@ -26,6 +26,7 @@ public:
     bool requested() const;
     bool active() const;
     bool finishing() const;
+    bool underflowed() const;
     bool pttKeyed() const;
     bool pttFault() const;
     std::uint64_t writtenCharacters() const;
@@ -44,6 +45,7 @@ private:
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
     std::atomic<bool> finishing_{false};
+    std::atomic<bool> underflowed_{false};
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> pttKeyed_{false};
     std::atomic<bool> pttFault_{false};

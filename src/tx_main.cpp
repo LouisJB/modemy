@@ -430,13 +430,15 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
     const std::string status = !playbackError.empty() ? playbackError
-        : (playback.finishing()
-            ? "Finishing queued text; TX audio will close"
-            : (active
-                ? "Audio output open - transmitting; typed text is sent live"
-                : message));
+        : (playback.underflowed()
+            ? "Audio underrun: TX continued; text may be corrupted"
+            : (playback.finishing()
+                ? "Finishing queued text; TX audio will close"
+                : (active
+                    ? "Audio output open - transmitting; typed text is sent live"
+                    : message)));
     const short statusPair = !playbackError.empty() ? kPairError
-        : (playback.finishing() ? kPairWarning
+        : (playback.underflowed() || playback.finishing() ? kPairWarning
             : (active ? kPairActive : kPairWarning));
     attron(style(statusPair));
     mvaddnstr(rows - 1, 2, status.c_str(), std::max(0, columns - 4));

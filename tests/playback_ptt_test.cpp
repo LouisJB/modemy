@@ -26,6 +26,8 @@ std::vector<Event> events;
 bool failOpen = false;
 bool failStart = false;
 bool failWrite = false;
+int underflowWriteNumber = 0;
+int writeCount = 0;
 bool failStop = false;
 bool failClose = false;
 
@@ -43,6 +45,8 @@ void resetEvents() {
     failOpen = false;
     failStart = false;
     failWrite = false;
+    underflowWriteNumber = 0;
+    writeCount = 0;
     failStop = false;
     failClose = false;
 }
@@ -104,6 +108,7 @@ public:
 class FakeModem : public rtty::TransmitModem {
 public:
     bool recordCancel = false;
+    int rendersRemaining = 1;
     bool enqueueCharacter(char, std::string&) override { return true; }
     void finishAfterQueue() override {}
     void requestStop() override {
@@ -114,7 +119,7 @@ public:
     bool render(float* samples, std::size_t count) override {
         record("render");
         std::fill(samples, samples + count, 0.0F);
-        return true;
+        return --rendersRemaining == 0;
     }
 };
 
@@ -158,6 +163,58 @@ bool testWithoutPtt() {
     return waitDone(playback) && playback.error().empty()
         && checkEvents({"open", "start", "render", "write", "stop", "close"},
                        "Audio without PTT");
+}
+
+bool testOutputUnderflow(int writeNumber) {
+    resetEvents();
+    underflowWriteNumber = writeNumber;
+    FakePtt ptt;
+    FakeModem modem;
+    FakeModem retry;
+    modem.rendersRemaining = 3;
+    rtty::AudioPlayback playback(48000);
+    playback.start(0, modem, &ptt);
+    if (!waitDone(playback) || !playback.underflowed() || !playback.error().empty()
+            || playback.pttKeyed()
+            || !checkEvents({"open", "key", "start", "render", "write",
+                             "render", "write", "render", "write", "stop",
+                             "close", "unkey"},
+                            "Output underflow")) {
+        std::cerr << "Output underflow did not continue with a warning\n";
+        return false;
+    }
+    playback.stop();
+    if (!playback.underflowed()) {
+        std::cerr << "Output underflow warning did not persist after stopping\n";
+        return false;
+    }
+    resetEvents();
+    playback.start(0, retry);
+    if (!waitDone(playback) || playback.underflowed() || !playback.error().empty()) {
+        std::cerr << "Output underflow warning was not reset on restart\n";
+        return false;
+    }
+    return true;
+}
+
+bool testFailureAfterUnderflow() {
+    resetEvents();
+    underflowWriteNumber = 1;
+    failWrite = true;
+    FakePtt ptt;
+    FakeModem modem;
+    modem.rendersRemaining = 2;
+    rtty::AudioPlayback playback(48000);
+    playback.start(0, modem, &ptt);
+    if (!waitDone(playback) || !playback.underflowed() || playback.pttKeyed()
+            || playback.error().find("Audio playback failed") == std::string::npos
+            || !checkEvents({"open", "key", "start", "render", "write",
+                             "render", "write", "stop", "close", "unkey"},
+                            "Failure after underflow")) {
+        std::cerr << "Fatal error after underflow did not stop playback\n";
+        return false;
+    }
+    return true;
 }
 
 bool testFailurePaths() {
@@ -305,6 +362,9 @@ PaError Pa_StartStream(PaStream*) {
 }
 PaError Pa_WriteStream(PaStream*, const void*, unsigned long) {
     record("write");
+    if (++writeCount == underflowWriteNumber) {
+        return paOutputUnderflowed;
+    }
     return failWrite ? paInternalError : paNoError;
 }
 PaError Pa_StopStream(PaStream*) {
@@ -325,7 +385,8 @@ const char* Pa_GetErrorText(PaError) {
 }
 
 int main() {
-    return testWithoutPtt() && testNormal() && testFailurePaths()
-        && testCancelAndReleaseFailure()
+    return testWithoutPtt() && testNormal() && testOutputUnderflow(1)
+        && testOutputUnderflow(2) && testFailureAfterUnderflow()
+        && testFailurePaths() && testCancelAndReleaseFailure()
         ? 0 : 1;
 }

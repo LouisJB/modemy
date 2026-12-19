@@ -92,6 +92,9 @@ configured with `F11`; otherwise TX sends audio only.
 In the TX text view, bright green indicates text whose audio has been written
 to the output device; dim text has not yet reached it. Audio buffering can
 delay playback, and this indicator does not confirm reception by another station.
+If the output stream underruns, TX continues and displays a warning until the
+next transmission. The interruption can corrupt transmitted text; repeat it
+if needed.
 An interrupted character or buffered audio can cause repetition or omission
 around the restart boundary, especially in interleaved modes.
 The top-right TX timer shows elapsed seconds while transmitting, then holds the

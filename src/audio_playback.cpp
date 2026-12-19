@@ -31,6 +31,7 @@ void AudioPlayback::start(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
     modem_ = &modem;
     writtenCharacters_.store(0);
     finishing_.store(false);
+    underflowed_.store(false);
     stopRequested_.store(false);
     requested_.store(true);
     thread_ = std::thread(&AudioPlayback::run, this, deviceIndex,
@@ -71,6 +72,10 @@ bool AudioPlayback::active() const {
 
 bool AudioPlayback::finishing() const {
     return finishing_.load();
+}
+
+bool AudioPlayback::underflowed() const {
+    return underflowed_.load();
 }
 
 bool AudioPlayback::pttKeyed() const {
@@ -189,7 +194,9 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
                              targetOutputLevel);
             currentOutputLevel = targetOutputLevel;
             error = Pa_WriteStream(stream, buffer.data(), framesPerBuffer);
-            if (error != paNoError) {
+            if (error == paOutputUnderflowed) {
+                underflowed_.store(true);
+            } else if (error != paNoError) {
                 appendError(std::string("Audio playback failed: ") +
                             Pa_GetErrorText(error));
                 break;
