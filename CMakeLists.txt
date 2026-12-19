@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rtty-rx VERSION 0.1.0 LANGUAGES CXX)
+project(modemy VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -56,28 +56,28 @@ add_library(app_settings src/settings.cpp)
 target_include_directories(app_settings PUBLIC include)
 target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
 
-add_executable(rtty-rx
+add_executable(modemy-rx
     src/audio_capture.cpp
     src/audio_spectrum.cpp
     src/main.cpp
 )
-target_include_directories(rtty-rx PRIVATE ${CURSES_INCLUDE_DIRS})
-target_compile_options(rtty-rx PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(rtty-rx PRIVATE
+target_include_directories(modemy-rx PRIVATE ${CURSES_INCLUDE_DIRS})
+target_compile_options(modemy-rx PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(modemy-rx PRIVATE
     modem_catalog
     app_settings
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
 
-add_executable(rtty-tx
+add_executable(modemy-tx
     src/audio_playback.cpp
     src/ptt.cpp
     src/tx_main.cpp
 )
-target_include_directories(rtty-tx PRIVATE ${CURSES_INCLUDE_DIRS})
-target_compile_options(rtty-tx PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(rtty-tx PRIVATE
+target_include_directories(modemy-tx PRIVATE ${CURSES_INCLUDE_DIRS})
+target_compile_options(modemy-tx PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(modemy-tx PRIVATE
     modem_catalog
     app_settings
     PkgConfig::PORTAUDIO

@@ -184,7 +184,7 @@ catalog; modem implementations and mode-specific coding live under
 Set the initial TX level from the command line if desired:
 
 ```sh
-./build/rtty-tx --output-level 25
+./build/modemy-tx --output-level 25
 ```
 
 ### Serial RTS PTT
@@ -364,8 +364,8 @@ level, or device settings for that run; the resulting settings are saved on
 exit. Use `--normal` to override a saved reverse polarity:
 
 ```sh
-./build/rtty-rx --list-devices
-./build/rtty-rx --device 2 --baud 50 --center 2210 --shift 170 --reverse
+./build/modemy-rx --list-devices
+./build/modemy-rx --device 2 --baud 50 --center 2210 --shift 170 --reverse
 ```
 
 `--device` uses the index printed by `--list-devices`. The application also
@@ -375,8 +375,8 @@ available and derives the center frequency from the mark tone and shift.
 The transmitter has corresponding output-device and modulation options:
 
 ```sh
-./build/rtty-tx --list-devices
-./build/rtty-tx --device 2 --baud 50 --center 2210 --shift 170 --reverse
+./build/modemy-tx --list-devices
+./build/modemy-tx --device 2 --baud 50 --center 2210 --shift 170 --reverse
 ```
 
 ## Limitations
