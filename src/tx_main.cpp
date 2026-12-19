@@ -1,6 +1,7 @@
 #include "rtty/audio_playback.hpp"
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modem_menu.hpp"
+#include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
 #include "rtty/transmit_buffer.hpp"
 #include "rtty/transmit_timer.hpp"
@@ -17,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -425,7 +427,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              "Ctrl+T Start Ctrl+R Finish F10 Quit F11 PTT",
+              "Ctrl+T Start Ctrl+R Finish F10 Quit F11 PTT Left/Right Tune",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
@@ -582,6 +584,19 @@ int main(int argc, char** argv) {
     cbreak();
     noecho();
     keypad(stdscr, TRUE);
+    bool tuningKeysAvailable = rtty::tui::defineModifiedTuningKeys();
+    const std::array<std::pair<const char*, int>, 4> normalArrows = {{
+        {"\033[D", KEY_LEFT}, {"\033[C", KEY_RIGHT},
+        {"\033[B", KEY_DOWN}, {"\033[A", KEY_UP}
+    }};
+    for (const auto& binding : normalArrows) {
+        if (define_key(binding.first, binding.second) == ERR) {
+            tuningKeysAvailable = false;
+        }
+    }
+    if (!tuningKeysAvailable) {
+        message = "Some arrow keys are unavailable in this terminal";
+    }
     timeout(100);
     const bool colorsEnabled = initializeColors();
     curs_set(0);
@@ -625,6 +640,7 @@ int main(int argc, char** argv) {
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());
+        const int tuningStep = rtty::tui::tuningStep(key);
         if (key == KEY_F(10)) {
             quit = true;
         } else if (key == KEY_F(12)) {
@@ -750,12 +766,11 @@ int main(int argc, char** argv) {
                 message = reversePolarity
                     ? "Reverse polarity enabled" : "Reverse polarity disabled";
             }
-        } else if (key == KEY_F(7) || key == KEY_F(8)) {
+        } else if (tuningStep != 0) {
             if (playback.requested() || playback.active()) {
                 message = "Stop transmission before tuning";
             } else {
-                const double direction = key == KEY_F(8) ? 1.0 : -1.0;
-                const double candidate = centerFrequency + direction * 10.0;
+                const double candidate = centerFrequency + tuningStep;
                 const double halfSpan =
                     rtty::modemHalfSpan(modem, options.shift);
                 const double lowerTone = candidate - halfSpan;

@@ -169,7 +169,10 @@ squelch if it interferes with reception.
 - `F4`: Select an audio output device (while stopped)
 - `F5`: Cycle regular RTTY baud rates (45.45, 50, 75) (while stopped)
 - `F6`: Toggle RTTY or RTTY WX reverse polarity (while stopped)
-- `F7` / `F8`: Decrease/increase audio center by 10 Hz (while stopped)
+- `F7` / `F8` or Left / Right arrows: Decrease/increase audio center by 10 Hz
+  (while stopped)
+- Shift + Left / Right: Decrease/increase audio center by 1 Hz (while stopped)
+- Ctrl + Left / Right: Decrease/increase audio center by 100 Hz (while stopped)
 - `F1` / `F9` or Down / Up arrows: Decrease/increase TX output level by
   5 percentage points (live, 0-100%)
 - `F10`: Quit and save settings

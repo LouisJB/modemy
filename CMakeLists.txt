@@ -180,3 +180,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME rx_startup_test COMMAND rx_startup_test $<TARGET_FILE:rx_startup_fixture>)
 set_tests_properties(rx_startup_test PROPERTIES TIMEOUT 30)
+
+add_executable(tx_tuning_fixture
+    src/audio_playback.cpp
+    src/ptt.cpp
+    src/tx_main.cpp
+    tests/rx_startup_fake_audio.cpp
+)
+target_include_directories(tx_tuning_fixture PRIVATE
+    ${CURSES_INCLUDE_DIRS} ${PORTAUDIO_INCLUDE_DIRS}
+)
+target_compile_options(tx_tuning_fixture PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(tx_tuning_fixture PRIVATE
+    modem_catalog app_settings Threads::Threads ${CURSES_LIBRARIES}
+)
+add_test(NAME tx_tuning_test
+    COMMAND rx_startup_test --tx-tuning $<TARGET_FILE:tx_tuning_fixture>)
+set_tests_properties(tx_tuning_test PROPERTIES TIMEOUT 30)

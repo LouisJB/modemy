@@ -14,12 +14,14 @@ extern "C" {
 PaError Pa_Initialize() { return paNoError; }
 PaError Pa_Terminate() { return paNoError; }
 PaDeviceIndex Pa_GetDeviceCount() { return 3; }
+PaDeviceIndex Pa_GetDefaultOutputDevice() { return 0; }
 
 const PaDeviceInfo* Pa_GetDeviceInfo(PaDeviceIndex device) {
     static const std::array<PaDeviceInfo, 3> devices = [] {
         std::array<PaDeviceInfo, 3> result{};
         result[0].name = "Output only";
         result[0].maxInputChannels = std::getenv("MODEMY_TEST_INPUT_ZERO") ? 1 : 0;
+        result[0].maxOutputChannels = 1;
         result[1].name = "Input A";
         result[1].maxInputChannels = 1;
         result[2].name = "Input B";
@@ -52,7 +54,13 @@ PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters*,
 
 PaError Pa_StartStream(PaStream*) { return paNoError; }
 PaError Pa_StopStream(PaStream*) { return paNoError; }
+PaError Pa_AbortStream(PaStream*) { return paNoError; }
 PaError Pa_CloseStream(PaStream*) { return paNoError; }
+
+PaError Pa_WriteStream(PaStream*, const void*, unsigned long) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return paNoError;
+}
 
 PaError Pa_ReadStream(PaStream*, void* buffer, unsigned long frames) {
     auto* samples = static_cast<float*>(buffer);

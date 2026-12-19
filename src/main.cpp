@@ -891,18 +891,7 @@ int main(int argc, char** argv) {
     const bool colorsEnabled = initializeColors();
     const auto waterfallPalette = initializeWaterfallPalette(colorsEnabled);
     keypad(stdscr, TRUE);
-    const std::array<std::pair<const char*, int>, 4> modifiedArrows = {{
-        {"\033[1;2D", KEY_SLEFT}, {"\033[1;2C", KEY_SRIGHT},
-        {"\033[1;5D", rtty::tui::kControlLeft},
-        {"\033[1;5C", rtty::tui::kControlRight}
-    }};
-    bool modifiedArrowsAvailable = true;
-    for (const auto& binding : modifiedArrows) {
-        if (define_key(binding.first, binding.second) == ERR) {
-            modifiedArrowsAvailable = false;
-        }
-    }
-    if (!modifiedArrowsAvailable) {
+    if (!rtty::tui::defineModifiedTuningKeys()) {
         shared.message = "Some modified arrow keys are unavailable in this terminal";
     }
     curs_set(0);

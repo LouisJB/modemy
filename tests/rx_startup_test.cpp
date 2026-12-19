@@ -413,6 +413,81 @@ bool testPskAfc(const char* executable, const std::filesystem::path& home,
         && disabled.find("afc_enabled=0\n") != std::string::npos;
 }
 
+bool testTxTuning(const char* executable, const std::filesystem::path& directory) {
+    struct KeyCase {
+        const char* name;
+        const char* key;
+        double initialCenter;
+        double expectedCenter;
+        double expectedVolume;
+        bool transmitting;
+    };
+    const KeyCase cases[] = {
+        {"left-application", "\033OD", 2210, 2200, 35, false},
+        {"right-application", "\033OC", 2210, 2220, 35, false},
+        {"left-normal", "\033[D", 2210, 2200, 35, false},
+        {"right-normal", "\033[C", 2210, 2220, 35, false},
+        {"f7", "\033[18~", 2210, 2200, 35, false},
+        {"f8", "\033[19~", 2210, 2220, 35, false},
+        {"shift-left", "\033[1;2D", 2210, 2209, 35, false},
+        {"shift-right", "\033[1;2C", 2210, 2211, 35, false},
+        {"ctrl-left", "\033[1;5D", 2210, 2110, 35, false},
+        {"ctrl-right", "\033[1;5C", 2210, 2310, 35, false},
+        {"lower-limit", "\033OD", 90, 90, 35, false},
+        {"upper-limit", "\033OC", 23910, 23910, 35, false},
+        {"up-volume", "\033[A", 2210, 2210, 40, false},
+        {"down-volume", "\033[B", 2210, 2210, 30, false},
+        {"up-volume-application", "\033OA", 2210, 2210, 40, false},
+        {"down-volume-application", "\033OB", 2210, 2210, 30, false},
+        {"active-right", "\033OC", 2210, 2210, 35, true},
+        {"active-f7", "\033[18~", 2210, 2210, 35, true},
+        {"active-up-volume", "\033[A", 2210, 2210, 40, true}
+    };
+    for (const auto& test : cases) {
+        const auto home = directory / test.name;
+        std::filesystem::create_directories(home / ".modemy");
+        {
+            std::ofstream config(home / ".modemy" / "tx.conf");
+            config << "modemy 6\ndevice_index=0\ndevice_label=\"Output only (Fake Audio)\"\n"
+                      "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency="
+                   << test.initialCenter
+                   << "\nshift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                      "afc_enabled=0\nptt_port=\"\"\nsquelch_enabled=0\n"
+                      "squelch_threshold_dbfs=-40\n";
+        }
+        Receiver tx(executable, home, true);
+        if (!tx.waitFor("F10 Quit")) {
+            std::cerr << test.name << ": TX did not start\n";
+            return false;
+        }
+        if (test.transmitting
+                && (!tx.send("\033OQ") || !tx.waitFor("transmitting; typed text"))) {
+            std::cerr << test.name << ": TX did not enter transmission\n";
+            return false;
+        }
+        if (!tx.send(test.key)
+                || (test.transmitting && !tx.send("\033OQ"))
+                || !tx.send("\033[21~") || !tx.exitsWith(0)) {
+            std::cerr << test.name << ": TX did not process keys and exit\n";
+            return false;
+        }
+        const std::string settings = readFile(home / ".modemy" / "tx.conf");
+        const std::string centerKey = "center_frequency=";
+        const std::string volumeKey = "output_level_percent=";
+        const auto centerPosition = settings.find(centerKey);
+        const auto volumePosition = settings.find(volumeKey);
+        if (centerPosition == std::string::npos || volumePosition == std::string::npos
+                || std::abs(std::stod(settings.substr(centerPosition + centerKey.size()))
+                            - test.expectedCenter) > 0.001
+                || std::abs(std::stod(settings.substr(volumePosition + volumeKey.size()))
+                            - test.expectedVolume) > 0.01) {
+            std::cerr << test.name << ": incorrect saved TX settings\n";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool testWaterfallTerminals(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home / "color");
     Receiver color(executable, home / "color", true, false, true, true, "xterm-256color");
@@ -430,8 +505,9 @@ bool testWaterfallTerminals(const char* executable, const std::filesystem::path&
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "Expected receiver fixture path\n";
+    const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
+    if (argc != 2 && !testTx) {
+        std::cerr << "Expected receiver fixture path or --tx-tuning and TX fixture path\n";
         return 1;
     }
     std::string pattern = (std::filesystem::temp_directory_path()
@@ -441,7 +517,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     const std::filesystem::path directory(pattern);
-    const bool success = testPicker(argv[1], directory / "picker")
+    const bool success = testTx ? testTxTuning(argv[2], directory / "tx")
+        : testPicker(argv[1], directory / "picker")
         && testCancel(argv[1], directory / "cancel")
         && testExistingDefault(argv[1], directory / "default")
         && testInvalidExplicitDevice(argv[1], directory / "invalid")
