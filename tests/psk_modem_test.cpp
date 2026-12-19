@@ -97,7 +97,10 @@ std::vector<unsigned int> encodeBits(const std::string& text) {
 
 std::vector<float> makePskSignal(const std::string& text, double centerFrequency,
                                  double nominalBaudRate,
-                                 double clockScale = 1.0) {
+                                 double clockScale = 1.0,
+                                 double driftHzPerSecond = 0.0,
+                                 double jumpAfterSeconds = 0.0,
+                                 double jumpHz = 0.0) {
     const std::vector<unsigned int> bits = encodeBits(text);
     const double baudRate = nominalBaudRate / clockScale;
     const double symbolLength = kSampleRate / baudRate;
@@ -119,8 +122,10 @@ std::vector<float> makePskSignal(const std::string& text, double centerFrequency
             const double level = shapeA * previousLevel
                 + (1.0 - shapeA) * targetLevel;
             samples.push_back(static_cast<float>(level * std::cos(phase)));
-            phase += 2.0 * 3.14159265358979323846 * centerFrequency
-                / kSampleRate;
+            const double time = (samples.size() - 1379) / kSampleRate;
+            const double frequency = centerFrequency + driftHzPerSecond * time
+                + (time >= jumpAfterSeconds ? jumpHz : 0.0);
+            phase += 2.0 * 3.14159265358979323846 * frequency / kSampleRate;
             if (phase >= 2.0 * 3.14159265358979323846) {
                 phase -= 2.0 * 3.14159265358979323846;
             }
@@ -151,6 +156,217 @@ bool testReceiveSignal(const rtty::ModemDescriptor& modem,
     if (decoded != expected) {
         std::cerr << modem.name << " receive expected \"" << expected
                   << "\", got \"" << decoded << "\"\n";
+        return false;
+    }
+    return true;
+}
+
+bool testAfcReceive(const rtty::ModemDescriptor& modem, double offset,
+                    bool noisy = false, double clockScale = 1.0) {
+    rtty::modems::psk::ReceiveModem receiver(
+        kSampleRate, kCenterFrequency, modem.fixedBaudRate);
+    receiver.setAfcEnabled(true);
+    std::string decoded;
+    receiver.setTextCallback([&](char character) { decoded.push_back(character); });
+    const std::string expected = "AFC TEST PSK 123. "
+        "Tracking a signal above or below the tuned frequency. ";
+    auto signal = makePskSignal(
+        expected, kCenterFrequency + offset, modem.fixedBaudRate, clockScale);
+    if (noisy) {
+        std::uint32_t random = 17;
+        for (auto& sample : signal) {
+            random = random * 1664525U + 1013904223U;
+            sample = 0.5F * sample + static_cast<float>(
+                (static_cast<double>(random) / 4294967295.0 - 0.5) * 0.25);
+        }
+    }
+    bool sawTracking = false;
+    double firstTracking = -1.0;
+    double firstSync = -1.0;
+    for (std::size_t position = 0; position < signal.size(); position += 257) {
+        receiver.process(signal.data() + position,
+                         std::min<std::size_t>(257, signal.size() - position));
+        if (receiver.afcStatus().tracking && !sawTracking) {
+            firstTracking = position / kSampleRate;
+            sawTracking = true;
+        }
+        if (receiver.synchronized() && firstSync < 0.0) {
+            firstSync = position / kSampleRate;
+        }
+    }
+    const auto status = receiver.afcStatus();
+    if (decoded != expected || !sawTracking
+            || std::abs(status.correctionHz - offset) > 3.0
+            || std::abs(receiver.effectiveCenterFrequency()
+                        - (kCenterFrequency + offset)) > 3.0) {
+        std::cerr << modem.name << " AFC offset " << offset
+                  << ": correction " << status.correctionHz
+                  << ", error " << status.frequencyOffsetHz
+                  << ", tracking " << status.tracking
+                  << ", first tracking " << firstTracking
+                  << ", first sync " << firstSync
+                  << ", decoded \"" << decoded << "\"\n";
+        return false;
+    }
+    std::vector<float> noise(static_cast<std::size_t>(kSampleRate * 2.0));
+    std::uint32_t random = 53;
+    for (auto& sample : noise) {
+        random = random * 1664525U + 1013904223U;
+        sample = static_cast<float>((static_cast<double>(random) / 4294967295.0
+                                     - 0.5) * 0.3);
+    }
+    receiver.process(noise.data(), noise.size());
+    const auto noiseStatus = receiver.afcStatus();
+    if (std::abs(noiseStatus.correctionHz - status.correctionHz) > 1.0) {
+        std::cerr << modem.name << " AFC moved on noise after a signal\n";
+        return false;
+    }
+    const std::vector<float> silence(static_cast<std::size_t>(kSampleRate), 0.0F);
+    receiver.process(silence.data(), silence.size());
+    const auto held = receiver.afcStatus();
+    if (held.tracking || std::abs(held.correctionHz - noiseStatus.correctionHz) > 1.0) {
+        std::cerr << modem.name << " AFC did not hold after signal loss\n";
+        return false;
+    }
+    const double center = receiver.effectiveCenterFrequency();
+    receiver.setAfcEnabled(false);
+    if (std::abs(receiver.effectiveCenterFrequency() - center) > 1.0e-6
+            || receiver.afcStatus().correctionHz != 0.0) {
+        std::cerr << modem.name << " AFC did not retain center when disabled\n";
+        return false;
+    }
+    return true;
+}
+
+bool testAfcToggleAndDrift(const rtty::ModemDescriptor& modem) {
+    rtty::modems::psk::ReceiveModem receiver(
+        kSampleRate, kCenterFrequency, modem.fixedBaudRate);
+    receiver.setAfcEnabled(true);
+    std::string decoded;
+    receiver.setTextCallback([&](char character) { decoded.push_back(character); });
+    const std::string expected = "AFC toggle and steady drift during an ongoing PSK transmission. ";
+    const auto signal = makePskSignal(
+        expected, kCenterFrequency + 10.0, modem.fixedBaudRate, 1.0, 0.5);
+    bool disabled = false;
+    bool reenabled = false;
+    for (std::size_t position = 0; position < signal.size(); position += 257) {
+        receiver.process(signal.data() + position,
+                         std::min<std::size_t>(257, signal.size() - position));
+        if (!disabled && decoded.size() >= 5) {
+            const double center = receiver.effectiveCenterFrequency();
+            if (std::abs(center - kCenterFrequency) < 5.0) {
+                std::cerr << modem.name << " AFC had not acquired before toggling\n";
+                return false;
+            }
+            receiver.setAfcEnabled(false);
+            if (std::abs(receiver.effectiveCenterFrequency() - center) > 1.0e-6) {
+                std::cerr << modem.name << " changed frequency when AFC was disabled\n";
+                return false;
+            }
+            disabled = true;
+        } else if (disabled && !reenabled && decoded.size() >= 10) {
+            receiver.setAfcEnabled(true);
+            reenabled = true;
+        }
+    }
+    const double finalOffset = 10.0 + 0.5 * (signal.size() - 1379) / kSampleRate;
+    const double error = receiver.effectiveCenterFrequency() - kCenterFrequency - finalOffset;
+    if (!disabled || !reenabled || decoded != expected || std::abs(error) > 3.0) {
+        std::cerr << modem.name << " AFC toggle/drift error " << error
+                  << ", decoded \"" << decoded << "\"\n";
+        return false;
+    }
+    return true;
+}
+
+bool testAfcLimit(const rtty::ModemDescriptor& modem, double direction) {
+    rtty::modems::psk::ReceiveModem receiver(
+        kSampleRate, kCenterFrequency, modem.fixedBaudRate);
+    receiver.setAfcEnabled(true);
+    const std::string text =
+        "A long transmission with enough phase changes for frequency tracking. "
+        "The carrier drifts gradually while the modem remains within its limit. "
+        "The correction must stop at the edge rather than chasing indefinitely.";
+    const auto reference = makePskSignal(text, kCenterFrequency, modem.fixedBaudRate);
+    const double duration = (reference.size() - 1379) / kSampleRate;
+    const auto signal = makePskSignal(text, kCenterFrequency,
+                                      modem.fixedBaudRate, 1.0, direction * 55.0 / duration);
+    bool sawLimit = false;
+    double maxCorrection = 0.0;
+    for (std::size_t position = 0; position < signal.size(); position += 512) {
+        receiver.process(signal.data() + position,
+                         std::min<std::size_t>(512, signal.size() - position));
+        const auto status = receiver.afcStatus();
+        sawLimit = sawLimit || status.limited;
+        maxCorrection = std::max(maxCorrection, std::abs(status.correctionHz));
+    }
+    if (!sawLimit || maxCorrection < 39.9 || maxCorrection > 40.001) {
+        std::cerr << modem.name << " AFC did not respect its "
+                  << direction * 40.0 << " Hz correction limit: " << maxCorrection << '\n';
+        return false;
+    }
+    return true;
+}
+
+bool testAfcRejectsAliasedOffset(const rtty::ModemDescriptor& modem, double offset) {
+    rtty::modems::psk::ReceiveModem receiver(
+        kSampleRate, kCenterFrequency, modem.fixedBaudRate);
+    receiver.setAfcEnabled(true);
+    const std::string text =
+        "Frequency jumps outside the tracking range must not appear as an offset "
+        "on the other side of the tuned frequency. Repeat this signal to observe it.";
+    const auto signal = makePskSignal(text, kCenterFrequency, modem.fixedBaudRate,
+                                      1.0, 0.0, 3.0, offset);
+    double maxCorrection = 0.0;
+    for (std::size_t position = 0; position < signal.size(); position += 512) {
+        receiver.process(signal.data() + position,
+                         std::min<std::size_t>(512, signal.size() - position));
+        if (position / kSampleRate >= 4.0) {
+            maxCorrection = std::max(maxCorrection,
+                                     std::abs(receiver.afcStatus().correctionHz));
+        }
+    }
+    if (maxCorrection > 5.0) {
+        std::cerr << modem.name << " followed aliased offset " << offset
+                  << " Hz: correction " << maxCorrection << '\n';
+        return false;
+    }
+    return true;
+}
+
+bool testAfcNoiseAndRetune(const rtty::ModemDescriptor& modem) {
+    rtty::modems::psk::ReceiveModem receiver(
+        kSampleRate, kCenterFrequency, modem.fixedBaudRate);
+    receiver.setAfcEnabled(true);
+    std::vector<float> samples(static_cast<std::size_t>(kSampleRate * 2.0));
+    std::uint32_t random = 1;
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        random = random * 1664525U + 1013904223U;
+        samples[i] = static_cast<float>((static_cast<double>(random)
+                                        / 4294967295.0 - 0.5) * 0.4);
+    }
+    receiver.process(samples.data(), samples.size());
+    auto status = receiver.afcStatus();
+    if (status.tracking || status.correctionHz != 0.0) {
+        std::cerr << modem.name << " AFC followed noise\n";
+        return false;
+    }
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        samples[i] = static_cast<float>(std::cos(
+            2.0 * 3.14159265358979323846 * (kCenterFrequency + 20.0) * i / kSampleRate));
+    }
+    receiver.process(samples.data(), samples.size());
+    status = receiver.afcStatus();
+    if (status.tracking || status.correctionHz != 0.0) {
+        std::cerr << modem.name << " AFC followed an unverified carrier: "
+                  << status.correctionHz << ", tracking " << status.tracking
+                  << ", synchronized " << receiver.synchronized() << '\n';
+        return false;
+    }
+    receiver.setCenterFrequency(kCenterFrequency + 30.0);
+    if (receiver.afcStatus().correctionHz != 0.0
+            || receiver.effectiveCenterFrequency() != kCenterFrequency + 30.0) {
+        std::cerr << modem.name << " manual retuning did not reset AFC\n";
         return false;
     }
     return true;
@@ -305,6 +521,22 @@ int main() {
                 || !testReceiveSignal(*modem, longText, kClockScale)
                 || !testReceiveSignal(*modem, longText, 1.005, 5.0)
                 || !testReceiveSignal(*modem, longText, 0.995, -5.0)
+                || !testAfcReceive(*modem, 20.0)
+                || !testAfcReceive(*modem, -20.0)
+                || !testAfcReceive(*modem, 30.0)
+                || !testAfcReceive(*modem, -30.0)
+                || !testAfcReceive(*modem, 20.0, true)
+                || !testAfcReceive(*modem, -20.0, true)
+                || !testAfcReceive(*modem, 30.0, true)
+                || !testAfcReceive(*modem, -30.0, true)
+                || !testAfcReceive(*modem, 20.0, true, 1.005)
+                || !testAfcReceive(*modem, -20.0, true, 0.995)
+                || !testAfcToggleAndDrift(*modem)
+                || !testAfcLimit(*modem, 1.0)
+                || !testAfcLimit(*modem, -1.0)
+                || !testAfcRejectsAliasedOffset(*modem, 90.0)
+                || !testAfcRejectsAliasedOffset(*modem, -90.0)
+                || !testAfcNoiseAndRetune(*modem)
                 || (name == "BPSK63" && !testBpsk63TransmitWaveform(*modem))) {
             return 1;
         }

@@ -4,11 +4,21 @@
 #include "rtty/modems/psk/wire.hpp"
 
 #include <atomic>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace rtty::modems::psk {
+
+struct AfcStatus {
+    bool tracking = false;
+    bool limited = false;
+    double correctionHz = 0.0;
+    double frequencyOffsetHz = 0.0;
+};
 
 class ReceiveModem : public ::rtty::ReceiveModem {
 public:
@@ -18,6 +28,9 @@ public:
     void process(const float* samples, std::size_t count) override;
     void reset() override;
     void setCenterFrequency(double centerFrequency) override;
+    void setAfcEnabled(bool enabled);
+    double effectiveCenterFrequency() const;
+    AfcStatus afcStatus() const;
     void setTextCallback(TextCallback callback) override;
     bool synchronized() const;
 
@@ -27,11 +40,33 @@ private:
     void finishSymbolWindow();
     void decodeBit(unsigned int bit);
     void resetSignalState();
+    void resetAfcEstimator();
+    void processAfc(std::uint64_t sampleIndex);
 
     double sampleRate_;
     double baudRate_;
-    std::atomic<double> centerFrequency_;
+    mutable std::mutex tuningMutex_;
+    double centerFrequency_;
+    bool afcEnabled_ = false;
+    AfcStatus afcStatus_;
+    std::uint64_t tuningRevision_ = 0;
+    std::uint64_t activeTuningRevision_ = 0;
+    std::uint64_t afcRevision_ = 0;
+    std::uint64_t activeAfcRevision_ = 0;
     double activeCenterFrequency_;
+    double activeCorrectionHz_ = 0.0;
+    bool activeAfcEnabled_ = false;
+    std::vector<std::complex<double>> afcDelay_;
+    std::size_t afcDelayPosition_ = 0;
+    std::size_t afcDelaySamples_ = 0;
+    std::complex<double> afcCorrelation_{};
+    std::complex<double> afcShortCorrelation_{};
+    double afcWeight_ = 0.0;
+    std::size_t afcMeasurements_ = 0;
+    std::size_t afcReversals_ = 0;
+    std::uint64_t lastAfcReversal_ = 0;
+    std::uint64_t lastAfcReliable_ = 0;
+    bool haveAfcReliable_ = false;
     double mixerPhase_ = 0.0;
     double lowPassI_ = 0.0;
     double lowPassQ_ = 0.0;

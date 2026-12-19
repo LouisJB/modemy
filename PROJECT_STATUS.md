@@ -14,8 +14,7 @@ controls, configuration, mode details, and interoperability limitations.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
 - Optional serial RTS PTT, disabled by default; CAT control is not implemented.
-- RTTY tuning aid and optional AFC, plus adjustable RX squelch based on overall
-  input level.
+- RTTY tuning aid and optional AFC for RTTY and PSK, plus adjustable RX squelch.
 - Independent RX and TX settings, saved as named properties, and RX text export.
 - Modular modem interfaces, centralized mode selection, and automated tests.
 
@@ -28,8 +27,8 @@ controls, configuration, mode details, and interoperability limitations.
 - MFSK32, BPSK31/63, and DominoEX11 have application-loopback coverage but
   still need external fldigi interoperability testing. DominoEX FEC is not
   implemented.
-- AFC is limited to RTTY and RTTY WX. Squelch uses overall input RMS rather
-  than tuned signal level or SNR and can suppress delayed decoded text.
+- AFC is limited to RTTY and PSK modes; PSK AFC still needs radio and fldigi
+  testing. Squelch can suppress delayed decoded text.
 - RTS PTT has worked in a user radio test, but behavior depends on the radio,
   serial device, and driver. See the README for operating precautions.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.

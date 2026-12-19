@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "rtty/modems/rtty/transmit.hpp"
+#include "rtty/modems/psk/transmit.hpp"
 
 extern "C" {
 
@@ -55,7 +56,26 @@ PaError Pa_CloseStream(PaStream*) { return paNoError; }
 
 PaError Pa_ReadStream(PaStream*, void* buffer, unsigned long frames) {
     auto* samples = static_cast<float*>(buffer);
-    if (std::getenv("MODEMY_TEST_SIGNAL")) {
+    if (const char* mode = std::getenv("MODEMY_TEST_PSK")) {
+        static rtty::modems::psk::TransmitModem transmitter(
+            48000, 2222, mode[0] == '6' ? 62.5 : 31.25);
+        static const bool queued = [] {
+            std::string error;
+            for (int i = 0; i < 1000; ++i) {
+                if (!transmitter.enqueueCharacter('Q', error)) {
+                    return false;
+                }
+            }
+            return true;
+        }();
+        if (!queued) {
+            return paInternalError;
+        }
+        transmitter.render(samples, frames);
+        for (unsigned long i = 0; i < frames; ++i) {
+            samples[i] *= 0.1F;
+        }
+    } else if (std::getenv("MODEMY_TEST_SIGNAL")) {
         static rtty::modems::rtty::RttyTransmitModem transmitter(48000, 45.45, 2210, 170);
         static const bool queued = [] {
             std::string error;

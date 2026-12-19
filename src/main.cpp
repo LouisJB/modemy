@@ -115,6 +115,8 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
                 std::lock_guard<std::mutex> lock(shared.mutex);
                 shared.signal = signal;
             });
+    } else if (descriptor.family == rtty::ModemFamily::Psk) {
+        static_cast<rtty::modems::psk::ReceiveModem&>(modem).setAfcEnabled(afcEnabled);
     }
 }
 
@@ -484,9 +486,10 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
 void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             int selectedDevice, const rtty::ModemDescriptor& modem,
             bool signalLocked,
-            double baudRate, double centerFrequency,
+            double baudRate, double activeCenter,
             double rangeValue,
             bool reversePolarity, bool afcEnabled, bool colorsEnabled,
+            const rtty::modems::psk::AfcStatus& pskAfc,
             const rtty::Squelch& squelch, const WaterfallPalette& palette) {
     const UiSnapshot current = snapshot(state);
     erase();
@@ -578,9 +581,6 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairActive, A_BOLD));
     mvprintw(3, 16, "%.2f", baudRate);
-    const double activeCenter = centerFrequency
-        + (rttyMode && afcEnabled && audioActive
-            ? current.signal.afcCorrectionHz : 0.0);
     mvprintw(3, 30, "%.0f", activeCenter);
     mvprintw(3, 42, bandwidthMode
         ? "%.1f" : "%.0f", rangeValue);
@@ -622,15 +622,23 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         : (current.signal.tone == rtty::modems::rtty::Tone::Space
             ? kPairInfo : kPairWarning);
     attron(style(tonePair, A_BOLD));
+    const bool pskMode = modem.family == rtty::ModemFamily::Psk;
     mvprintw(6, 11, "%s",
-             rttyMode ? tone : modem.detectorDescription.data());
+             rttyMode ? tone : pskMode ? "PSK" : modem.detectorDescription.data());
     attroff(style(tonePair, A_BOLD));
-    if (rttyMode) {
-        const bool valid = audioActive && current.signal.tuningValid;
-        const bool tracking = afcEnabled && audioActive && current.signal.afcTracking;
+    if (rttyMode || pskMode) {
+        const bool valid = audioActive && (rttyMode
+            ? current.signal.tuningValid : pskAfc.tracking);
+        const bool tracking = afcEnabled && audioActive && (rttyMode
+            ? current.signal.afcTracking : pskAfc.tracking);
+        const bool limited = rttyMode ? current.signal.afcLimited : pskAfc.limited;
+        const double offset = rttyMode
+            ? current.signal.frequencyOffsetHz : pskAfc.frequencyOffsetHz;
+        const double correction = rttyMode
+            ? current.signal.afcCorrectionHz : pskAfc.correctionHz;
         attron(style(tracking ? kPairActive : kPairInfo, A_BOLD));
         mvprintw(6, 23, "AFC %-5s", !afcEnabled ? "OFF"
-                 : audioActive && current.signal.afcLimited ? "LIMIT"
+                 : audioActive && limited ? "LIMIT"
                  : tracking ? "TRACK" : "WAIT");
         attroff(style(tracking ? kPairActive : kPairInfo, A_BOLD));
         if (valid) {
@@ -638,15 +646,15 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             scale[5] = '|';
             const auto position = static_cast<std::size_t>(std::clamp(
                 static_cast<int>(std::lround(
-                    (current.signal.frequencyOffsetHz + 40.0) / 8.0)), 0, 10));
+                    (offset + 40.0) / 8.0)), 0, 10));
             scale[position] = '^';
             mvprintw(6, 33, "[%s] %+5.1fHz", scale.c_str(),
-                     current.signal.frequencyOffsetHz);
+                     offset);
         } else {
             mvaddstr(6, 33, "[ no estimate ]");
         }
         if (afcEnabled && audioActive) {
-            mvprintw(6, 57, "corr %+5.1fHz", current.signal.afcCorrectionHz);
+            mvprintw(6, 57, "corr %+5.1fHz", correction);
         }
     }
 
@@ -724,7 +732,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
     mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
-    const std::string controls = std::string(rttyMode ? "F1 AFC " : "")
+    const std::string controls = std::string(rttyMode || pskMode ? "F1 AFC " : "")
         + "F2 RX F3 Clear F4 Input "
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
@@ -923,10 +931,15 @@ int main(int argc, char** argv) {
 
     const auto effectiveCenter = [&]() {
         const auto& modem = modems[static_cast<std::size_t>(selectedModem)];
-        return modem.family == rtty::ModemFamily::Rtty && afcEnabled
-            ? static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
-                  .effectiveCenterFrequency()
-            : centerFrequency;
+        if (modem.family == rtty::ModemFamily::Rtty && afcEnabled) {
+            return static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
+                .effectiveCenterFrequency();
+        }
+        if (modem.family == rtty::ModemFamily::Psk) {
+            return static_cast<rtty::modems::psk::ReceiveModem&>(*decoder)
+                .effectiveCenterFrequency();
+        }
+        return centerFrequency;
     };
 
     const auto adjustCenter = [&](double offset) {
@@ -951,11 +964,16 @@ int main(int argc, char** argv) {
     while (!quit) {
         const auto& modem = modems[static_cast<std::size_t>(selectedModem)];
         const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
+        const bool pskMode = modem.family == rtty::ModemFamily::Psk;
         const double baudRate = rttyMode
             ? static_cast<rtty::modems::rtty::RttyReceiveModem&>(*decoder)
                   .baudRate()
             : modem.fixedBaudRate;
-        capture->setSquelchBand(effectiveCenter(),
+        const double activeCenter = effectiveCenter();
+        const auto pskAfc = pskMode
+            ? static_cast<rtty::modems::psk::ReceiveModem&>(*decoder).afcStatus()
+            : rtty::modems::psk::AfcStatus{};
+        capture->setSquelchBand(activeCenter,
             rtty::modemHalfSpan(modem, options.shift) + baudRate / 2.0);
         const bool signalLocked =
             (modem.family == rtty::ModemFamily::Mfsk
@@ -973,9 +991,9 @@ int main(int argc, char** argv) {
                        *decoder).synchronized());
         drawUi(shared, *capture, selectedDevice, modem, signalLocked,
                baudRate,
-               centerFrequency,
+               activeCenter,
                rtty::modemRangeValue(modem, options.shift),
-               reversePolarity, afcEnabled, colorsEnabled, squelch, waterfallPalette);
+               reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch, waterfallPalette);
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
             std::lock_guard<std::mutex> lock(shared.mutex);
@@ -1032,9 +1050,17 @@ int main(int argc, char** argv) {
                 std::lock_guard<std::mutex> lock(shared.mutex);
                 shared.signal = {};
                 shared.message = afcEnabled ? "RTTY AFC enabled" : "RTTY AFC disabled";
+            } else if (pskMode) {
+                auto& pskDecoder =
+                    static_cast<rtty::modems::psk::ReceiveModem&>(*decoder);
+                afcEnabled = !afcEnabled;
+                pskDecoder.setAfcEnabled(afcEnabled);
+                centerFrequency = pskDecoder.effectiveCenterFrequency();
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = afcEnabled ? "PSK AFC enabled" : "PSK AFC disabled";
             } else {
                 std::lock_guard<std::mutex> lock(shared.mutex);
-                shared.message = "AFC is available for RTTY and RTTY WX";
+                shared.message = "AFC is available for RTTY and PSK modes";
             }
             break;
         case KEY_F(10):

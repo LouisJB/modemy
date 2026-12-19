@@ -1,5 +1,6 @@
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -26,7 +27,8 @@ class Receiver {
 public:
     Receiver(const char* executable, const std::filesystem::path& home,
              bool inputZero, bool invalidDevice = false, bool interactive = true,
-             bool signal = false, const char* terminal = "xterm") {
+             bool signal = false, const char* terminal = "xterm",
+             const char* pskSignal = nullptr) {
         winsize size{};
         size.ws_row = 40;
         size.ws_col = 120;
@@ -65,6 +67,11 @@ public:
                 setenv("MODEMY_TEST_SIGNAL", "1", 1);
             } else {
                 unsetenv("MODEMY_TEST_SIGNAL");
+            }
+            if (pskSignal != nullptr) {
+                setenv("MODEMY_TEST_PSK", pskSignal, 1);
+            } else {
+                unsetenv("MODEMY_TEST_PSK");
             }
             if (invalidDevice) {
                 execl(executable, executable, "--device", "0", nullptr);
@@ -352,6 +359,60 @@ bool testTunedSquelch(const char* executable, const std::filesystem::path& home,
     return false;
 }
 
+bool testPskAfc(const char* executable, const std::filesystem::path& home,
+                const char* mode, const char* baud) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream config(home / ".modemy" / "rx.conf");
+        config << "modemy 6\ndevice_index=0\ndevice_label=\"Output only (Fake Audio)\"\n"
+                  "modem=\"" << mode << "\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                  "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                  "afc_enabled=0\nptt_port=\"\"\nsquelch_enabled=0\n"
+                  "squelch_threshold_dbfs=-40\n";
+    }
+    Receiver rx(executable, home, true, false, true, false, "xterm", baud);
+    if (!rx.waitFor("F1 AFC") || !rx.send("\033OP")
+            || !rx.waitFor("PSK AFC enabled") || !rx.waitFor("TRACK")) {
+        return false;
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    if (!rx.send("\033[23~") || !rx.waitFor("aved ~/.modemy/")
+            || !rx.send("\033[21~") || !rx.exitsWith(0)) {
+        return false;
+    }
+    const std::string config = readFile(home / ".modemy" / "rx.conf");
+    const std::string prefix = "center_frequency=";
+    const auto position = config.find(prefix);
+    if (position == std::string::npos
+            || std::abs(std::stod(config.substr(position + prefix.size())) - 2222.0) > 3.0
+            || config.find("afc_enabled=1\n") == std::string::npos) {
+        std::cerr << mode << " AFC did not save its corrected center and enabled state\n";
+        return false;
+    }
+    bool received = false;
+    for (const auto& entry : std::filesystem::directory_iterator(home / ".modemy")) {
+        if (entry.path().extension() == ".txt"
+                && readFile(entry.path()).find('Q') != std::string::npos) {
+            received = true;
+        }
+    }
+    if (!received) {
+        std::cerr << mode << " AFC did not pass received text\n";
+        return false;
+    }
+    Receiver restored(executable, home, true, false, true, false, "xterm", baud);
+    if (!restored.waitFor("F1 AFC") || !restored.send("\033OP")
+            || !restored.waitFor("PSK AFC disabled")
+            || !restored.send("\033[21~") || !restored.exitsWith(0)) {
+        return false;
+    }
+    const std::string disabled = readFile(home / ".modemy" / "rx.conf");
+    const auto disabledPosition = disabled.find(prefix);
+    return disabledPosition != std::string::npos
+        && std::abs(std::stod(disabled.substr(disabledPosition + prefix.size())) - 2222.0) < 3.0
+        && disabled.find("afc_enabled=0\n") != std::string::npos;
+}
+
 bool testWaterfallTerminals(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home / "color");
     Receiver color(executable, home / "color", true, false, true, true, "xterm-256color");
@@ -389,6 +450,8 @@ int main(int argc, char** argv) {
         && testSquelch(argv[1], directory / "squelch")
         && testTunedSquelch(argv[1], directory / "band", "band", "BAND")
         && testTunedSquelch(argv[1], directory / "relative", "relative", "REL")
+        && testPskAfc(argv[1], directory / "psk31", "BPSK31", "31")
+        && testPskAfc(argv[1], directory / "psk63", "BPSK63", "63")
         && testWaterfallTerminals(argv[1], directory / "waterfall");
     std::error_code error;
     std::filesystem::remove_all(directory, error);

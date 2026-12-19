@@ -110,7 +110,7 @@ full scale and red at 100%.
 The 10-segment RMS meter spans -40 to 0 dBFS; upper segments turn amber near
 full scale, and a red `CLIP` indicator latches until capture is restarted.
 
-- `F1`: Toggle AFC for RTTY and RTTY WX
+- `F1`: Toggle AFC for RTTY, RTTY WX, BPSK31, and BPSK63
 - `F2`: Start or stop audio capture
 - `F3`: Clear decoded text
 - `F4`: Select an audio input device (stops capture; use `F2` to restart)
@@ -263,6 +263,15 @@ correction when a reliable estimate is unavailable. Manual tuning, stopping
 capture, changing modes, or disabling AFC retains the corrected center and
 starts a new correction range there. AFC affects RX audio tuning only.
 
+For BPSK31 and BPSK63, F1 uses the same AFC controls and correction limits.
+The detector row shows `WAIT`, `TRACK`, or `LIMIT`, a residual frequency
+estimate while tracking, and the correction. AFC uses PSK phase reversals
+and requires evidence of a preamble or an acquired signal; it holds its
+correction when that evidence is unavailable. The displayed center, waterfall,
+and tuned squelch follow the correction. Interference and weak signals can
+affect acquisition and tracking; tune close to the desired signal first.
+The PSK estimate is shown only while AFC is tracking.
+
 The RX waterfall shows a 0-3000 Hz overview and a 500 Hz detail view around
 the current audio center. On 256-color terminals, filled cells progress from
 dark blue through cyan and green to yellow, red, and white as the level
@@ -271,7 +280,7 @@ monochrome terminals use the same characters without color. The fixed display
 scale runs from -90 to -15 dBFS. `|`
 marks the center and `[` / `]` mark the modem's displayed range. Newest rows
 are at the top. Use Ctrl+arrows for coarse tuning, arrows for 10 Hz steps,
-Shift+arrows for 1 Hz steps, then optionally F1 for RTTY/RTTY WX AFC.
+Shift+arrows for 1 Hz steps, then optionally F1 for RTTY or PSK AFC.
 Modified arrow keys require a terminal that forwards them distinctly; F7/F8
 remain available for 10 Hz tuning. The overview covers the voice band,
 not the entire audio device range; the detail view follows the selected center
@@ -346,7 +355,7 @@ saves create separate files.
 On a normal F10 exit, RX and TX separately save their selected audio device,
 mode, RTTY baud, audio center, shift, and polarity to `~/.modemy/rx.conf` and
 `~/.modemy/tx.conf`. TX also saves its output level and PTT device; RX saves
-whether RTTY AFC and squelch are enabled, the squelch mode and its thresholds. These
+whether AFC and squelch are enabled, the squelch mode and its thresholds. These
 settings are restored on the next launch;
 transmitted and received text is not restored automatically. Ctrl+C does not
 perform this save.
@@ -420,7 +429,8 @@ The transmitter has corresponding output-device and modulation options:
 
 - Mono audio input at 48 kHz
 - RTTY uses ITA2 with letters/figures shifts and a limited character set
-- RTTY symbol timing does not have continuous timing recovery; AFC is RTTY-only
+- RTTY symbol timing does not have continuous timing recovery; AFC is limited
+  to RTTY and PSK modes
 - No filtering controls or graphical interface yet
 
 Use a radio's audio output or a virtual audio cable as the selected input.

@@ -17,6 +17,11 @@ constexpr double kSignalPresenceRatio = 0.05;
 constexpr double kSymbolWindowHalfWidth = 0.4;
 constexpr double kTimingShapeGain = 0.4;
 constexpr std::uint64_t kTimingMetricDecimation = 16;
+constexpr std::uint64_t kAfcDecimation = 16;
+constexpr double kAfcDelaySeconds = 0.004;
+constexpr double kAfcIntervalSeconds = 0.05;
+constexpr double kAfcRangeHz = 40.0;
+constexpr double kAfcMinCoherence = 0.75;
 
 }  // namespace
 
@@ -26,6 +31,8 @@ ReceiveModem::ReceiveModem(
       baudRate_(baudRate),
       centerFrequency_(centerFrequency),
       activeCenterFrequency_(centerFrequency),
+      afcDelay_(std::max<std::size_t>(1, static_cast<std::size_t>(
+          std::round(sampleRate * kAfcDelaySeconds / kAfcDecimation)))),
       lowPassAlpha_(1.0 - std::exp(
           -2.0 * kPi * kLowPassCutoffHz / sampleRate)) {
     resetSignalState();
@@ -35,10 +42,22 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
     if (samples == nullptr) {
         return;
     }
-    const double requestedCenter = centerFrequency_.load();
-    if (requestedCenter != activeCenterFrequency_) {
-        activeCenterFrequency_ = requestedCenter;
+    bool retuned;
+    bool afcChanged;
+    {
+        std::lock_guard<std::mutex> lock(tuningMutex_);
+        retuned = tuningRevision_ != activeTuningRevision_;
+        afcChanged = activeAfcRevision_ != afcRevision_;
+        activeTuningRevision_ = tuningRevision_;
+        activeAfcRevision_ = afcRevision_;
+        activeCenterFrequency_ = centerFrequency_;
+        activeCorrectionHz_ = afcStatus_.correctionHz;
+        activeAfcEnabled_ = afcEnabled_;
+    }
+    if (retuned) {
         resetSignalState();
+    } else if (afcChanged) {
+        resetAfcEstimator();
     }
     for (std::size_t i = 0; i < count; ++i) {
         processSample(samples[i], totalSamples_);
@@ -47,12 +66,47 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
 }
 
 void ReceiveModem::reset() {
-    activeCenterFrequency_ = centerFrequency_.load();
+    {
+        std::lock_guard<std::mutex> lock(tuningMutex_);
+        activeCenterFrequency_ = centerFrequency_;
+        afcStatus_ = {};
+        activeCorrectionHz_ = 0.0;
+        activeTuningRevision_ = tuningRevision_;
+    }
     resetSignalState();
 }
 
 void ReceiveModem::setCenterFrequency(double centerFrequency) {
-    centerFrequency_.store(centerFrequency);
+    if (!std::isfinite(centerFrequency) || centerFrequency <= 0.0
+            || centerFrequency >= sampleRate_ / 2.0) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(tuningMutex_);
+    centerFrequency_ = centerFrequency;
+    afcStatus_ = {};
+    ++tuningRevision_;
+}
+
+void ReceiveModem::setAfcEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(tuningMutex_);
+    if (afcEnabled_ != enabled) {
+        if (!enabled) {
+            centerFrequency_ += afcStatus_.correctionHz;
+        }
+        afcStatus_ = {};
+        afcEnabled_ = enabled;
+        ++afcRevision_;
+    }
+}
+
+double ReceiveModem::effectiveCenterFrequency() const {
+    std::lock_guard<std::mutex> lock(tuningMutex_);
+    return centerFrequency_ + afcStatus_.correctionHz;
+}
+
+AfcStatus ReceiveModem::afcStatus() const {
+    std::lock_guard<std::mutex> lock(tuningMutex_);
+    return afcStatus_;
 }
 
 void ReceiveModem::setTextCallback(TextCallback callback) {
@@ -65,7 +119,7 @@ bool ReceiveModem::synchronized() const {
 
 void ReceiveModem::processSample(float sample, std::uint64_t sampleIndex) {
     const double phaseStep =
-        2.0 * kPi * activeCenterFrequency_ / sampleRate_;
+        2.0 * kPi * (activeCenterFrequency_ + activeCorrectionHz_) / sampleRate_;
     const double inPhase = 2.0 * static_cast<double>(sample)
         * std::cos(mixerPhase_);
     const double quadrature = -2.0 * static_cast<double>(sample)
@@ -81,6 +135,10 @@ void ReceiveModem::processSample(float sample, std::uint64_t sampleIndex) {
     peakPower_ = std::max(power, peakPower_ * 0.99995);
 
     detectPreambleMinimum(power, sampleIndex);
+
+    if (activeAfcEnabled_ && sampleIndex % kAfcDecimation == 0) {
+        processAfc(sampleIndex);
+    }
 
     if (synchronized_.load()) {
         if (power < peakPower_ * 0.01) {
@@ -139,6 +197,85 @@ void ReceiveModem::processSample(float sample, std::uint64_t sampleIndex) {
     }
 }
 
+void ReceiveModem::processAfc(std::uint64_t sampleIndex) {
+    const std::complex<double> sample(lowPassI_, lowPassQ_);
+    const auto delayed = afcDelay_[afcDelayPosition_];
+    const auto adjacent =
+        afcDelay_[(afcDelayPosition_ + afcDelay_.size() - 1) % afcDelay_.size()];
+    afcDelay_[afcDelayPosition_] = sample;
+    afcDelayPosition_ = (afcDelayPosition_ + 1) % afcDelay_.size();
+    if (afcDelaySamples_ < afcDelay_.size()) {
+        ++afcDelaySamples_;
+        return;
+    }
+    // Squaring the delayed phase difference removes BPSK's 180-degree reversals.
+    const auto difference = sample * std::conj(delayed);
+    const auto shortDifference = sample * std::conj(adjacent);
+    afcShortCorrelation_ += shortDifference * shortDifference;
+    if (difference.real() < 0.0
+            && std::norm(sample) > peakPower_ * 0.01
+            && std::norm(delayed) > peakPower_ * 0.01
+            && sampleIndex - lastAfcReversal_
+                >= static_cast<std::uint64_t>(sampleRate_ / (2.0 * baudRate_))) {
+        ++afcReversals_;
+        lastAfcReversal_ = sampleIndex;
+    }
+    afcCorrelation_ += difference * difference;
+    afcWeight_ += std::norm(difference);
+    ++afcMeasurements_;
+    const auto interval = std::max<std::size_t>(1, static_cast<std::size_t>(
+        sampleRate_ * std::max(kAfcIntervalSeconds, 2.5 / baudRate_)
+        / kAfcDecimation));
+    if (afcMeasurements_ < interval) {
+        return;
+    }
+    const double coherence = afcWeight_ > 1.0e-18
+        ? std::abs(afcCorrelation_) / afcWeight_ : 0.0;
+    const double delaySeconds = afcDelay_.size() * kAfcDecimation / sampleRate_;
+    const double offset = std::arg(afcCorrelation_) / (4.0 * kPi * delaySeconds);
+    const double shortOffset = std::arg(afcShortCorrelation_)
+        * sampleRate_ / (4.0 * kPi * kAfcDecimation);
+    // The short delay distinguishes aliases of the longer phase measurement.
+    const bool reliable = (synchronized_.load() || preambleMinimumCount_ >= 8)
+        && afcReversals_ >= 2 && peakPower_ > 1.0e-9
+        && coherence >= kAfcMinCoherence
+        && std::abs(offset) <= kAfcRangeHz
+        && std::abs(offset - shortOffset) <= 10.0;
+    {
+        std::lock_guard<std::mutex> lock(tuningMutex_);
+        if (afcEnabled_ && tuningRevision_ == activeTuningRevision_
+                && afcRevision_ == activeAfcRevision_) {
+            if (reliable) {
+                lastAfcReliable_ = sampleIndex;
+                haveAfcReliable_ = true;
+                afcStatus_.tracking = true;
+                const double lower = std::clamp(
+                    (baudRate_ / 2.0 - centerFrequency_) / 2.0, -kAfcRangeHz, 0.0);
+                const double upper = std::clamp(
+                    (sampleRate_ / 2.0 - baudRate_ / 2.0 - centerFrequency_) / 2.0,
+                    0.0, kAfcRangeHz);
+                const double adjustment = std::clamp(offset * 0.5, -5.0, 5.0);
+                afcStatus_.correctionHz = std::clamp(
+                    afcStatus_.correctionHz + adjustment, lower, upper);
+                afcStatus_.frequencyOffsetHz = offset;
+                afcStatus_.limited =
+                    (afcStatus_.correctionHz <= lower + 0.01 && offset < -0.5)
+                    || (afcStatus_.correctionHz >= upper - 0.01 && offset > 0.5);
+                activeCorrectionHz_ = afcStatus_.correctionHz;
+            } else if (!haveAfcReliable_ || sampleIndex - lastAfcReliable_
+                       > static_cast<std::uint64_t>(sampleRate_ * 0.3)) {
+                afcStatus_.tracking = false;
+                afcStatus_.limited = false;
+            }
+        }
+    }
+    afcCorrelation_ = {};
+    afcShortCorrelation_ = {};
+    afcWeight_ = 0.0;
+    afcMeasurements_ = 0;
+    afcReversals_ = 0;
+}
+
 void ReceiveModem::detectPreambleMinimum(
         double power, std::uint64_t sampleIndex) {
     if (synchronized_.load() || sampleIndex == 0 || peakPower_ <= 1.0e-12) {
@@ -173,7 +310,9 @@ void ReceiveModem::detectPreambleMinimum(
     preamblePeriodSamples_ = 0.85 * preamblePeriodSamples_ + 0.15 * interval;
     lastPreambleMinimum_ = minimumSample;
     ++preambleMinimumCount_;
-    if (preambleMinimumCount_ >= kPreambleBits) {
+    if (preambleMinimumCount_ >= kPreambleBits
+            || (activeAfcEnabled_ && haveAfcReliable_
+                && preambleMinimumCount_ >= kPreambleBits - 8)) {
         symbolPeriodSamples_ = preamblePeriodSamples_;
         nextSymbolCenter_ = static_cast<double>(minimumSample)
             + symbolPeriodSamples_;
@@ -242,6 +381,9 @@ void ReceiveModem::finishSymbolWindow() {
 
 void ReceiveModem::decodeBit(unsigned int bit) {
     if (bit == 0) {
+        if (varicodeBuffer_.empty()) {
+            return;
+        }
         if (previousBitWasZero_) {
             if (!varicodeBuffer_.empty()
                     && varicodeBuffer_.back() == '0') {
@@ -269,7 +411,27 @@ void ReceiveModem::decodeBit(unsigned int bit) {
     }
 }
 
+void ReceiveModem::resetAfcEstimator() {
+    std::fill(afcDelay_.begin(), afcDelay_.end(), std::complex<double>{});
+    afcDelayPosition_ = 0;
+    afcDelaySamples_ = 0;
+    afcCorrelation_ = {};
+    afcShortCorrelation_ = {};
+    afcWeight_ = 0.0;
+    afcMeasurements_ = 0;
+    afcReversals_ = 0;
+    lastAfcReversal_ = 0;
+    lastAfcReliable_ = 0;
+    haveAfcReliable_ = false;
+}
+
 void ReceiveModem::resetSignalState() {
+    resetAfcEstimator();
+    {
+        std::lock_guard<std::mutex> lock(tuningMutex_);
+        afcStatus_.tracking = false;
+        afcStatus_.limited = false;
+    }
     mixerPhase_ = 0.0;
     lowPassI_ = 0.0;
     lowPassQ_ = 0.0;
