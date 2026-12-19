@@ -426,3 +426,7 @@ The transmitter has corresponding output-device and modulation options:
 Use a radio's audio output or a virtual audio cable as the selected input.
 Keep the input level high enough for a clear tone discriminator without
 clipping.
+
+## License
+
+Modemy is released under the MIT License. See [LICENSE](LICENSE).
