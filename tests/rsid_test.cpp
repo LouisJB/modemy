@@ -20,7 +20,7 @@ std::vector<float> makeSignal(int code, double offset) {
     double phase = 0.0;
     for (std::size_t symbol = 0; symbol < symbols.size(); ++symbol) {
         const double frequency = kCenter
-            + (static_cast<double>(symbols[symbol]) - 7.5)
+            + (static_cast<double>(symbols[symbol]) - 7.0)
                 * rtty::rsid::kToneSpacing;
         const double step = 2.0 * 3.14159265358979323846
             * frequency / kSampleRate;
@@ -38,7 +38,7 @@ std::vector<float> makeSignal(int code, double offset) {
 
 bool testAssignments() {
     const std::array<unsigned int, 15> expected = {
-        0, 3, 13, 0, 4, 9, 10, 3, 10, 4, 14, 14, 9, 13, 7
+        0, 1, 0, 14, 9, 15, 8, 1, 15, 7, 8, 14, 6, 6, 9
     };
     if (rtty::rsid::encode(57) != expected) {
         std::cerr << "MFSK16 RSID Reed-Solomon vector mismatch\n";
@@ -63,7 +63,8 @@ bool testDetection() {
         const std::size_t count = std::min<std::size_t>(512, signal.size() - offset);
         if (const auto detection = detector.process(signal.data() + offset, count)) {
             return detection->mode.name == "MFSK16"
-                && std::abs(detection->centerFrequency - kCenter) < 0.1;
+                && std::abs(detection->centerFrequency
+                    - (kCenter + rtty::rsid::kToneSpacing / 2.0)) < 0.1;
         }
     }
     std::cerr << "RSID detector missed MFSK16\n";

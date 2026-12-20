@@ -36,7 +36,8 @@ public:
     void reset();
 
 private:
-    std::array<double, 16> tonePowers(std::uint64_t start) const;
+    std::array<double, 16> tonePowers(
+        std::uint64_t start, double centerFrequency) const;
     void prune();
     double sampleRate_;
     double centerFrequency_;

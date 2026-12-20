@@ -335,7 +335,7 @@ bool testRsidReport(const char* executable, const std::filesystem::path& home) {
     Receiver receiver(executable, home, true, false, true, false,
                       "xterm", "RSID");
     if (!receiver.waitFor("RSID found: MFSK16")
-            || !receiver.waitFor("[RSID found: MFSK16 @ 2210.0 Hz]")
+            || !receiver.waitFor("[RSID found: MFSK16 @ 2215.4 Hz]")
             || !receiver.send("\033[21~") || !receiver.exitsWith(0)) {
         std::cerr << "RX did not report a detected RSID in the text status\n";
         return false;

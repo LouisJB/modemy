@@ -53,7 +53,10 @@ std::array<unsigned int, kSymbolCount> encode(int modeCode) {
     symbols[2] = static_cast<unsigned int>(modeCode & 0x0f);
     for (const unsigned int coefficient : kGenerator) {
         for (std::size_t index = symbols.size() - 1; index > 0; --index) {
-            symbols[index] ^= multiply(symbols[index - 1], coefficient);
+            // RSID's encoder advances the current symbol through the field
+            // multiplier, then XORs in the previous symbol.
+            symbols[index] = symbols[index - 1]
+                ^ multiply(symbols[index], coefficient);
         }
         symbols[0] = multiply(symbols[0], coefficient);
     }
@@ -91,35 +94,38 @@ std::optional<Detection> Detector::process(const float* samples, std::size_t cou
     totalSamples_ += count;
     const std::size_t sequenceSamples = symbolSamples_ * kSymbolCount;
     while (nextScanStart_ + sequenceSamples <= totalSamples_) {
-        std::array<unsigned int, kModes.size()> errors{};
-        std::array<bool, kModes.size()> possible{};
-        possible.fill(true);
-        std::size_t possibleCount = possible.size();
-        for (std::size_t index = 0; index < kSymbolCount; ++index) {
-            const auto powers = tonePowers(nextScanStart_ + index * symbolSamples_);
-            const double peak = *std::max_element(powers.begin(), powers.end());
-            double total = 0.0;
-            for (const double power : powers) total += power;
-            if (peak <= 1.0e-9 || peak / std::max(total, 1.0e-12) < 0.45) {
-                break;
-            }
-            const unsigned int received = symbolAt(powers);
-            for (std::size_t mode = 0; mode < kModes.size(); ++mode) {
-                if (possible[mode] && received != codewords()[mode][index]) {
-                    if (++errors[mode] > 1) {
-                        possible[mode] = false;
-                        --possibleCount;
+        // Fldigi's tone set is offset by half a tone spacing from a
+        // symmetric 16-tone set. Accept both center conventions.
+        for (const double candidateCenter : {centerFrequency_,
+                 centerFrequency_ + kToneSpacing / 2.0}) {
+            std::array<unsigned int, kModes.size()> errors{};
+            std::array<bool, kModes.size()> possible{};
+            possible.fill(true);
+            std::size_t possibleCount = possible.size();
+            for (std::size_t index = 0; index < kSymbolCount; ++index) {
+                const auto powers = tonePowers(
+                    nextScanStart_ + index * symbolSamples_, candidateCenter);
+                const double peak = *std::max_element(powers.begin(), powers.end());
+                double total = 0.0;
+                for (const double power : powers) total += power;
+                if (peak <= 1.0e-9 || peak / std::max(total, 1.0e-12) < 0.45)
+                    break;
+                const unsigned int received = symbolAt(powers);
+                for (std::size_t mode = 0; mode < kModes.size(); ++mode) {
+                    if (possible[mode] && received != codewords()[mode][index]) {
+                        if (++errors[mode] > 1) {
+                            possible[mode] = false;
+                            --possibleCount;
+                        }
                     }
                 }
-            }
-            if (possibleCount == 0) break;
-            if (index + 1 == kSymbolCount) {
+                if (possibleCount == 0) break;
+                if (index + 1 != kSymbolCount) continue;
                 for (std::size_t mode = 0; mode < kModes.size(); ++mode) {
                     if (possible[mode]) {
-                        const double detectedAt = centerFrequency_;
                         nextScanStart_ += sequenceSamples;
                         prune();
-                        return Detection{kModes[mode], detectedAt};
+                        return Detection{kModes[mode], candidateCenter};
                     }
                 }
             }
@@ -142,11 +148,12 @@ void Detector::reset() {
     samplesBase_ = totalSamples_ = nextScanStart_ = 0;
 }
 
-std::array<double, 16> Detector::tonePowers(std::uint64_t start) const {
+std::array<double, 16> Detector::tonePowers(
+        std::uint64_t start, double centerFrequency) const {
     std::array<double, 16> powers{};
     const std::uint64_t offset = start - samplesBase_;
     for (unsigned int tone = 0; tone < 16; ++tone) {
-        const double frequency = centerFrequency_
+        const double frequency = centerFrequency
             + (static_cast<double>(tone) - 7.5) * kToneSpacing;
         const double coefficient = 2.0 * std::cos(
             2.0 * kPi * frequency / sampleRate_);

@@ -37,8 +37,9 @@ public:
         double phase = 0.0;
         const std::size_t dataOffset = symbolSamples * 5;
         for (std::size_t symbol = 0; symbol < symbols.size(); ++symbol) {
+            // Match fldigi's tone 7 at the configured audio center.
             const double frequency = centerFrequency
-                + (static_cast<double>(symbols[symbol]) - 7.5) * rsid::kToneSpacing;
+                + (static_cast<double>(symbols[symbol]) - 7.0) * rsid::kToneSpacing;
             const double phaseStep = 2.0 * kPi * frequency / sampleRate;
             const std::size_t offset = dataOffset + symbol * symbolSamples;
             for (std::size_t index = 0; index < symbolSamples; ++index) {
