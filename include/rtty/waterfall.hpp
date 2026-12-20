@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <vector>
 
 namespace rtty::tui {
 
@@ -25,6 +26,21 @@ inline WaterfallCell waterfallCell(float decibels, float floorDb = -90.0F,
         normalized * static_cast<float>(kWaterfallPalette256.size() - 1));
     const auto glyph = static_cast<std::size_t>(normalized * 9.0F);
     return {levels[glyph], intensity};
+}
+
+inline std::vector<bool> waterfallPeakColumns(const std::vector<float>& levels,
+                                               float floorDb) {
+    std::vector<bool> peaks(levels.size(), false);
+    for (std::size_t i = 1; i + 1 < levels.size(); ++i) {
+        const float left = levels[i - 1];
+        const float peak = levels[i];
+        const float right = levels[i + 1];
+        if (peak >= floorDb + 12.0F && peak >= left && peak >= right
+                && (peak - left >= 2.0F || peak - right >= 2.0F)) {
+            peaks[i] = true;
+        }
+    }
+    return peaks;
 }
 
 }  // namespace rtty::tui

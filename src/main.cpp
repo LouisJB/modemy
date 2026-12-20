@@ -447,8 +447,28 @@ UiSnapshot snapshot(const SharedState& state) {
 void drawWaterfall(const rtty::AudioSpectrum::History& history,
                    int top, int height, int width, double lowHz, double highHz,
                    double centerHz, double halfSpan, bool colorsEnabled,
-                   const WaterfallPalette& palette, float floorDb) {
-    for (int row = 0; row < height; ++row) {
+                   const WaterfallPalette& palette, float floorDb,
+                   bool showPeaks) {
+    if (height <= 0 || width <= 0) {
+        return;
+    }
+    const auto cellColor = [&](const rtty::tui::WaterfallCell& cell) {
+        short pair = 0;
+        if (colorsEnabled) {
+            if (palette.filled) {
+                pair = static_cast<short>(kFirstWaterfallPair + cell.intensity);
+            } else {
+                pair = cell.intensity < 7 ? palette.bluePair
+                    : cell.intensity < 12 ? kPairInfo
+                    : cell.intensity < 18 ? kPairActive
+                    : cell.intensity < 22 ? kPairWarning : kPairError;
+            }
+        }
+        return colorsEnabled ? COLOR_PAIR(pair) : 0;
+    };
+    const int dataTop = top + (showPeaks ? 1 : 0);
+    const int dataHeight = height - (showPeaks ? 1 : 0);
+    for (int row = 0; row < dataHeight; ++row) {
         std::vector<float> magnitudes(static_cast<std::size_t>(width), -100.0F);
         if (static_cast<std::size_t>(row) < history.size()) {
             magnitudes = rtty::spectrumColumns(
@@ -457,24 +477,24 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
         }
         for (std::size_t column = 0; column < magnitudes.size(); ++column) {
             const auto cell = rtty::tui::waterfallCell(magnitudes[column], floorDb);
-            short pair = 0;
-            if (colorsEnabled) {
-                if (palette.filled) {
-                    pair = static_cast<short>(kFirstWaterfallPair + cell.intensity);
-                } else {
-                    pair = cell.intensity < 7 ? palette.bluePair
-                        : cell.intensity < 12 ? kPairInfo
-                        : cell.intensity < 18 ? kPairActive
-                        : cell.intensity < 22 ? kPairWarning : kPairError;
-                }
-            }
-            const attr_t color = colorsEnabled ? COLOR_PAIR(pair) : 0;
-            mvaddch(top + row, 2 + static_cast<int>(column),
-                    static_cast<chtype>(palette.filled ? ' ' : cell.glyph) | color);
+            mvaddch(dataTop + row, 2 + static_cast<int>(column),
+                    static_cast<chtype>(palette.filled ? ' ' : cell.glyph)
+                        | cellColor(cell));
         }
     }
-    if (height == 0) {
-        return;
+    if (showPeaks && !history.empty()) {
+        const auto latest = rtty::spectrumColumns(
+            history.front(), kSampleRate, lowHz, highHz,
+            static_cast<std::size_t>(width));
+        const auto peaks = rtty::tui::waterfallPeakColumns(latest, floorDb);
+        for (std::size_t column = 0; column < peaks.size(); ++column) {
+            if (peaks[column]) {
+                const auto cell = rtty::tui::waterfallCell(latest[column], floorDb);
+                const chtype glyph = static_cast<chtype>(
+                    palette.filled ? ' ' : cell.glyph) | cellColor(cell);
+                mvaddch(top, 2 + static_cast<int>(column), glyph);
+            }
+        }
     }
     const auto marker = [&](double frequency, char symbol) {
         if (frequency < lowHz || frequency > highHz) {
@@ -485,12 +505,17 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
         const attr_t markerStyle =
             (colorsEnabled ? COLOR_PAIR(kPairWarning) : 0) | A_BOLD;
         attron(markerStyle);
-        mvaddch(top, 2 + column, symbol);
+        mvaddch(top + height - 1, 2 + column, symbol);
         attroff(markerStyle);
     };
-    marker(centerHz - halfSpan, '[');
-    marker(centerHz + halfSpan, ']');
-    marker(centerHz, '|');
+    if (dataHeight > 0) {
+        const int markerRow = top + height - 1;
+        if (markerRow != top || !showPeaks) {
+            marker(centerHz - halfSpan, '[');
+            marker(centerHz + halfSpan, ']');
+            marker(centerHz, '|');
+        }
+    }
 }
 
 void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
@@ -501,7 +526,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             bool reversePolarity, bool afcEnabled, bool colorsEnabled,
             const rtty::modems::psk::AfcStatus& pskAfc,
             const rtty::Squelch& squelch, const WaterfallPalette& palette,
-            bool waterfallGuides, float waterfallFloorDb) {
+            bool waterfallGuides, float waterfallFloorDb, bool showPeaks) {
     const UiSnapshot current = snapshot(state);
     erase();
     int rows;
@@ -712,7 +737,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         attroff(style(kPairInfo, A_BOLD));
         drawWaterfall(history, textHeader + 1, overviewRows, width,
                       0.0, 3000.0, activeCenter, halfSpan, colorsEnabled, palette,
-                      waterfallFloorDb);
+                      waterfallFloorDb, showPeaks);
         textHeader += overviewRows + 1;
         attron(style(kPairInfo, A_BOLD));
         std::ostringstream fineLabel;
@@ -731,7 +756,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         attroff(style(kPairInfo, A_BOLD));
         drawWaterfall(history, textHeader + 1, fineRows, width,
                       fineLow, fineLow + 500.0, activeCenter, halfSpan,
-                      colorsEnabled, palette, waterfallFloorDb);
+                      colorsEnabled, palette, waterfallFloorDb, showPeaks);
         textHeader += fineRows + 1;
     }
 
@@ -764,7 +789,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         + "F2 RX F3 Clear F4 Input "
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
-        + "F7/8 10Hz  w Guides +/- dB";
+        + "F7/8 10Hz  w Guides +/- dB  p Peaks";
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
@@ -930,6 +955,7 @@ int main(int argc, char** argv) {
     capture->start(selectedDevice);
     bool quit = false;
     bool waterfallGuides = true;
+    bool showWaterfallPeaks = true;
     float waterfallRangeDb = 75.0F;
     double centerFrequency = options.centerFrequency;
     const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
@@ -1006,7 +1032,8 @@ int main(int argc, char** argv) {
                activeCenter,
                rtty::modemRangeValue(modem, options.shift),
                reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch,
-               waterfallPalette, waterfallGuides, -15.0F - waterfallRangeDb);
+               waterfallPalette, waterfallGuides, -15.0F - waterfallRangeDb,
+               showWaterfallPeaks);
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
             std::lock_guard<std::mutex> lock(shared.mutex);
@@ -1021,6 +1048,10 @@ int main(int argc, char** argv) {
         case 'w':
         case 'W':
             waterfallGuides = !waterfallGuides;
+            break;
+        case 'p':
+        case 'P':
+            showWaterfallPeaks = !showWaterfallPeaks;
             break;
         case '+':
         case '=':

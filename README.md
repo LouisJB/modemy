@@ -128,6 +128,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `m`: Cycle squelch measurement mode
 - `[` / `]`: Lower/raise the squelch threshold by 1 dB
 - `w`: Toggle waterfall frequency, time, and level annotations
+- `p`: Toggle waterfall peak markers
 - `+` / `-`: Narrow/widen the waterfall display range by 5 dB
 
 ### RX squelch
@@ -285,8 +286,10 @@ monochrome terminals use the same characters without color. The fixed display
 scale initially runs from -90 to -15 dBFS; `+` narrows the range for more
 contrast and `-` widens it to show quieter signals, with the upper end fixed
 at -15 dBFS. Press `w` to toggle frequency, time, and level annotations in the
-waterfall headers. `|`
-marks the center and `[` / `]` mark the modem's displayed range. Newest rows
+waterfall headers. A separate top strip marks clear local peaks in the newest
+frame using the same glyph and color scale as the waterfall; press `p` to
+toggle it. `|` marks the center and `[` / `]` mark the modem's displayed range
+on the bottom row. Newest history rows
 are at the top; the annotated view shows frequency references and approximate
 history age. Use Ctrl+arrows for coarse tuning, arrows for 10 Hz steps,
 Shift+arrows for 1 Hz steps, then optionally F1 for RTTY or PSK AFC.
