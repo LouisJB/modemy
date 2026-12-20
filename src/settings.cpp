@@ -33,7 +33,12 @@ bool ensureDirectory(const std::filesystem::path& directory, std::string& error)
     if (errno == EEXIST) {
         struct stat info {};
         if (::stat(directory.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) {
-            return true;
+            if (::chmod(directory.c_str(), 0700) == 0) {
+                return true;
+            }
+            error = "Cannot restrict permissions on " + directory.string()
+                + ": " + std::strerror(errno);
+            return false;
         }
         error = directory.string() + " exists but is not a directory";
     } else {

@@ -6,6 +6,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -99,6 +100,17 @@ bool testSettings(const std::filesystem::path& directory) {
     if (!check(rtty::loadSettings(path, loaded, found, error) && found
                && !loaded.afcEnabled && loaded.pttPort.empty(),
                "Legacy settings did not default AFC and PTT to off")) {
+        return false;
+    }
+    if (::chmod(path.parent_path().c_str(), 0755) != 0
+            || !check(rtty::saveSettings(path, original, error),
+                      "Could not save settings in an existing directory")) {
+        return false;
+    }
+    struct stat directoryInfo {};
+    if (!check(::stat(path.parent_path().c_str(), &directoryInfo) == 0
+                   && (directoryInfo.st_mode & 0777) == 0700,
+               "Existing settings directory permissions were not restricted")) {
         return false;
     }
     {
