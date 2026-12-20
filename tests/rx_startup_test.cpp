@@ -554,8 +554,16 @@ bool testTxTuning(const char* executable, const std::filesystem::path& directory
 bool testWaterfallTerminals(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home / "color");
     Receiver color(executable, home / "color", true, false, true, true, "xterm-256color");
-    if (!color.waitFor("\033[48;5;214m") || !color.send("\033[21~")
+    if (!color.waitFor("\033[48;5;214m") || !color.send("++")
+            || !color.send("\033[21~")
             || !color.exitsWith(0)) {
+        return false;
+    }
+    std::ifstream saved(home / "color" / ".modemy" / "rx.conf");
+    const std::string contents{std::istreambuf_iterator<char>(saved),
+                               std::istreambuf_iterator<char>()};
+    if (contents.find("waterfall_range_db=65\n") == std::string::npos) {
+        std::cerr << "RX did not persist the adjusted waterfall dynamic range\n";
         return false;
     }
 

@@ -156,6 +156,8 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> settings.squelchBandThresholdDbfs;
         } else if (version >= 7 && key == "squelch_relative_threshold_db") {
             input >> settings.squelchRelativeThresholdDb;
+        } else if (version >= 8 && key == "waterfall_range_db") {
+            input >> settings.waterfallRangeDb;
         } else {
             error = "Unknown settings property: " + key;
             return false;
@@ -179,8 +181,9 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
                           || seen.count("squelch_threshold_dbfs") == 0))
             || (version >= 7 && (seen.count("squelch_mode") == 0
                 || seen.count("squelch_band_threshold_dbfs") == 0
-                || seen.count("squelch_relative_threshold_db") == 0))) {
-        error = "Missing squelch settings";
+                || seen.count("squelch_relative_threshold_db") == 0))
+            || (version >= 8 && seen.count("waterfall_range_db") == 0)) {
+        error = "Missing required settings properties";
         return false;
     }
     return true;
@@ -223,7 +226,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     int squelch = 0;
     if (!(input >> header >> version) || header != "modemy"
             || (version != 1 && version != 2 && version != 3 && version != 4
-                && version != 5 && version != 6 && version != 7)) {
+                && version != 5 && version != 6 && version != 7 && version != 8)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
@@ -264,6 +267,8 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
             || !std::isfinite(loaded.shift) || loaded.shift <= 0.0
             || !std::isfinite(loaded.outputLevelPercent)
             || loaded.outputLevelPercent < 0.0 || loaded.outputLevelPercent > 100.0
+            || !std::isfinite(loaded.waterfallRangeDb)
+            || loaded.waterfallRangeDb < 30.0 || loaded.waterfallRangeDb > 100.0
             || !validPttPort(loaded.pttPort)) {
         error = "Invalid settings values in " + path.string();
         return false;
@@ -304,11 +309,16 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         error = "PTT device path must be empty or absolute";
         return false;
     }
+    if (!std::isfinite(settings.waterfallRangeDb)
+            || settings.waterfallRangeDb < 30.0 || settings.waterfallRangeDb > 100.0) {
+        error = "Waterfall dynamic range must be between 30 and 100 dB";
+        return false;
+    }
     if (!ensureDirectory(path.parent_path(), error)) {
         return false;
     }
     std::ostringstream output;
-    output << "modemy 7\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 8\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << "device_index=" << settings.deviceIndex << '\n'
            << "device_label=" << std::quoted(settings.deviceLabel) << '\n'
            << "modem=" << std::quoted(settings.modem) << '\n'
@@ -323,7 +333,8 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
            << "squelch_threshold_dbfs=" << settings.squelchThresholdDbfs << '\n'
            << "squelch_mode=" << squelchMode << '\n'
            << "squelch_band_threshold_dbfs=" << settings.squelchBandThresholdDbfs << '\n'
-           << "squelch_relative_threshold_db=" << settings.squelchRelativeThresholdDb << '\n';
+           << "squelch_relative_threshold_db=" << settings.squelchRelativeThresholdDb << '\n'
+           << "waterfall_range_db=" << settings.waterfallRangeDb << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

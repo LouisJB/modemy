@@ -36,6 +36,7 @@ bool testSettings(const std::filesystem::path& directory) {
     original.squelchMode = rtty::SquelchMode::Relative;
     original.squelchBandThresholdDbfs = -61;
     original.squelchRelativeThresholdDb = 9;
+    original.waterfallRangeDb = 65.0;
     original.outputLevelPercent = 45;
     original.pttPort = "/dev/serial/by-id/USB \"radio\"";
     rtty::AppSettings loaded;
@@ -59,6 +60,7 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.squelchMode == original.squelchMode
                       && loaded.squelchBandThresholdDbfs == original.squelchBandThresholdDbfs
                       && loaded.squelchRelativeThresholdDb == original.squelchRelativeThresholdDb
+                      && loaded.waterfallRangeDb == original.waterfallRangeDb
                       && loaded.outputLevelPercent == original.outputLevelPercent
                       && loaded.pttPort == original.pttPort,
                       "Settings did not round-trip")) {
@@ -68,13 +70,14 @@ bool testSettings(const std::filesystem::path& directory) {
         std::ifstream input(path);
         const std::string contents{std::istreambuf_iterator<char>(input),
                                    std::istreambuf_iterator<char>()};
-        if (!check(contents.find("modemy 7\n") == 0
+        if (!check(contents.find("modemy 8\n") == 0
                    && contents.find("device_index=3\n") != std::string::npos
                    && contents.find("squelch_enabled=1\n") != std::string::npos
                    && contents.find("squelch_threshold_dbfs=-52\n") != std::string::npos
                    && contents.find("squelch_mode=relative\n") != std::string::npos
                    && contents.find("squelch_band_threshold_dbfs=-61\n") != std::string::npos
                    && contents.find("squelch_relative_threshold_db=9\n") != std::string::npos
+                   && contents.find("waterfall_range_db=65\n") != std::string::npos
                    && contents.find("ptt_port=\"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
                        != std::string::npos,
                    "Settings were not saved as named properties")) {
@@ -203,12 +206,34 @@ bool testSettings(const std::filesystem::path& directory) {
                "Version 6 squelch settings did not preserve wideband behavior")) {
         return false;
     }
+    {
+        std::ofstream previous(path);
+        previous << "modemy 7\ndevice_index=3\ndevice_label=\"Device\"\n"
+                    "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                    "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                    "afc_enabled=0\nptt_port=\"\"\nsquelch_enabled=1\n"
+                    "squelch_threshold_dbfs=-50\nsquelch_mode=wideband\n"
+                    "squelch_band_threshold_dbfs=-40\n"
+                    "squelch_relative_threshold_db=6\n";
+        previous.close();
+        if (!check(rtty::loadSettings(path, loaded, found, error) && found
+                   && loaded.waterfallRangeDb == 75.0,
+                   "Version 7 settings did not default waterfall range")) {
+            return false;
+        }
+    }
     original.squelchThresholdDbfs = -81;
     if (!check(!rtty::saveSettings(path, original, error) && !error.empty(),
                "Out-of-range squelch threshold was saved")) {
         return false;
     }
     original.squelchThresholdDbfs = -52;
+    original.waterfallRangeDb = 101.0;
+    if (!check(!rtty::saveSettings(path, original, error) && !error.empty(),
+               "Out-of-range waterfall range was saved")) {
+        return false;
+    }
+    original.waterfallRangeDb = 65.0;
     if (!check(rtty::saveSettings(path, original, error), "Could not save squelch settings")) {
         return false;
     }

@@ -133,7 +133,8 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `[` / `]`: Lower/raise the squelch threshold by 1 dB
 - `w`: Toggle waterfall frequency, time, and level annotations
 - `p`: Toggle waterfall peak markers
-- `+` / `-`: Narrow/widen the waterfall display range by 5 dB
+- `+` / `-`: Narrow/widen the waterfall display range by 5 dB; the selected
+  dynamic range is saved when RX exits normally
 
 ### RX squelch
 

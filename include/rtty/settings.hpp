@@ -22,6 +22,7 @@ struct AppSettings {
     SquelchMode squelchMode = SquelchMode::Wideband;
     int squelchBandThresholdDbfs = kSquelchDefaultDbfs;
     int squelchRelativeThresholdDb = kSquelchDefaultRelativeDb;
+    double waterfallRangeDb = 75.0;
     double outputLevelPercent = 35.0;
     std::string pttPort;
 };

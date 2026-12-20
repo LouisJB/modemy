@@ -1030,7 +1030,7 @@ int main(int argc, char** argv) {
     bool quit = false;
     bool waterfallGuides = true;
     bool showWaterfallPeaks = true;
-    float waterfallRangeDb = 75.0F;
+    float waterfallRangeDb = static_cast<float>(settings.waterfallRangeDb);
     double centerFrequency = options.centerFrequency;
     const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
     std::size_t baudPosition = 0;
@@ -1446,6 +1446,7 @@ int main(int argc, char** argv) {
     settings.squelchMode = squelch.status().mode;
     settings.squelchBandThresholdDbfs = squelch.status().bandThresholdDbfs;
     settings.squelchRelativeThresholdDb = squelch.status().relativeThresholdDb;
+    settings.waterfallRangeDb = waterfallRangeDb;
     const bool saved = rtty::saveSettings(directory / "rx.conf", settings, settingsError);
     if (!saved) {
         std::cerr << "Could not save RX settings: " << settingsError << '\n';
