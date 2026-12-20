@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 #ifdef __APPLE__
 #include <util.h>
@@ -28,7 +29,9 @@ public:
     Receiver(const char* executable, const std::filesystem::path& home,
              bool inputZero, bool invalidDevice = false, bool interactive = true,
              bool signal = false, const char* terminal = "xterm",
-             const char* pskSignal = nullptr) {
+             const char* pskSignal = nullptr,
+             const char* extraOption = nullptr,
+             const char* extraValue = nullptr) {
         winsize size{};
         size.ws_row = 40;
         size.ws_col = 120;
@@ -73,11 +76,19 @@ public:
             } else {
                 unsetenv("MODEMY_TEST_PSK");
             }
+            std::vector<char*> arguments = {const_cast<char*>(executable)};
             if (invalidDevice) {
-                execl(executable, executable, "--device", "0", nullptr);
-            } else {
-                execl(executable, executable, nullptr);
+                arguments.push_back(const_cast<char*>("--device"));
+                arguments.push_back(const_cast<char*>("0"));
             }
+            if (extraOption != nullptr) {
+                arguments.push_back(const_cast<char*>(extraOption));
+                if (extraValue != nullptr) {
+                    arguments.push_back(const_cast<char*>(extraValue));
+                }
+            }
+            arguments.push_back(nullptr);
+            execv(executable, arguments.data());
             _exit(127);
         }
     }
@@ -512,6 +523,30 @@ bool testTxTuning(const char* executable, const std::filesystem::path& directory
                     - 2220.0) > 0.001) {
         std::cerr << "Tune mode did not save its adjusted center frequency\n";
         return false;
+    }
+    for (const bool tuneMode : {false, true}) {
+        const auto totHome = directory / (tuneMode ? "tune-tot" : "text-tot");
+        std::filesystem::create_directories(totHome / ".modemy");
+        {
+            std::ofstream config(totHome / ".modemy" / "tx.conf");
+            config << "modemy 6\ndevice_index=0\n"
+                      "device_label=\"Output only (Fake Audio)\"\n"
+                      "modem=\"RTTY\"\nbaud_rate=45.45\n"
+                      "center_frequency=2210\nshift=170\nreverse_polarity=0\n"
+                      "output_level_percent=35\nafc_enabled=0\nptt_port=\"\"\n"
+                      "squelch_enabled=0\nsquelch_threshold_dbfs=-40\n";
+        }
+        Receiver timed(executable, totHome, true, false, true, false,
+                       "xterm", nullptr, "--tot-minutes", "0.02");
+        const std::string startKey = tuneMode ? "\007" : "\033OQ";
+        if (!timed.waitFor("Ctrl+G Tune") || !timed.send(startKey)
+                || !timed.waitFor(tuneMode ? "TUNING" : "TRANSMITTING")
+                || !timed.waitFor("on-transmit limit reached")
+                || !timed.send("\033[21~") || !timed.exitsWith(0)) {
+            std::cerr << (tuneMode ? "Tune" : "Text")
+                      << " TX did not stop at its time limit\n";
+            return false;
+        }
     }
     return true;
 }

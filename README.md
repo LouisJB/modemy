@@ -188,6 +188,11 @@ squelch if it interferes with reception.
 - `F11`: Configure an optional serial device for RTS PTT (while stopped)
 - `F12`: Select a mode (while stopped)
 
+TX has a four-minute time-on-transmit limit by default. Set `--tot-minutes N`
+to choose another limit; `--tot-minutes 0` disables it. The limit applies to
+text transmission and tune mode and starts when audio begins or PTT keys. When
+it expires, transmission stops and unsent text remains in the TX buffer.
+
 In device-selection menus, use Up/Down (or `j`/`k`) and Enter; Esc cancels.
 The mode menu uses Up/Down and Enter; Esc cancels.
 
@@ -219,6 +224,7 @@ Set the initial TX level from the command line if desired:
 
 ```sh
 ./build/modemy-tx --output-level 25
+./build/modemy-tx --tot-minutes 6
 ```
 
 ### Serial RTS PTT

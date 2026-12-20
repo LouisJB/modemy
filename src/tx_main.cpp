@@ -100,6 +100,7 @@ struct Options {
     double centerFrequency = 2210.0;
     double shift = 170.0;
     double outputLevelPercent = 35.0;
+    double totMinutes = 4.0;
     bool reversePolarity = false;
     bool listDevices = false;
     bool help = false;
@@ -134,6 +135,7 @@ void printUsage(const char* executable) {
         << "  --center HZ          Audio center (default 2210)\n"
         << "  --shift HZ           Tone separation (default 170)\n"
         << "  --output-level PCT   Output level from 0 to 100 (default 35)\n"
+        << "  --tot-minutes MIN    TX time limit (default 4; 0 disables)\n"
         << "  --reverse            Start with reversed polarity\n"
         << "  --normal             Start with normal polarity\n"
         << "  --help               Show this help\n";
@@ -165,6 +167,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 options.shift = std::stod(argv[++i]);
             } else if (argument == "--output-level" && i + 1 < argc) {
                 options.outputLevelPercent = std::stod(argv[++i]);
+            } else if (argument == "--tot-minutes" && i + 1 < argc) {
+                options.totMinutes = std::stod(argv[++i]);
             } else {
                 std::cerr << "Unknown or incomplete option: " << argument << '\n';
                 printUsage(argv[0]);
@@ -180,14 +184,16 @@ bool parseOptions(int argc, char** argv, Options& options) {
             || !std::isfinite(options.centerFrequency)
             || !std::isfinite(options.shift)
             || !std::isfinite(options.outputLevelPercent)
+            || !std::isfinite(options.totMinutes)
             || options.baudRate < 1.0 || options.baudRate > 1000.0
             || options.outputLevelPercent < 0.0
             || options.outputLevelPercent > 100.0
+            || options.totMinutes < 0.0 || options.totMinutes > 1440.0
             || options.shift <= 0.0 || options.centerFrequency <= 0.0
             || options.centerFrequency >= kSampleRate / 2.0) {
         std::cerr << "Baud must be between 1 and 1000, output level between "
-                     "0 and 100, shift must be "
-                     "positive, and the center must be between 0 Hz and "
+                     "0 and 100, TX time limit must be between 0 and 1440 minutes, "
+                     "shift must be positive, and the center must be between 0 Hz and "
                      "the 24 kHz Nyquist limit.\n";
         return false;
     }
@@ -380,7 +386,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             bool reversePolarity, float outputLevel, const std::string& pttPort,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
-            const std::string& message, bool tuneMode) {
+            const std::string& message, bool tuneMode, double totMinutes) {
     erase();
     int rows;
     int columns;
@@ -391,8 +397,11 @@ void drawUi(const rtty::TransmitBuffer::View& view,
 
     attron(style(kPairTitle, A_BOLD));
     const std::string title(modem.transmitTitle);
-    const std::string timer = elapsed
+    std::string timer = elapsed
         ? "TX " + std::to_string(elapsed->count()) + "s" : "";
+    if (elapsed && totMinutes > 0.0) {
+        timer += "/" + std::to_string(static_cast<int>(std::ceil(totMinutes))) + "m";
+    }
     const int timerColumn = columns - 2 - static_cast<int>(timer.size());
     const bool showTimer = !timer.empty() && timerColumn >= 2;
     const int titleWidth = showTimer
@@ -664,6 +673,7 @@ int main(int argc, char** argv) {
     bool returnAfterQueue = false;
     bool tuneMode = false;
     std::unique_ptr<TuneToneModem> tuneTone;
+    std::optional<rtty::TransmitTimer::Clock::time_point> totStarted;
     rtty::TransmitTimer transmitTimer;
     const auto settleFinishedPlayback = [&]() {
         if (tuneMode && !playback.requested() && !playback.active()) {
@@ -691,6 +701,32 @@ int main(int argc, char** argv) {
     };
     while (!quit) {
         settleFinishedPlayback();
+        const auto timerNow = rtty::TransmitTimer::Clock::now();
+        if (playback.active() || playback.pttKeyed()) {
+            if (!totStarted) {
+                totStarted = timerNow;
+            }
+            const auto limit = std::chrono::duration<double>(
+                options.totMinutes * 60.0);
+            if (options.totMinutes > 0.0 && timerNow - *totStarted >= limit) {
+                if (tuneMode) {
+                    playback.stop();
+                    tuneTone.reset();
+                    serialPtt.reset();
+                    tuneMode = false;
+                } else {
+                    playback.stop();
+                    textBuffer.endTransmission(playback.writtenCharacters());
+                    encoder.reset();
+                    serialPtt.reset();
+                }
+                returnAfterQueue = false;
+                totStarted.reset();
+                message = "Time-on-transmit limit reached; TX stopped";
+            }
+        } else if (!playback.requested()) {
+            totStarted.reset();
+        }
         if (textBuffer.operationCount() > kMaximumTextLength * 4) {
             textBuffer.compactWritten(playback.writtenCharacters());
         }
@@ -706,7 +742,7 @@ int main(int argc, char** argv) {
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
-               message, tuneMode);
+               message, tuneMode, options.totMinutes);
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());
