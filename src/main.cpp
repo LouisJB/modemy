@@ -6,6 +6,7 @@
 #include "rtty/modems/olivia/receive.hpp"
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
+#include "rtty/modems/thor/receive.hpp"
 #include "rtty/modem_menu.hpp"
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
@@ -648,6 +649,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddstr(3, 2, "MODE");
     const bool bandwidthMode = modem.family == rtty::ModemFamily::Psk
         || modem.family == rtty::ModemFamily::DominoEx
+        || modem.family == rtty::ModemFamily::Thor
         || modem.family == rtty::ModemFamily::Olivia
         || modem.family == rtty::ModemFamily::Contestia;
     mvaddstr(4, 2, bandwidthMode ? "RANGE" : "TONES");
@@ -1095,6 +1097,9 @@ int main(int argc, char** argv) {
             || (modem.family == rtty::ModemFamily::DominoEx
                 && static_cast<rtty::modems::dominoex::ReceiveModem&>(
                        *decoder).synchronized())
+            || (modem.family == rtty::ModemFamily::Thor
+                && static_cast<rtty::modems::thor::ReceiveModem&>(*decoder)
+                       .synchronized())
             || ((modem.family == rtty::ModemFamily::Olivia
                  || modem.family == rtty::ModemFamily::Contestia)
                 && static_cast<rtty::modems::olivia::ReceiveModem&>(
@@ -1410,10 +1415,12 @@ int main(int argc, char** argv) {
                                 ? " selected; waiting for PSK preamble"
                                 : (selected.family == rtty::ModemFamily::DominoEx
                                     ? " selected; waiting for DominoEX header"
+                                    : (selected.family == rtty::ModemFamily::Thor
+                                        ? " selected; waiting for THOR16 preamble"
                                     : ((selected.family == rtty::ModemFamily::Olivia
                                         || selected.family == rtty::ModemFamily::Contestia)
                                         ? " selected; waiting for block"
-                                        : " selected; waiting for tuning preamble"))));
+                                        : " selected; waiting for tuning preamble")))));
                 }
             }
             break;

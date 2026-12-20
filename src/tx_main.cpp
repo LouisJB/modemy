@@ -446,6 +446,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvprintw(3, 30, "%.0f", centerFrequency);
     mvprintw(3, 42, modem.family == rtty::ModemFamily::Psk
                       || modem.family == rtty::ModemFamily::DominoEx
+                      || modem.family == rtty::ModemFamily::Thor
                       || modem.family == rtty::ModemFamily::Olivia
                       || modem.family == rtty::ModemFamily::Contestia
         ? "%.1f" : "%.0f", rangeValue);

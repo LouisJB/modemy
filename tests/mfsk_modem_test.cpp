@@ -235,6 +235,9 @@ bool testCharacterCompletionBoundary(const rtty::ModemDescriptor& modem) {
     } else if (modem.family == rtty::ModemFamily::Contestia) {
         sampleCount = static_cast<std::size_t>(
             std::llround(33.0 * kSampleRate / modem.fixedBaudRate));
+    } else if (modem.family == rtty::ModemFamily::Thor) {
+        sampleCount = static_cast<std::size_t>(
+            std::llround(70.0 * kSampleRate / modem.fixedBaudRate));
     } else {
         sampleCount = static_cast<std::size_t>(
             std::llround(65.0 * kSampleRate / modem.fixedBaudRate));

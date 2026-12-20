@@ -10,7 +10,7 @@ controls, configuration, mode details, and interoperability limitations.
 ## Current functionality
 
 - RX and TX support for RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63,
-  DominoEX11, Olivia 8/250, Olivia 8/500, and Contestia 8/250.
+  DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, and Contestia 8/250.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
 - Optional serial RTS PTT, disabled by default; CAT control is not implemented.
@@ -27,6 +27,9 @@ controls, configuration, mode details, and interoperability limitations.
 - MFSK32, BPSK31/63, and DominoEX11 have application-loopback coverage but
   still need external fldigi interoperability testing. DominoEX FEC is not
   implemented.
+- THOR16 primary ASCII RX/TX has application-loopback coverage. Its secondary
+  text and image channels are not implemented, and external fldigi
+  interoperability still needs testing.
 - AFC is limited to RTTY and PSK modes; PSK AFC still needs radio and fldigi
   testing. Squelch can suppress delayed decoded text.
 - RTS PTT has worked in a user radio test, but behavior depends on the radio,

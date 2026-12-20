@@ -18,6 +18,7 @@ application; RX and TX are configured independently.
 | BPSK31 | 31.25 baud; PSK31 Varicode |
 | BPSK63 | 62.5 baud; PSK31 Varicode |
 | DominoEX11 | 18-tone IFK+, approximately 10.77 baud; no FEC |
+| THOR16 | 18-tone IFK+, 15.625 baud; convolutional FEC |
 | Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
 | Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | Contestia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
@@ -199,7 +200,8 @@ The mode menu uses Up/Down and Enter; Esc cancels.
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
-lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11, and Olivia
+lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11,
+THOR16, and Olivia
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
 Contestia 8/250 converts lowercase letters to uppercase and supports spaces,
@@ -207,7 +209,7 @@ line breaks, and printable characters from `!` through `Z`; other characters
 are rejected.
 
 While stopped, Backspace edits the unsent TX buffer in every mode. During
-transmission, MFSK16/32, BPSK31/63, and DominoEX11 queue a backspace after any
+transmission, MFSK16/32, BPSK31/63, DominoEX11, and THOR16 queue a backspace after any
 already queued text; RTTY/ITA2, Olivia, and Contestia do not support it.
 When stopped, editing already transmitted text queues a backspace for the next
 start in the supported modes; RTTY, Olivia, and Contestia cannot erase transmitted text.
@@ -346,6 +348,15 @@ and tracks symbol timing from tone transitions.
 DominoEX FEC is not implemented; leave fldigi's optional FEC setting off. It
 has synthetic and application-loopback coverage; external fldigi audio testing
 is still needed.
+
+### THOR16
+
+THOR16 uses 18-tone IFK+ at 15.625 baud with the MFSK varicode, rate 1/2
+constraint-length-7 convolutional FEC, and 4x10 diagonal interleaver. TX sends
+the 16-symbol rising-tone acquisition preamble and primary text channel; RX
+locks to that preamble and decodes primary ASCII text. The secondary text and
+image channels are not implemented. The mode has application-loopback coverage;
+external fldigi audio interoperability still needs testing.
 
 ### Olivia
 

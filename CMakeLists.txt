@@ -38,6 +38,13 @@ add_library(modem_dominoex
 target_include_directories(modem_dominoex PUBLIC include)
 target_compile_options(modem_dominoex PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_thor
+    src/modems/thor/receive.cpp
+    src/modems/thor/transmit.cpp
+)
+target_include_directories(modem_thor PUBLIC include)
+target_compile_options(modem_thor PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(modem_olivia
     src/modems/olivia/receive.cpp
     src/modems/olivia/transmit.cpp
@@ -49,7 +56,7 @@ add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC
-    modem_rtty modem_mfsk modem_psk modem_dominoex modem_olivia
+    modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia
 )
 
 add_library(app_settings src/settings.cpp)
@@ -138,6 +145,11 @@ add_executable(dominoex_modem_test tests/dominoex_modem_test.cpp)
 target_link_libraries(dominoex_modem_test PRIVATE modem_catalog)
 target_compile_options(dominoex_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME dominoex_modem_test COMMAND dominoex_modem_test)
+
+add_executable(thor_modem_test tests/thor_modem_test.cpp)
+target_link_libraries(thor_modem_test PRIVATE modem_catalog)
+target_compile_options(thor_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME thor_modem_test COMMAND thor_modem_test)
 
 add_executable(audio_playback_test
     src/audio_playback.cpp

@@ -12,11 +12,13 @@
 #include "rtty/modems/psk/wire.hpp"
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modems/rtty/transmit.hpp"
+#include "rtty/modems/thor/receive.hpp"
+#include "rtty/modems/thor/transmit.hpp"
 
 namespace rtty {
 namespace {
 
-constexpr std::array<ModemDescriptor, 10> kModems = {{
+constexpr std::array<ModemDescriptor, 11> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -156,12 +158,26 @@ constexpr std::array<ModemDescriptor, 10> kModems = {{
         31.25,
         250.0,
         125.0
+    },
+    {
+        "THOR16",
+        "THOR16 RX  |  18-tone IFK+  |  FEC",
+        "THOR16 TX  |  18-tone IFK+ + FEC  |  audio only",
+        "18-tone IFK+; 15.625 symbols/s",
+        "Varicode + Viterbi FEC",
+        "BW",
+        ModemFamily::Thor,
+        false,
+        false,
+        modems::thor::kBaudRate,
+        modems::thor::kBandwidth,
+        modems::thor::kHalfSpan
     }
 }};
 
 }  // namespace
 
-const std::array<ModemDescriptor, 10>& modemCatalog() {
+const std::array<ModemDescriptor, 11>& modemCatalog() {
     return kModems;
 }
 
@@ -197,6 +213,10 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
         return std::make_unique<modems::dominoex::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency);
     }
+    if (modem.family == ModemFamily::Thor) {
+        return std::make_unique<modems::thor::ReceiveModem>(
+            settings.sampleRate, settings.centerFrequency);
+    }
     if (modem.family == ModemFamily::Olivia || modem.family == ModemFamily::Contestia) {
         return std::make_unique<modems::olivia::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency, modems::olivia::Parameters{
@@ -226,6 +246,10 @@ std::unique_ptr<TransmitModem> createTransmitModem(
     }
     if (modem.family == ModemFamily::DominoEx) {
         return std::make_unique<modems::dominoex::TransmitModem>(
+            settings.sampleRate, settings.centerFrequency);
+    }
+    if (modem.family == ModemFamily::Thor) {
+        return std::make_unique<modems::thor::TransmitModem>(
             settings.sampleRate, settings.centerFrequency);
     }
     if (modem.family == ModemFamily::Olivia || modem.family == ModemFamily::Contestia) {
