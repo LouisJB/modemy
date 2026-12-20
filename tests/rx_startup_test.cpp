@@ -485,6 +485,34 @@ bool testTxTuning(const char* executable, const std::filesystem::path& directory
             return false;
         }
     }
+    const auto tuneHome = directory / "live-tune";
+    std::filesystem::create_directories(tuneHome / ".modemy");
+    {
+        std::ofstream config(tuneHome / ".modemy" / "tx.conf");
+        config << "modemy 6\ndevice_index=0\n"
+                  "device_label=\"Output only (Fake Audio)\"\n"
+                  "modem=\"RTTY\"\nbaud_rate=45.45\n"
+                  "center_frequency=2210\nshift=170\nreverse_polarity=0\n"
+                  "output_level_percent=35\nafc_enabled=0\nptt_port=\"\"\n"
+                  "squelch_enabled=0\nsquelch_threshold_dbfs=-40\n";
+    }
+    Receiver tune(executable, tuneHome, true);
+    if (!tune.waitFor("Ctrl+G Tune") || !tune.send("\007")
+            || !tune.waitFor("TUNING") || !tune.send("\033[C")
+            || !tune.send("\007") || !tune.send("\033[21~")
+            || !tune.exitsWith(0)) {
+        std::cerr << "Tune mode did not start, retune, stop, and exit\n";
+        return false;
+    }
+    const std::string tunedSettings = readFile(tuneHome / ".modemy" / "tx.conf");
+    const auto tunedCenterPosition = tunedSettings.find("center_frequency=");
+    if (tunedCenterPosition == std::string::npos
+            || std::abs(std::stod(tunedSettings.substr(
+                    tunedCenterPosition + std::string("center_frequency=").size()))
+                    - 2220.0) > 0.001) {
+        std::cerr << "Tune mode did not save its adjusted center frequency\n";
+        return false;
+    }
     return true;
 }
 

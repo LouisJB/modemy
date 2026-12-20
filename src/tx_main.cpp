@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <csignal>
 #include <exception>
@@ -36,6 +37,7 @@ public:
 };
 constexpr int kCtrlR = 18;
 constexpr int kCtrlT = 20;
+constexpr int kCtrlG = 7;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
 constexpr short kPairActive = 3;
@@ -43,6 +45,55 @@ constexpr short kPairWarning = 4;
 constexpr short kPairError = 5;
 constexpr short kPairControls = 6;
 constexpr std::size_t kMaximumTextLength = 8192;
+
+class TuneToneModem final : public rtty::TransmitModem {
+public:
+    TuneToneModem(double sampleRate, double frequency)
+        : sampleRate_(sampleRate), frequency_(frequency) {}
+
+    bool enqueueCharacter(char, std::string& error) override {
+        error = "Text cannot be queued during tune mode";
+        return false;
+    }
+
+    void finishAfterQueue() override {
+        requestStop();
+    }
+
+    void requestStop() override {
+        stopRequested_.store(true);
+    }
+
+    bool render(float* samples, std::size_t count) override {
+        constexpr double amplitude = 0.5;
+        constexpr double fadeStep = amplitude / 480.0;
+        const bool stopping = stopRequested_.load();
+        const double frequency = frequency_.load();
+        const double phaseStep = 2.0 * 3.14159265358979323846
+            * frequency / sampleRate_;
+        for (std::size_t i = 0; i < count; ++i) {
+            gain_ = stopping ? std::max(0.0, gain_ - fadeStep)
+                             : std::min(amplitude, gain_ + fadeStep);
+            samples[i] = static_cast<float>(gain_ * std::sin(phase_));
+            phase_ += phaseStep;
+            if (phase_ >= 2.0 * 3.14159265358979323846) {
+                phase_ -= 2.0 * 3.14159265358979323846;
+            }
+        }
+        return stopping && gain_ == 0.0;
+    }
+
+    void setFrequency(double frequency) {
+        frequency_.store(frequency);
+    }
+
+private:
+    double sampleRate_;
+    std::atomic<double> frequency_;
+    std::atomic<bool> stopRequested_{false};
+    double phase_ = 0.0;
+    double gain_ = 0.0;
+};
 
 struct Options {
     double baudRate = 45.45;
@@ -329,7 +380,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             bool reversePolarity, float outputLevel, const std::string& pttPort,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
-            const std::string& message) {
+            const std::string& message, bool tuneMode) {
     erase();
     int rows;
     int columns;
@@ -357,7 +408,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
 
     const bool active = playback.active();
     const bool opening = playback.requested() && !active;
-    const char* state = active ? "TRANSMITTING"
+    const char* state = tuneMode ? (active ? "TUNING" : "OPENING TUNE")
+        : active ? "TRANSMITTING"
         : (opening ? "OPENING" : "STOPPED");
     const short statePair = active ? kPairActive
         : (opening ? kPairWarning : kPairError);
@@ -402,7 +454,9 @@ void drawUi(const rtty::TransmitBuffer::View& view,
 
     mvhline(5, 0, ACS_HLINE, columns);
     attron(style(kPairActive, A_BOLD));
-    mvaddstr(5, 2, "TX TEXT  |  bright: output  dim: pending");
+    mvaddstr(5, 2, tuneMode
+        ? "TUNE MODE  |  steady tone; arrows adjust frequency"
+        : "TX TEXT  |  bright: output  dim: pending");
     attroff(style(kPairActive, A_BOLD));
     const int textTop = 7;
     const int textBottom = std::max(textTop, rows - 4);
@@ -430,7 +484,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
     const std::string controls = std::string(
-        "F1/9 Up/Dn Level F2 Start/Stop F3 Clear F4 Dev ")
+        "F1/9 Up/Dn Level Ctrl+G Tune F2 Start/Stop F3 Clear F4 Dev ")
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
         + "F7/8 Tune F12 Mode";
@@ -608,8 +662,19 @@ int main(int argc, char** argv) {
 
     bool quit = false;
     bool returnAfterQueue = false;
+    bool tuneMode = false;
+    std::unique_ptr<TuneToneModem> tuneTone;
     rtty::TransmitTimer transmitTimer;
     const auto settleFinishedPlayback = [&]() {
+        if (tuneMode && !playback.requested() && !playback.active()) {
+            const std::string playbackError = playback.error();
+            playback.stop();
+            tuneTone.reset();
+            serialPtt.reset();
+            tuneMode = false;
+            returnAfterQueue = false;
+            message = playbackError.empty() ? "Tune mode stopped" : playbackError;
+        }
         if (encoder && !playback.requested() && !playback.active()) {
             playback.stop();
             textBuffer.endTransmission(playback.writtenCharacters());
@@ -641,7 +706,7 @@ int main(int argc, char** argv) {
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
-               message);
+               message, tuneMode);
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());
@@ -689,19 +754,48 @@ int main(int argc, char** argv) {
         } else if (key == kCtrlR) {
             if (playback.finishAfterQueue()) {
                 returnAfterQueue = true;
-                message = "Finishing queued text before stopping TX";
+                message = tuneMode ? "Stopping tune mode"
+                    : "Finishing queued text before stopping TX";
             } else {
                 message = "No active transmission to finish";
+            }
+        } else if (key == kCtrlG) {
+            if (tuneMode) {
+                playback.stop();
+                tuneTone.reset();
+                serialPtt.reset();
+                tuneMode = false;
+                returnAfterQueue = false;
+                message = "Tune mode stopped";
+            } else if (playback.requested() || playback.active()) {
+                message = "Stop text transmission before entering tune mode";
+            } else {
+                tuneTone = std::make_unique<TuneToneModem>(
+                    kSampleRate, centerFrequency);
+                if (!pttPort.empty()) {
+                    serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+                }
+                playback.start(selectedDevice, *tuneTone, serialPtt.get());
+                tuneMode = true;
+                message = "Tune mode started; use arrows to adjust frequency";
             }
         } else if (key == KEY_F(2) || key == kCtrlT) {
             if (playback.requested() || playback.active()) {
                 if (key == KEY_F(2)) {
                     playback.stop();
-                    textBuffer.endTransmission(playback.writtenCharacters());
-                    encoder.reset();
-                    serialPtt.reset();
-                    returnAfterQueue = false;
-                    message = "Transmission stopped; unsent text retained";
+                    if (tuneMode) {
+                        tuneTone.reset();
+                        serialPtt.reset();
+                        tuneMode = false;
+                        returnAfterQueue = false;
+                        message = "Tune mode stopped";
+                    } else {
+                        textBuffer.endTransmission(playback.writtenCharacters());
+                        encoder.reset();
+                        serialPtt.reset();
+                        returnAfterQueue = false;
+                        message = "Transmission stopped; unsent text retained";
+                    }
                 }
             } else {
                 settleFinishedPlayback();
@@ -724,7 +818,7 @@ int main(int argc, char** argv) {
                 }
             }
         } else if (key == KEY_F(3)) {
-            if (playback.requested() || playback.active()) {
+            if ((playback.requested() || playback.active()) && !tuneMode) {
                 message = "Stop transmission before clearing the buffer";
             } else {
                 textBuffer.clear();
@@ -753,7 +847,7 @@ int main(int argc, char** argv) {
             if (!modem.adjustableBaud) {
                 message = std::string(modem.name) + " uses its fixed "
                     + std::to_string(modem.fixedBaudRate) + " baud rate";
-            } else if (playback.requested() || playback.active()) {
+            } else if ((playback.requested() || playback.active()) && !tuneMode) {
                 message = "Stop transmission before changing baud rate";
             } else {
                 baudPosition = (baudPosition + 1) % baudRates.size();
@@ -764,7 +858,7 @@ int main(int argc, char** argv) {
             if (!modem.adjustablePolarity) {
                 message = "Polarity reversal is not available for "
                     + std::string(modem.name);
-            } else if (playback.requested() || playback.active()) {
+            } else if ((playback.requested() || playback.active()) && !tuneMode) {
                 message = "Stop transmission before changing polarity";
             } else {
                 reversePolarity = !reversePolarity;
@@ -773,7 +867,20 @@ int main(int argc, char** argv) {
             }
         } else if (tuningStep != 0) {
             if (playback.requested() || playback.active()) {
-                message = "Stop transmission before tuning";
+                if (tuneMode) {
+                    const double candidate = centerFrequency + tuningStep;
+                    if (candidate <= 100.0 || candidate >= kSampleRate / 2.0 - 100.0) {
+                        message = "Tune frequency must stay inside audio limits";
+                    } else {
+                        centerFrequency = candidate;
+                        tuneTone->setFrequency(centerFrequency);
+                        message = "Tune tone set to "
+                            + std::to_string(static_cast<int>(std::lround(centerFrequency)))
+                            + " Hz";
+                    }
+                } else {
+                    message = "Stop transmission before tuning";
+                }
             } else {
                 const double candidate = centerFrequency + tuningStep;
                 const double halfSpan =
@@ -788,7 +895,7 @@ int main(int argc, char** argv) {
                 }
             }
         } else if (key == KEY_BACKSPACE || key == 127 || key == 8) {
-            if (playback.requested() || playback.active()) {
+            if ((playback.requested() || playback.active()) && !tuneMode) {
                 if (!textView.text.empty()) {
                     if (textView.text.back() == '\n' || textView.text.back() == '\r') {
                         message = "Backspace cannot cross a transmitted line break";
@@ -823,7 +930,7 @@ int main(int argc, char** argv) {
         } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
             if (textView.text.size() >= kMaximumTextLength) {
                 message = "TX buffer is full";
-            } else if (playback.requested() || playback.active()) {
+            } else if ((playback.requested() || playback.active()) && !tuneMode) {
                 std::string encodeError;
                 if (encoder != nullptr && encoder->enqueueCharacter('\r', encodeError)) {
                     const auto carriageReturnOrdinal = encoder->queuedCharacters();
@@ -843,7 +950,7 @@ int main(int argc, char** argv) {
         } else if (key >= 32 && key <= 126) {
             if (textView.text.size() >= kMaximumTextLength) {
                 message = "TX buffer is full";
-            } else if (playback.requested() || playback.active()) {
+            } else if ((playback.requested() || playback.active()) && !tuneMode) {
                 std::string encodeError;
                 if (encoder != nullptr && encoder->enqueueCharacter(
                         static_cast<char>(key), encodeError)) {
@@ -859,6 +966,7 @@ int main(int argc, char** argv) {
 
     playback.stop();
     encoder.reset();
+    tuneTone.reset();
     serialPtt.reset();
     settings.deviceIndex = selectedDevice;
     settings.deviceLabel = deviceLabel(selectedDevice);

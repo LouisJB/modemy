@@ -170,6 +170,7 @@ squelch if it interferes with reception.
 
 - `F2`: Start or stop transmission (retain unsent text for the next start)
 - `Ctrl+T`: Start transmission
+- `Ctrl+G`: Start or stop a steady tune tone
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
 - `F3`: Clear the composed buffer (while stopped)
 - `F4`: Select an audio output device (while stopped)
@@ -179,6 +180,8 @@ squelch if it interferes with reception.
   (while stopped)
 - Shift + Left / Right: Decrease/increase audio center by 1 Hz (while stopped)
 - Ctrl + Left / Right: Decrease/increase audio center by 100 Hz (while stopped)
+- During tune mode, the tuning keys change the tone frequency live. The tone
+  fades down on stop; the TX output level and optional PTT apply.
 - `F1` / `F9` or Down / Up arrows: Decrease/increase TX output level by
   5 percentage points (live, 0-100%)
 - `F10`: Quit and save settings
