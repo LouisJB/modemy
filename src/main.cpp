@@ -86,6 +86,8 @@ struct UiSnapshot {
     std::string status;
     rtty::modems::rtty::SignalStatus signal;
     bool saveMessage;
+    bool followLive;
+    std::size_t textViewEnd;
 };
 
 struct SharedState {
@@ -94,7 +96,11 @@ struct SharedState {
     rtty::modems::rtty::SignalStatus signal;
     std::string message = "Opening audio input...";
     bool saveMessage = false;
+    bool followLive = true;
+    std::size_t textViewEnd = 0;
 };
+
+constexpr std::size_t kMaximumTextLength = 256 * 1024;
 
 void configureReceiveModem(rtty::ReceiveModem& modem,
                            SharedState& shared,
@@ -107,13 +113,20 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
         std::lock_guard<std::mutex> lock(shared.mutex);
         if (character == '\b') {
             rtty::erasePreviousCharacter(shared.decodedText);
+            shared.textViewEnd = std::min(shared.textViewEnd,
+                                          shared.decodedText.size());
             return;
         }
         shared.decodedText.push_back(character);
-        constexpr std::size_t maximumTextLength = 8192;
-        if (shared.decodedText.size() > maximumTextLength) {
+        if (shared.decodedText.size() > kMaximumTextLength) {
+            const std::size_t removed =
+                shared.decodedText.size() - kMaximumTextLength;
             shared.decodedText.erase(
-                0, shared.decodedText.size() - maximumTextLength);
+                0, removed);
+            if (!shared.followLive) {
+                shared.textViewEnd = shared.textViewEnd > removed
+                    ? shared.textViewEnd - removed : 0;
+            }
         }
     });
     if (descriptor.family == rtty::ModemFamily::Rtty) {
@@ -439,9 +452,46 @@ std::vector<std::string> wrappedLines(const std::string& text, int width) {
     return lines;
 }
 
+std::vector<std::size_t> wrappedLineEnds(const std::string& text, int width) {
+    std::vector<std::size_t> ends;
+    if (width <= 0) {
+        return {text.size()};
+    }
+    std::size_t lineLength = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char character = text[i];
+        if (character == '\n') {
+            if (ends.empty() || ends.back() != i) {
+                ends.push_back(i);
+            }
+            lineLength = 0;
+        } else if (character != '\r') {
+            if (lineLength >= static_cast<std::size_t>(width)) {
+                ends.push_back(i);
+                lineLength = 0;
+            }
+            ++lineLength;
+        }
+    }
+    if (ends.empty() || ends.back() != text.size()) {
+        ends.push_back(text.size());
+    }
+    return ends;
+}
+
+std::size_t textPageRows(int rows, int columns) {
+    int textHeader = 8;
+    if (rows >= 22 && columns >= 40) {
+        textHeader += std::min(12, rows - 19) + 2;
+    }
+    return static_cast<std::size_t>(
+        std::max(1, rows - 4 - (textHeader + 2)));
+}
+
 UiSnapshot snapshot(const SharedState& state) {
     std::lock_guard<std::mutex> lock(state.mutex);
-    return {state.decodedText, state.message, state.signal, state.saveMessage};
+    return {state.decodedText, state.message, state.signal, state.saveMessage,
+            state.followLive, state.textViewEnd};
 }
 
 void drawWaterfall(const rtty::AudioSpectrum::History& history,
@@ -768,7 +818,22 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     const int textTop = textHeader + 2;
     const int textBottom = std::max(textTop, rows - 4);
     const int textWidth = std::max(1, columns - 4);
-    const auto lines = wrappedLines(current.text + "|", textWidth);
+    const std::size_t viewEnd = current.followLive
+        ? current.text.size()
+        : std::min(current.textViewEnd, current.text.size());
+    const std::string viewText = current.text.substr(0, viewEnd)
+        + (current.followLive ? "|" : "");
+    if (!current.followLive) {
+        const std::size_t newCharacters = current.text.size() - viewEnd;
+        std::ostringstream scrollStatus;
+        scrollStatus << "SCROLLBACK  " << newCharacters
+                     << " new chars  End=live";
+        attron(style(kPairWarning, A_BOLD));
+        mvaddnstr(textHeader, 12, scrollStatus.str().c_str(),
+                  std::max(0, columns - 14));
+        attroff(style(kPairWarning, A_BOLD));
+    }
+    const auto lines = wrappedLines(viewText, textWidth);
     const std::size_t visibleCount = static_cast<std::size_t>(
         std::max(0, textBottom - textTop));
     const std::size_t firstLine = lines.size() > visibleCount
@@ -793,7 +858,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              "F9 Copy F10 Quit F11 Save F12 Mode  Arrows 10 Shift 1 Ctrl 100",
+              "F9 Copy F10 Quit F11 Save F12 Mode  Up/Dn PgUp/Dn Scroll Home/End",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
@@ -1045,6 +1110,71 @@ int main(int argc, char** argv) {
             continue;
         }
         switch (key) {
+        case KEY_PPAGE:
+        case KEY_UP: {
+            int rows;
+            int columns;
+            getmaxyx(stdscr, rows, columns);
+            const std::size_t pageRows = key == KEY_PPAGE
+                ? textPageRows(rows, columns) : 1;
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            const auto ends = wrappedLineEnds(
+                shared.decodedText, std::max(1, columns - 4));
+            const auto current = shared.followLive ? ends.end()
+                : std::lower_bound(ends.begin(), ends.end(), shared.textViewEnd);
+            const std::size_t currentEnd = shared.followLive ? ends.size()
+                : static_cast<std::size_t>(current - ends.begin()) + 1;
+            if (currentEnd > pageRows) {
+                const std::size_t targetEnd = currentEnd - pageRows;
+                shared.textViewEnd = ends[targetEnd - 1];
+                shared.followLive = false;
+            }
+            break;
+        }
+        case KEY_NPAGE:
+        case KEY_DOWN: {
+            int rows;
+            int columns;
+            getmaxyx(stdscr, rows, columns);
+            const std::size_t pageRows = key == KEY_NPAGE
+                ? textPageRows(rows, columns) : 1;
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            if (!shared.followLive) {
+                const auto ends = wrappedLineEnds(
+                    shared.decodedText, std::max(1, columns - 4));
+                const auto current = std::lower_bound(
+                    ends.begin(), ends.end(), shared.textViewEnd);
+                const std::size_t currentEnd =
+                    static_cast<std::size_t>(current - ends.begin()) + 1;
+                const std::size_t targetEnd = std::min(
+                    ends.size(), currentEnd + pageRows);
+                if (targetEnd >= ends.size()) {
+                    shared.followLive = true;
+                    shared.textViewEnd = 0;
+                } else {
+                    shared.textViewEnd = ends[targetEnd - 1];
+                }
+            }
+            break;
+        }
+        case KEY_HOME: {
+            int rows;
+            int columns;
+            getmaxyx(stdscr, rows, columns);
+            const std::size_t pageRows = textPageRows(rows, columns);
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            const auto ends = wrappedLineEnds(
+                shared.decodedText, std::max(1, columns - 4));
+            shared.followLive = false;
+            shared.textViewEnd = ends[std::min(pageRows, ends.size()) - 1];
+            break;
+        }
+        case KEY_END: {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.followLive = true;
+            shared.textViewEnd = 0;
+            break;
+        }
         case 'w':
         case 'W':
             waterfallGuides = !waterfallGuides;
@@ -1178,6 +1308,8 @@ int main(int argc, char** argv) {
             {
                 std::lock_guard<std::mutex> lock(shared.mutex);
                 shared.decodedText.clear();
+                shared.followLive = true;
+                shared.textViewEnd = 0;
                 shared.message = "RX buffer cleared";
             }
             break;

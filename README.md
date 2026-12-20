@@ -124,6 +124,9 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F10`: Quit and save settings
 - `F11`: Save the current RX buffer to a timestamped text file
 - `F12`: Select a mode
+- Page Up / Page Down: Scroll RX text by a page while reception continues
+- Up / Down arrows: Scroll RX text by one line
+- Home / End: Jump to the oldest retained text / resume live scrolling
 - `s`: Toggle RX squelch
 - `m`: Cycle squelch measurement mode
 - `[` / `]`: Lower/raise the squelch threshold by 1 dB
@@ -358,11 +361,12 @@ fldigi application and radio interoperability still need testing.
 
 ## Settings and saved text
 
-The RX text view ends with a `|` marker showing where the next decoded
-character will appear. The marker is display-only and is not copied or saved.
-F11 saves the current RX buffer (up to its most recent 8192 characters) to a
-new timestamped `~/.modemy/rx-*.txt` file. It does not clear the buffer; repeated
-saves create separate files.
+The live RX text view ends with a `|` marker showing where the next decoded
+character will appear. Page Up/Down scrolls the display while reception
+continues; Home jumps to the oldest retained text and End follows new text
+again. The buffer retains up to 256 KiB of recent decoded text. F11 saves the
+entire retained buffer to a new timestamped `~/.modemy/rx-*.txt` file. It does
+not clear the buffer; repeated saves create separate files.
 
 On a normal F10 exit, RX and TX separately save their selected audio device,
 mode, RTTY baud, audio center, shift, and polarity to `~/.modemy/rx.conf` and
