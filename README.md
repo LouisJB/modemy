@@ -190,11 +190,18 @@ squelch if it interferes with reception.
 - `F10`: Quit and save settings
 - `F11`: Configure an optional serial device for RTS PTT (while stopped)
 - `F12`: Select a mode (while stopped)
+- `Ctrl+N`: Toggle TX RSID for future transmissions (saved in `tx.conf`)
 
 TX has a four-minute time-on-transmit limit by default. Set `--tot-minutes N`
 to choose another limit; `--tot-minutes 0` disables it. The limit applies to
 text transmission and tune mode and starts when audio begins or PTT keys. When
 it expires, transmission stops and unsent text remains in the TX buffer.
+
+TX RSID is off by default. When enabled, a standard mode identifier is sent
+before the modem's normal preamble for each supported mode. RX listens for
+assigned RSIDs near the current audio center and adds a
+`[RSID found: MODE @ frequency Hz]` line to the RX text. It reports the
+detection without changing the selected modem or tuning frequency.
 
 In device-selection menus, use Up/Down (or `j`/`k`) and Enter; Esc cancels.
 The mode menu uses Up/Down and Enter; Esc cancels.

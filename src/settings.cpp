@@ -70,7 +70,8 @@ bool writeFile(int fd, const std::string& contents, std::string& error) {
 }
 
 bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
-                       int& reverse, int& afc, int& squelch, std::string& error) {
+                       int& reverse, int& afc, int& squelch, int& txRsid,
+                       std::string& error) {
     std::set<std::string> seen;
     for (;;) {
         input >> std::ws;
@@ -158,6 +159,8 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> settings.squelchRelativeThresholdDb;
         } else if (version >= 8 && key == "waterfall_range_db") {
             input >> settings.waterfallRangeDb;
+        } else if (version >= 9 && key == "tx_rsid_enabled") {
+            input >> txRsid;
         } else {
             error = "Unknown settings property: " + key;
             return false;
@@ -182,7 +185,8 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             || (version >= 7 && (seen.count("squelch_mode") == 0
                 || seen.count("squelch_band_threshold_dbfs") == 0
                 || seen.count("squelch_relative_threshold_db") == 0))
-            || (version >= 8 && seen.count("waterfall_range_db") == 0)) {
+            || (version >= 8 && seen.count("waterfall_range_db") == 0)
+            || (version >= 9 && seen.count("tx_rsid_enabled") == 0)) {
         error = "Missing required settings properties";
         return false;
     }
@@ -224,15 +228,18 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     int reverse = -1;
     int afc = 0;
     int squelch = 0;
+    int txRsid = 0;
     if (!(input >> header >> version) || header != "modemy"
             || (version != 1 && version != 2 && version != 3 && version != 4
-                && version != 5 && version != 6 && version != 7 && version != 8)) {
+                && version != 5 && version != 6 && version != 7 && version != 8
+                && version != 9)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
     if (version >= 4) {
         std::string detail;
-        if (!readNamedSettings(input, version, loaded, reverse, afc, squelch, detail)) {
+        if (!readNamedSettings(input, version, loaded, reverse, afc, squelch,
+                               txRsid, detail)) {
             error = "Invalid settings file " + path.string() + ": " + detail;
             return false;
         }
@@ -256,6 +263,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
             || loaded.modem.empty() || (reverse != 0 && reverse != 1)
             || (afc != 0 && afc != 1)
             || (squelch != 0 && squelch != 1)
+            || (txRsid != 0 && txRsid != 1)
             || loaded.squelchThresholdDbfs < kSquelchMinDbfs
             || loaded.squelchThresholdDbfs > kSquelchMaxDbfs
             || loaded.squelchBandThresholdDbfs < kSquelchMinDbfs
@@ -276,6 +284,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     loaded.reversePolarity = reverse == 1;
     loaded.afcEnabled = afc == 1;
     loaded.squelchEnabled = squelch == 1;
+    loaded.txRsidEnabled = txRsid == 1;
     settings = std::move(loaded);
     found = true;
     return true;
@@ -318,7 +327,7 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return false;
     }
     std::ostringstream output;
-    output << "modemy 8\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 9\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << "device_index=" << settings.deviceIndex << '\n'
            << "device_label=" << std::quoted(settings.deviceLabel) << '\n'
            << "modem=" << std::quoted(settings.modem) << '\n'
@@ -334,7 +343,8 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
            << "squelch_mode=" << squelchMode << '\n'
            << "squelch_band_threshold_dbfs=" << settings.squelchBandThresholdDbfs << '\n'
            << "squelch_relative_threshold_db=" << settings.squelchRelativeThresholdDb << '\n'
-           << "waterfall_range_db=" << settings.waterfallRangeDb << '\n';
+           << "waterfall_range_db=" << settings.waterfallRangeDb << '\n'
+           << "tx_rsid_enabled=" << (settings.txRsidEnabled ? 1 : 0) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

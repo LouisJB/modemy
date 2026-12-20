@@ -330,6 +330,19 @@ bool testSquelch(const char* executable, const std::filesystem::path& home) {
         && config.find("squelch_threshold_dbfs=-30\n") != std::string::npos;
 }
 
+bool testRsidReport(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    Receiver receiver(executable, home, true, false, true, false,
+                      "xterm", "RSID");
+    if (!receiver.waitFor("RSID found: MFSK16")
+            || !receiver.waitFor("[RSID found: MFSK16 @ 2210.0 Hz]")
+            || !receiver.send("\033[21~") || !receiver.exitsWith(0)) {
+        std::cerr << "RX did not report a detected RSID in the text status\n";
+        return false;
+    }
+    return true;
+}
+
 bool testTunedSquelch(const char* executable, const std::filesystem::path& home,
                       const char* mode, const char* label) {
     std::filesystem::create_directories(home / ".modemy");
@@ -496,6 +509,26 @@ bool testTxTuning(const char* executable, const std::filesystem::path& directory
             return false;
         }
     }
+    const auto rsidHome = directory / "rsid-toggle";
+    std::filesystem::create_directories(rsidHome / ".modemy");
+    {
+        std::ofstream config(rsidHome / ".modemy" / "tx.conf");
+        config << "modemy 6\ndevice_index=0\n"
+                  "device_label=\"Output only (Fake Audio)\"\n"
+                  "modem=\"RTTY\"\nbaud_rate=45.45\n"
+                  "center_frequency=2210\nshift=170\nreverse_polarity=0\n"
+                  "output_level_percent=35\nafc_enabled=0\nptt_port=\"\"\n"
+                  "squelch_enabled=0\nsquelch_threshold_dbfs=-40\n";
+    }
+    Receiver rsid(executable, rsidHome, true);
+    if (!rsid.waitFor("[Ctrl+N] RSID OFF") || !rsid.send("\016")
+            || !rsid.waitFor("RSID enabled for the next") || !rsid.send("\033[21~")
+            || !rsid.exitsWith(0)
+            || readFile(rsidHome / ".modemy" / "tx.conf").find(
+                "tx_rsid_enabled=1\n") == std::string::npos) {
+        std::cerr << "TX RSID toggle was not saved\n";
+        return false;
+    }
     const auto tuneHome = directory / "live-tune";
     std::filesystem::create_directories(tuneHome / ".modemy");
     {
@@ -596,6 +629,7 @@ int main(int argc, char** argv) {
         && testNonInteractive(argv[1], directory / "noninteractive")
         && testMissingSavedDevice(argv[1], directory / "missing")
         && testSquelch(argv[1], directory / "squelch")
+        && testRsidReport(argv[1], directory / "rsid-report")
         && testTunedSquelch(argv[1], directory / "band", "band", "BAND")
         && testTunedSquelch(argv[1], directory / "relative", "relative", "REL")
         && testPskAfc(argv[1], directory / "psk31", "BPSK31", "31")

@@ -38,6 +38,7 @@ public:
 constexpr int kCtrlR = 18;
 constexpr int kCtrlT = 20;
 constexpr int kCtrlG = 7;
+constexpr int kCtrlN = 14;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
 constexpr short kPairActive = 3;
@@ -384,6 +385,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             double baudRate,
             double centerFrequency, double rangeValue,
             bool reversePolarity, float outputLevel, const std::string& pttPort,
+            bool txRsidEnabled,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
             const std::string& message, bool tuneMode, double totMinutes) {
@@ -461,6 +463,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvprintw(4, 11, "%zu / %zu characters", view.text.size(), kMaximumTextLength);
     mvprintw(4, 40, "PTT %s", playback.pttFault() ? "ERROR"
              : (playback.pttKeyed() ? "KEYED" : (pttPort.empty() ? "OFF" : "RTS")));
+    mvprintw(4, 66, "[Ctrl+N] RSID %s", txRsidEnabled ? "ON" : "OFF");
 
     mvhline(5, 0, ACS_HLINE, columns);
     attron(style(kPairActive, A_BOLD));
@@ -501,7 +504,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              "Ctrl+T Start Ctrl+R Finish F10 Quit F11 PTT Left/Right Tune",
+              "Ctrl+T Start Ctrl+R Finish F10 Quit F11 PTT Ctrl+N RSID Tune",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
@@ -739,7 +742,7 @@ int main(int argc, char** argv) {
             rtty::modemRangeValue(modem, options.shift);
         drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
-               playback.outputLevel(), pttPort,
+               playback.outputLevel(), pttPort, settings.txRsidEnabled,
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
@@ -750,6 +753,11 @@ int main(int argc, char** argv) {
         const int tuningStep = rtty::tui::tuningStep(key);
         if (key == KEY_F(10)) {
             quit = true;
+        } else if (key == kCtrlN) {
+            settings.txRsidEnabled = !settings.txRsidEnabled;
+            message = settings.txRsidEnabled
+                ? "TX RSID enabled for the next transmission"
+                : "TX RSID disabled";
         } else if (key == KEY_F(12)) {
             if (playback.requested() || playback.active()) {
                 message = "Stop transmission before changing modem";
@@ -840,7 +848,8 @@ int main(int argc, char** argv) {
                     modems[static_cast<std::size_t>(selectedModem)];
                 auto nextEncoder = rtty::createTransmitModem(
                     selected, {kSampleRate, baudRate, centerFrequency,
-                               options.shift, reversePolarity});
+                               options.shift, reversePolarity,
+                               settings.txRsidEnabled});
                 std::string encodeError;
                 if (!textBuffer.queuePending(*nextEncoder, encodeError)) {
                     message = "Cannot transmit buffer: " + encodeError;

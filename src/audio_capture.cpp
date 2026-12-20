@@ -73,6 +73,17 @@ void AudioCapture::setSquelchBand(double centerHz, double halfWidthHz) {
     bandHalfWidthHz_ = halfWidthHz;
 }
 
+void AudioCapture::setRsidCenterFrequency(double centerHz) {
+    if (std::isfinite(centerHz) && centerHz > 0.0 && centerHz < sampleRate_ / 2.0)
+        rsidCenterFrequency_.store(centerHz);
+}
+
+void AudioCapture::setRsidCallback(
+        std::function<void(const rsid::Detection&)> callback) {
+    std::lock_guard<std::mutex> lock(rsidCallbackMutex_);
+    rsidCallback_ = std::move(callback);
+}
+
 std::string AudioCapture::error() const {
     std::lock_guard<std::mutex> lock(errorMutex_);
     return error_;
@@ -121,6 +132,7 @@ void AudioCapture::run(int deviceIndex) {
     }
 
     modem_.reset();
+    rsid::Detector rsidDetector(sampleRate_, rsidCenterFrequency_.load());
     active_.store(true);
     std::array<float, framesPerBuffer> buffer{};
 
@@ -173,6 +185,15 @@ void AudioCapture::run(int deviceIndex) {
             }
         }
         modem_.process(buffer.data(), buffer.size());
+        rsidDetector.setCenterFrequency(rsidCenterFrequency_.load());
+        if (const auto detected = rsidDetector.process(buffer.data(), buffer.size())) {
+            std::function<void(const rsid::Detection&)> callback;
+            {
+                std::lock_guard<std::mutex> lock(rsidCallbackMutex_);
+                callback = rsidCallback_;
+            }
+            if (callback) callback(*detected);
+        }
     }
 
     active_.store(false);

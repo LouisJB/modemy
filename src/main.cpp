@@ -25,6 +25,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <iomanip>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -970,6 +971,25 @@ int main(int argc, char** argv) {
     }
 
     SharedState shared;
+    const auto configureRsidReporting = [&shared](rtty::AudioCapture& input,
+                                                  double centerFrequency) {
+        input.setRsidCenterFrequency(centerFrequency);
+        input.setRsidCallback([&shared](const rtty::rsid::Detection& detection) {
+            std::ostringstream line;
+            line << "\n[RSID found: " << detection.mode.name << " @ "
+                 << std::fixed << std::setprecision(1)
+                 << detection.centerFrequency << " Hz]\n";
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.decodedText += line.str();
+            if (shared.decodedText.size() > kMaximumTextLength) {
+                shared.decodedText.erase(0,
+                    shared.decodedText.size() - kMaximumTextLength);
+            }
+            shared.followLive = true;
+            shared.textViewEnd = 0;
+            shared.message = "RSID found: " + std::string(detection.mode.name);
+        });
+    };
     int selectedModem = 0;
     bool reversePolarity = options.reversePolarity;
     bool afcEnabled = settingsFound && settings.afcEnabled;
@@ -1003,6 +1023,7 @@ int main(int argc, char** argv) {
     configureReceiveModem(*decoder, shared, initialModem, afcEnabled, squelch);
     auto capture = std::make_unique<rtty::AudioCapture>(
         *decoder, kSampleRate, squelch);
+    configureRsidReporting(*capture, options.centerFrequency);
     capture->setSquelchBand(options.centerFrequency,
         initialHalfSpan + (initialModem.adjustableBaud
             ? rttyBaudRate : initialModem.fixedBaudRate) / 2.0);
@@ -1082,6 +1103,7 @@ int main(int argc, char** argv) {
                   .baudRate()
             : modem.fixedBaudRate;
         const double activeCenter = effectiveCenter();
+        capture->setRsidCenterFrequency(activeCenter);
         const auto pskAfc = pskMode
             ? static_cast<rtty::modems::psk::ReceiveModem&>(*decoder).afcStatus()
             : rtty::modems::psk::AfcStatus{};
@@ -1399,6 +1421,7 @@ int main(int argc, char** argv) {
                     configureReceiveModem(*decoder, shared, selected, afcEnabled, squelch);
                     capture = std::make_unique<rtty::AudioCapture>(
                         *decoder, kSampleRate, squelch);
+                    configureRsidReporting(*capture, centerFrequency);
                     capture->setSquelchBand(centerFrequency,
                         rtty::modemHalfSpan(selected, options.shift)
                             + (selected.adjustableBaud

@@ -1,4 +1,5 @@
 #include "rtty/modem_catalog.hpp"
+#include "rtty/rsid.hpp"
 
 #include "rtty/modems/dominoex/receive.hpp"
 #include "rtty/modems/dominoex/transmit.hpp"
@@ -15,8 +16,66 @@
 #include "rtty/modems/thor/receive.hpp"
 #include "rtty/modems/thor/transmit.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
+
 namespace rtty {
 namespace {
+
+class RsidTransmitModem final : public TransmitModem {
+public:
+    RsidTransmitModem(std::unique_ptr<TransmitModem> modem,
+                      double sampleRate, double centerFrequency, int code)
+        : modem_(std::move(modem)) {
+        constexpr double kPi = 3.14159265358979323846;
+        const auto symbols = rsid::encode(code);
+        const auto symbolSamples = static_cast<std::size_t>(
+            std::floor(sampleRate / rsid::kSymbolRate));
+        prefix_.assign(symbolSamples * (5 + rsid::kSymbolCount), 0.0F);
+        double phase = 0.0;
+        const std::size_t dataOffset = symbolSamples * 5;
+        for (std::size_t symbol = 0; symbol < symbols.size(); ++symbol) {
+            const double frequency = centerFrequency
+                + (static_cast<double>(symbols[symbol]) - 7.5) * rsid::kToneSpacing;
+            const double phaseStep = 2.0 * kPi * frequency / sampleRate;
+            const std::size_t offset = dataOffset + symbol * symbolSamples;
+            for (std::size_t index = 0; index < symbolSamples; ++index) {
+                phase += phaseStep;
+                if (phase > 2.0 * kPi) phase -= 2.0 * kPi;
+                prefix_[offset + index] = static_cast<float>(std::sin(phase));
+            }
+        }
+    }
+
+    bool enqueueCharacter(char character, std::string& error) override {
+        return modem_->enqueueCharacter(character, error);
+    }
+    void finishAfterQueue() override { modem_->finishAfterQueue(); }
+    void requestStop() override { modem_->requestStop(); }
+    bool render(float* samples, std::size_t count) override {
+        if (count == 0) return modem_->render(samples, count);
+        const std::size_t copied = std::min(count, prefix_.size() - prefixOffset_);
+        if (copied != 0) {
+            std::copy_n(prefix_.data() + prefixOffset_, copied, samples);
+            prefixOffset_ += copied;
+        }
+        if (copied == count) return false;
+        return modem_->render(samples + copied, count - copied);
+    }
+    std::uint64_t queuedCharacters() const override {
+        return modem_->queuedCharacters();
+    }
+    std::uint64_t renderedCharacters() const override {
+        return modem_->renderedCharacters();
+    }
+
+private:
+    std::unique_ptr<TransmitModem> modem_;
+    std::vector<float> prefix_;
+    std::size_t prefixOffset_ = 0;
+};
 
 constexpr std::array<ModemDescriptor, 11> kModems = {{
     {
@@ -229,37 +288,46 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
 
 std::unique_ptr<TransmitModem> createTransmitModem(
         const ModemDescriptor& modem, const ModemSettings& settings) {
+    std::unique_ptr<TransmitModem> transmitter;
     if (modem.family == ModemFamily::Rtty) {
         const double baudRate = modem.adjustableBaud
             ? settings.baudRate : modem.fixedBaudRate;
-        return std::make_unique<modems::rtty::RttyTransmitModem>(
+        transmitter = std::make_unique<modems::rtty::RttyTransmitModem>(
             settings.sampleRate, baudRate, settings.centerFrequency,
             modemRangeValue(modem, settings.shift),
             settings.reversePolarity);
-    }
-    if (modem.family == ModemFamily::Mfsk) {
+    } else if (modem.family == ModemFamily::Mfsk) {
         const modems::mfsk::Parameters parameters{
             modem.fixedBaudRate, modem.fixedRangeValue
         };
-        return std::make_unique<modems::mfsk::TransmitModem>(
+        transmitter = std::make_unique<modems::mfsk::TransmitModem>(
             settings.sampleRate, settings.centerFrequency, parameters);
-    }
-    if (modem.family == ModemFamily::DominoEx) {
-        return std::make_unique<modems::dominoex::TransmitModem>(
+    } else if (modem.family == ModemFamily::DominoEx) {
+        transmitter = std::make_unique<modems::dominoex::TransmitModem>(
             settings.sampleRate, settings.centerFrequency);
-    }
-    if (modem.family == ModemFamily::Thor) {
-        return std::make_unique<modems::thor::TransmitModem>(
+    } else if (modem.family == ModemFamily::Thor) {
+        transmitter = std::make_unique<modems::thor::TransmitModem>(
             settings.sampleRate, settings.centerFrequency);
-    }
-    if (modem.family == ModemFamily::Olivia || modem.family == ModemFamily::Contestia) {
-        return std::make_unique<modems::olivia::TransmitModem>(
+    } else if (modem.family == ModemFamily::Olivia
+            || modem.family == ModemFamily::Contestia) {
+        transmitter = std::make_unique<modems::olivia::TransmitModem>(
             settings.sampleRate, settings.centerFrequency, modems::olivia::Parameters{
                 modem.fixedBaudRate, modem.family == ModemFamily::Contestia
             });
+    } else {
+        transmitter = std::make_unique<modems::psk::TransmitModem>(
+            settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);
     }
-    return std::make_unique<modems::psk::TransmitModem>(
-        settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);
+    if (settings.transmitRsidEnabled) {
+        if (const auto code = rsid::codeForMode(modem.name,
+                                                modem.adjustableBaud
+                                                    ? settings.baudRate
+                                                    : modem.fixedBaudRate)) {
+            return std::make_unique<RsidTransmitModem>(std::move(transmitter),
+                settings.sampleRate, settings.centerFrequency, *code);
+        }
+    }
+    return transmitter;
 }
 
 }  // namespace rtty

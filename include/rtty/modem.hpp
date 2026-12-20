@@ -30,10 +30,10 @@ public:
     virtual void requestStop() = 0;
     virtual bool render(float* samples, std::size_t count) = 0;
 
-    std::uint64_t queuedCharacters() const {
+    virtual std::uint64_t queuedCharacters() const {
         return progress_.queuedCharacters();
     }
-    std::uint64_t renderedCharacters() const {
+    virtual std::uint64_t renderedCharacters() const {
         return progress_.completedCharacters();
     }
 

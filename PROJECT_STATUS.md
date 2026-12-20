@@ -16,6 +16,8 @@ controls, configuration, mode details, and interoperability limitations.
 - Optional serial RTS PTT, disabled by default; CAT control is not implemented.
 - RTTY tuning aid and optional AFC for RTTY and PSK, plus adjustable RX squelch.
 - Independent RX and TX settings, saved as named properties, and RX text export.
+- Optional TX RSID for supported modes, plus tuned-center RX detection and
+  text-pane notifications.
 - Modular modem interfaces, centralized mode selection, and automated tests.
 
 ## Limitations and ongoing work

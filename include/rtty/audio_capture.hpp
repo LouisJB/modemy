@@ -3,8 +3,10 @@
 #include "rtty/modem.hpp"
 #include "rtty/audio_spectrum.hpp"
 #include "rtty/squelch.hpp"
+#include "rtty/rsid.hpp"
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -28,6 +30,8 @@ public:
     std::string error() const;
     AudioSpectrum::History spectrum() const;
     void setSquelchBand(double centerHz, double halfWidthHz);
+    void setRsidCenterFrequency(double centerHz);
+    void setRsidCallback(std::function<void(const rsid::Detection&)> callback);
 
 private:
     void run(int deviceIndex);
@@ -37,6 +41,9 @@ private:
     double sampleRate_;
     Squelch& squelch_;
     AudioSpectrum spectrum_;
+    std::atomic<double> rsidCenterFrequency_{1500.0};
+    mutable std::mutex rsidCallbackMutex_;
+    std::function<void(const rsid::Detection&)> rsidCallback_;
     mutable std::mutex bandMutex_;
     double bandCenterHz_ = 0.0;
     double bandHalfWidthHz_ = 0.0;

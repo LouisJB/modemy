@@ -40,6 +40,7 @@ struct ModemSettings {
     double centerFrequency;
     double shift;
     bool reversePolarity;
+    bool transmitRsidEnabled = false;
 };
 
 const std::array<ModemDescriptor, 11>& modemCatalog();

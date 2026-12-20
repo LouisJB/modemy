@@ -59,6 +59,11 @@ target_link_libraries(modem_catalog PUBLIC
     modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia
 )
 
+add_library(modem_rsid src/rsid.cpp)
+target_include_directories(modem_rsid PUBLIC include)
+target_compile_options(modem_rsid PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(modem_catalog PUBLIC modem_rsid)
+
 add_library(app_settings src/settings.cpp)
 target_include_directories(app_settings PUBLIC include)
 target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
@@ -150,6 +155,11 @@ add_executable(thor_modem_test tests/thor_modem_test.cpp)
 target_link_libraries(thor_modem_test PRIVATE modem_catalog)
 target_compile_options(thor_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME thor_modem_test COMMAND thor_modem_test)
+
+add_executable(rsid_test tests/rsid_test.cpp)
+target_link_libraries(rsid_test PRIVATE modem_catalog)
+target_compile_options(rsid_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME rsid_test COMMAND rsid_test)
 
 add_executable(audio_playback_test
     src/audio_playback.cpp

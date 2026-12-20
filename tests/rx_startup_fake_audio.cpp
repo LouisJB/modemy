@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <thread>
+#include <memory>
 
+#include "rtty/modem_catalog.hpp"
 #include "rtty/modems/rtty/transmit.hpp"
 #include "rtty/modems/psk/transmit.hpp"
 
@@ -65,6 +67,22 @@ PaError Pa_WriteStream(PaStream*, const void*, unsigned long) {
 PaError Pa_ReadStream(PaStream*, void* buffer, unsigned long frames) {
     auto* samples = static_cast<float*>(buffer);
     if (const char* mode = std::getenv("MODEMY_TEST_PSK")) {
+        if (mode[0] == 'R') {
+            static const auto transmitter = [] {
+                const auto& catalog = rtty::modemCatalog();
+                const auto found = std::find_if(catalog.begin(), catalog.end(),
+                    [](const auto& entry) { return entry.name == "MFSK16"; });
+                auto result = rtty::createTransmitModem(*found,
+                    {48000, found->fixedBaudRate, 2210, 170, false, true});
+                std::string encodeError;
+                for (int i = 0; i < 100; ++i)
+                    result->enqueueCharacter('Q', encodeError);
+                return result;
+            }();
+            transmitter->render(samples, frames);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            return paNoError;
+        }
         static rtty::modems::psk::TransmitModem transmitter(
             48000, 2222, mode[0] == '6' ? 62.5 : 31.25);
         static const bool queued = [] {
