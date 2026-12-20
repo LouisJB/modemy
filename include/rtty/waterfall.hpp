@@ -16,9 +16,11 @@ struct WaterfallCell {
     std::size_t intensity;
 };
 
-inline WaterfallCell waterfallCell(float decibels) {
+inline WaterfallCell waterfallCell(float decibels, float floorDb = -90.0F,
+                                   float ceilingDb = -15.0F) {
     constexpr char levels[] = " .:-=+*#%@";
-    const float normalized = std::clamp((decibels + 90.0F) / 75.0F, 0.0F, 1.0F);
+    const float range = std::max(1.0F, ceilingDb - floorDb);
+    const float normalized = std::clamp((decibels - floorDb) / range, 0.0F, 1.0F);
     const auto intensity = static_cast<std::size_t>(
         normalized * static_cast<float>(kWaterfallPalette256.size() - 1));
     const auto glyph = static_cast<std::size_t>(normalized * 9.0F);

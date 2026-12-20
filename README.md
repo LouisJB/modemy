@@ -127,6 +127,8 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `s`: Toggle RX squelch
 - `m`: Cycle squelch measurement mode
 - `[` / `]`: Lower/raise the squelch threshold by 1 dB
+- `w`: Toggle waterfall frequency, time, and level annotations
+- `+` / `-`: Narrow/widen the waterfall display range by 5 dB
 
 ### RX squelch
 
@@ -280,9 +282,13 @@ the current audio center. On 256-color terminals, filled cells progress from
 dark blue through cyan and green to yellow, red, and white as the level
 increases. Basic-color terminals use colored intensity characters;
 monochrome terminals use the same characters without color. The fixed display
-scale runs from -90 to -15 dBFS. `|`
+scale initially runs from -90 to -15 dBFS; `+` narrows the range for more
+contrast and `-` widens it to show quieter signals, with the upper end fixed
+at -15 dBFS. Press `w` to toggle frequency, time, and level annotations in the
+waterfall headers. `|`
 marks the center and `[` / `]` mark the modem's displayed range. Newest rows
-are at the top. Use Ctrl+arrows for coarse tuning, arrows for 10 Hz steps,
+are at the top; the annotated view shows frequency references and approximate
+history age. Use Ctrl+arrows for coarse tuning, arrows for 10 Hz steps,
 Shift+arrows for 1 Hz steps, then optionally F1 for RTTY or PSK AFC.
 Modified arrow keys require a terminal that forwards them distinctly; F7/F8
 remain available for 10 Hz tuning. The overview covers the voice band,

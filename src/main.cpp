@@ -38,6 +38,16 @@ namespace {
 
 constexpr double kSampleRate = 48000.0;
 
+class PortAudioSession {
+public:
+    ~PortAudioSession() { Pa_Terminate(); }
+};
+
+class CursesSession {
+public:
+    ~CursesSession() { endwin(); }
+};
+
 constexpr short kPairTitle = 1;
 constexpr short kPairRx = 2;
 constexpr short kPairInfo = 3;
@@ -437,7 +447,7 @@ UiSnapshot snapshot(const SharedState& state) {
 void drawWaterfall(const rtty::AudioSpectrum::History& history,
                    int top, int height, int width, double lowHz, double highHz,
                    double centerHz, double halfSpan, bool colorsEnabled,
-                   const WaterfallPalette& palette) {
+                   const WaterfallPalette& palette, float floorDb) {
     for (int row = 0; row < height; ++row) {
         std::vector<float> magnitudes(static_cast<std::size_t>(width), -100.0F);
         if (static_cast<std::size_t>(row) < history.size()) {
@@ -446,7 +456,7 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
                 lowHz, highHz, static_cast<std::size_t>(width));
         }
         for (std::size_t column = 0; column < magnitudes.size(); ++column) {
-            const auto cell = rtty::tui::waterfallCell(magnitudes[column]);
+            const auto cell = rtty::tui::waterfallCell(magnitudes[column], floorDb);
             short pair = 0;
             if (colorsEnabled) {
                 if (palette.filled) {
@@ -490,7 +500,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             double rangeValue,
             bool reversePolarity, bool afcEnabled, bool colorsEnabled,
             const rtty::modems::psk::AfcStatus& pskAfc,
-            const rtty::Squelch& squelch, const WaterfallPalette& palette) {
+            const rtty::Squelch& squelch, const WaterfallPalette& palette,
+            bool waterfallGuides, float waterfallFloorDb) {
     const UiSnapshot current = snapshot(state);
     erase();
     int rows;
@@ -688,22 +699,39 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         const double fineLow = std::clamp(activeCenter - 250.0,
                                           0.0, kSampleRate / 2.0 - 500.0);
         attron(style(kPairInfo, A_BOLD));
-        mvaddnstr(textHeader, 2, "OVERVIEW 0-3000 Hz  | center  [ ] range",
-                  width);
+        std::ostringstream overviewLabel;
+        overviewLabel << "OVERVIEW ";
+        if (waterfallGuides) {
+            overviewLabel << "0 | 1k | 2k | 3kHz  "
+                << static_cast<int>(waterfallFloorDb) << "..-15dBFS  "
+                << "new 0s / old 4s";
+        } else {
+            overviewLabel << "0-3000 Hz  | center  [ ] range";
+        }
+        mvaddnstr(textHeader, 2, overviewLabel.str().c_str(), width);
         attroff(style(kPairInfo, A_BOLD));
         drawWaterfall(history, textHeader + 1, overviewRows, width,
-                      0.0, 3000.0, activeCenter, halfSpan, colorsEnabled, palette);
+                      0.0, 3000.0, activeCenter, halfSpan, colorsEnabled, palette,
+                      waterfallFloorDb);
         textHeader += overviewRows + 1;
         attron(style(kPairInfo, A_BOLD));
         std::ostringstream fineLabel;
-        fineLabel << "FINE " << static_cast<int>(std::lround(fineLow))
-                  << "-" << static_cast<int>(std::lround(fineLow + 500.0))
-                  << " Hz  | center  [ ] range";
+        if (waterfallGuides) {
+            fineLabel << "FINE " << static_cast<int>(std::lround(fineLow))
+                      << " | " << static_cast<int>(std::lround(fineLow + 250.0))
+                      << " | " << static_cast<int>(std::lround(fineLow + 500.0))
+                      << " Hz  " << static_cast<int>(waterfallFloorDb)
+                      << "..-15dBFS  new 0s / old 4s";
+        } else {
+            fineLabel << "FINE " << static_cast<int>(std::lround(fineLow))
+                      << "-" << static_cast<int>(std::lround(fineLow + 500.0))
+                      << " Hz  | center  [ ] range";
+        }
         mvaddnstr(textHeader, 2, fineLabel.str().c_str(), width);
         attroff(style(kPairInfo, A_BOLD));
         drawWaterfall(history, textHeader + 1, fineRows, width,
                       fineLow, fineLow + 500.0, activeCenter, halfSpan,
-                      colorsEnabled, palette);
+                      colorsEnabled, palette, waterfallFloorDb);
         textHeader += fineRows + 1;
     }
 
@@ -736,7 +764,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         + "F2 RX F3 Clear F4 Input "
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
-        + "F7/8 10Hz";
+        + "F7/8 10Hz  w Guides +/- dB";
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
@@ -800,16 +828,15 @@ int main(int argc, char** argv) {
                   << Pa_GetErrorText(error) << '\n';
         return 1;
     }
+    PortAudioSession portAudioSession;
 
     const auto devices = inputDevices();
     if (options.listDevices) {
         printDevices(devices);
-        Pa_Terminate();
         return 0;
     }
     if (devices.empty()) {
         std::cerr << "No audio input devices were found.\n";
-        Pa_Terminate();
         return 1;
     }
 
@@ -821,7 +848,6 @@ int main(int argc, char** argv) {
         }
         if (!rtty::resolveSavedDevice(settings, available, selectedDevice, settingsError)) {
             std::cerr << settingsError << '\n';
-            Pa_Terminate();
             return 1;
         }
     }
@@ -835,13 +861,11 @@ int main(int argc, char** argv) {
         if (!chooseInitialDevice) {
             std::cerr << "Invalid audio input device index: "
                       << selectedDevice << '\n';
-            Pa_Terminate();
             return 1;
         }
         if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
             std::cerr << "Audio input device 0 is unavailable; use --list-devices "
                          "and --device INDEX to select an input.\n";
-            Pa_Terminate();
             return 1;
         }
     }
@@ -863,7 +887,6 @@ int main(int argc, char** argv) {
             });
         if (found == modems.end()) {
             std::cerr << "Saved RX modem is unavailable: " << settings.modem << '\n';
-            Pa_Terminate();
             return 1;
         }
         selectedModem = static_cast<int>(found - modems.begin());
@@ -873,7 +896,6 @@ int main(int argc, char** argv) {
     if (options.centerFrequency - initialHalfSpan <= 0.0
             || options.centerFrequency + initialHalfSpan >= kSampleRate / 2.0) {
         std::cerr << "Selected RX modem tone range is outside audio limits.\n";
-        Pa_Terminate();
         return 2;
     }
     auto decoder = rtty::createReceiveModem(
@@ -886,6 +908,7 @@ int main(int argc, char** argv) {
         initialHalfSpan + (initialModem.adjustableBaud
             ? rttyBaudRate : initialModem.fixedBaudRate) / 2.0);
     initscr();
+    CursesSession cursesSession;
     cbreak();
     noecho();
     const bool colorsEnabled = initializeColors();
@@ -900,14 +923,14 @@ int main(int argc, char** argv) {
     if (chooseInitialDevice) {
         selectedDevice = chooseDevice(devices, -1);
         if (selectedDevice < 0) {
-            endwin();
             std::cerr << "No audio input selected; receiver not started.\n";
-            Pa_Terminate();
             return 1;
         }
     }
     capture->start(selectedDevice);
     bool quit = false;
+    bool waterfallGuides = true;
+    float waterfallRangeDb = 75.0F;
     double centerFrequency = options.centerFrequency;
     const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
     std::size_t baudPosition = 0;
@@ -982,7 +1005,8 @@ int main(int argc, char** argv) {
                baudRate,
                activeCenter,
                rtty::modemRangeValue(modem, options.shift),
-               reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch, waterfallPalette);
+               reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch,
+               waterfallPalette, waterfallGuides, -15.0F - waterfallRangeDb);
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
             std::lock_guard<std::mutex> lock(shared.mutex);
@@ -994,6 +1018,18 @@ int main(int argc, char** argv) {
             continue;
         }
         switch (key) {
+        case 'w':
+        case 'W':
+            waterfallGuides = !waterfallGuides;
+            break;
+        case '+':
+        case '=':
+            waterfallRangeDb = std::max(30.0F, waterfallRangeDb - 5.0F);
+            break;
+        case '-':
+        case '_':
+            waterfallRangeDb = std::min(100.0F, waterfallRangeDb + 5.0F);
+            break;
         case 's':
         case 'S': {
             const bool enabled = !squelch.status().enabled;
@@ -1220,7 +1256,6 @@ int main(int argc, char** argv) {
     centerFrequency = effectiveCenter();
     capture.reset();
     decoder.reset();
-    endwin();
     settings.deviceIndex = selectedDevice;
     settings.deviceLabel = deviceLabel(selectedDevice);
     settings.modem = std::string(modems[static_cast<std::size_t>(selectedModem)].name);
@@ -1235,7 +1270,6 @@ int main(int argc, char** argv) {
     settings.squelchBandThresholdDbfs = squelch.status().bandThresholdDbfs;
     settings.squelchRelativeThresholdDb = squelch.status().relativeThresholdDb;
     const bool saved = rtty::saveSettings(directory / "rx.conf", settings, settingsError);
-    Pa_Terminate();
     if (!saved) {
         std::cerr << "Could not save RX settings: " << settingsError << '\n';
         return 1;

@@ -220,12 +220,16 @@ bool testWaterfallLevels() {
     const auto medium = rtty::tui::waterfallCell(-50.0F);
     const auto strong = rtty::tui::waterfallCell(-25.0F);
     const auto peak = rtty::tui::waterfallCell(0.0F);
+    const auto adjustedFloor = rtty::tui::waterfallCell(-60.0F, -60.0F);
+    const auto adjustedPeak = rtty::tui::waterfallCell(-15.0F, -60.0F);
     if (floor.intensity != 0 || floor.glyph != ' '
             || !(floor.intensity < weak.intensity
                  && weak.intensity < medium.intensity
                  && medium.intensity < strong.intensity
                  && strong.intensity < peak.intensity)
             || peak.intensity != rtty::tui::kWaterfallPalette256.size() - 1
+            || adjustedFloor.intensity != 0
+            || adjustedPeak.intensity != rtty::tui::kWaterfallPalette256.size() - 1
             || peak.glyph != '@' || weak.glyph == floor.glyph
             || medium.glyph == weak.glyph || strong.glyph == medium.glyph) {
         std::cerr << "Waterfall does not map levels to increasing intensity\n";

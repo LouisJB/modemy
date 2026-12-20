@@ -24,6 +24,16 @@
 namespace {
 
 constexpr double kSampleRate = 48000.0;
+
+class PortAudioSession {
+public:
+    ~PortAudioSession() { Pa_Terminate(); }
+};
+
+class CursesSession {
+public:
+    ~CursesSession() { endwin(); }
+};
 constexpr int kCtrlR = 18;
 constexpr int kCtrlT = 20;
 constexpr short kPairTitle = 1;
@@ -491,16 +501,15 @@ int main(int argc, char** argv) {
                   << Pa_GetErrorText(error) << '\n';
         return 1;
     }
+    PortAudioSession portAudioSession;
 
     const auto devices = outputDevices();
     if (options.listDevices) {
         printDevices(devices);
-        Pa_Terminate();
         return 0;
     }
     if (devices.empty()) {
         std::cerr << "No audio output devices were found.\n";
-        Pa_Terminate();
         return 1;
     }
 
@@ -512,7 +521,6 @@ int main(int argc, char** argv) {
         }
         if (!rtty::resolveSavedDevice(settings, available, selectedDevice, settingsError)) {
             std::cerr << settingsError << '\n';
-            Pa_Terminate();
             return 1;
         }
     }
@@ -529,7 +537,6 @@ int main(int argc, char** argv) {
     if (!deviceAvailable) {
         std::cerr << "Invalid audio output device index: "
                   << selectedDevice << '\n';
-        Pa_Terminate();
         return 1;
     }
 
@@ -537,7 +544,6 @@ int main(int argc, char** argv) {
     if (!playback.setOutputLevel(
             static_cast<float>(options.outputLevelPercent / 100.0))) {
         std::cerr << "Could not set TX output level\n";
-        Pa_Terminate();
         return 2;
     }
     std::unique_ptr<rtty::TransmitModem> encoder;
@@ -555,7 +561,6 @@ int main(int argc, char** argv) {
             });
         if (found == modems.end()) {
             std::cerr << "Saved TX modem is unavailable: " << settings.modem << '\n';
-            Pa_Terminate();
             return 1;
         }
         selectedModem = static_cast<int>(found - modems.begin());
@@ -565,7 +570,6 @@ int main(int argc, char** argv) {
     if (options.centerFrequency - initialHalfSpan <= 0.0
             || options.centerFrequency + initialHalfSpan >= kSampleRate / 2.0) {
         std::cerr << "Selected TX modem tone range is outside audio limits.\n";
-        Pa_Terminate();
         return 2;
     }
     double baudRate = options.baudRate;
@@ -581,6 +585,7 @@ int main(int argc, char** argv) {
     }
 
     initscr();
+    CursesSession cursesSession;
     cbreak();
     noecho();
     keypad(stdscr, TRUE);
@@ -855,7 +860,6 @@ int main(int argc, char** argv) {
     playback.stop();
     encoder.reset();
     serialPtt.reset();
-    endwin();
     settings.deviceIndex = selectedDevice;
     settings.deviceLabel = deviceLabel(selectedDevice);
     settings.modem = std::string(modems[static_cast<std::size_t>(selectedModem)].name);
@@ -866,7 +870,6 @@ int main(int argc, char** argv) {
     settings.outputLevelPercent = playback.outputLevel() * 100.0;
     settings.pttPort = pttPort;
     const bool saved = rtty::saveSettings(directory / "tx.conf", settings, settingsError);
-    Pa_Terminate();
     if (!saved) {
         std::cerr << "Could not save TX settings: " << settingsError << '\n';
     }
