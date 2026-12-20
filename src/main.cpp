@@ -760,8 +760,15 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     }
     sqlLabel << (sql.mode == rtty::SquelchMode::Relative ? " dB" : " dBFS")
              << " s/m [/]";
+    const bool sqlOpen = sql.enabled && audioActive && sql.measurementValid
+        && !sql.referenceMissing && sql.open;
+    const bool sqlMuted = sql.enabled && audioActive && sql.measurementValid
+        && !sql.referenceMissing && !sql.open;
+    const short sqlPair = sqlOpen ? kPairActive
+        : sqlMuted ? kPairError : kPairInfo;
+    attron(style(sqlPair, A_BOLD));
     mvaddnstr(7, 2, sqlLabel.str().c_str(), std::max(0, columns - 4));
-    attroff(style(sql.enabled && audioActive && sql.open ? kPairActive : kPairInfo, A_BOLD));
+    attroff(style(sqlPair, A_BOLD));
 
     int textHeader = 8;
     if (rows >= 22 && columns >= 40) {

@@ -139,7 +139,8 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 Squelch is initially off. It suppresses decoded text; it does not play or mute
 a speaker. The `SQL` row shows `OFF`, `WAIT` (capture stopped or awaiting
 measurement), `MUTED`, `OPEN`, or `NO REF` (no usable reference band), the
-measurement mode, threshold `T`, and current level `L`.
+measurement mode, threshold `T`, and current level `L`. On color terminals,
+`MUTED` is red and `OPEN` is green.
 
 Press `m` to choose:
 
