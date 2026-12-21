@@ -11,6 +11,7 @@ controls, configuration, mode details, and interoperability limitations.
 
 - RX and TX support for RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63,
   DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, and Contestia 8/250.
+- RX-only FT8 monitor with full audio passband detection and decoded text output.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
 - Optional serial RTS PTT, disabled by default; CAT control is not implemented.
@@ -37,6 +38,8 @@ controls, configuration, mode details, and interoperability limitations.
 - RTS PTT has worked in a user radio test, but behavior depends on the radio,
   serial device, and driver. See the README for operating precautions.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.
+- FT8 currently decodes after each receive slot and does not provide the full
+  weak-signal and compound-callsign recovery of WSJT-X.
 
 Development priorities are stability, preserving existing functionality, and
 incremental improvements to modem performance and interoperability. See

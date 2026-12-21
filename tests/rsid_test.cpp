@@ -46,6 +46,7 @@ bool testAssignments() {
     }
     const auto& modems = rtty::modemCatalog();
     for (const auto& modem : modems) {
+        if (!modem.transmitSupported) continue;
         const auto code = rtty::rsid::codeForMode(
             modem.name, modem.adjustableBaud ? 45.45 : modem.fixedBaudRate);
         if (!code || !rtty::rsid::modeForCode(*code)) {

@@ -16,7 +16,8 @@ enum class ModemFamily {
     DominoEx,
     Olivia,
     Contestia,
-    Thor
+    Thor,
+    Ft8
 };
 
 struct ModemDescriptor {
@@ -32,6 +33,7 @@ struct ModemDescriptor {
     double fixedBaudRate;
     double fixedRangeValue;
     double fixedHalfSpan;
+    bool transmitSupported = true;
 };
 
 struct ModemSettings {
@@ -43,7 +45,7 @@ struct ModemSettings {
     bool transmitRsidEnabled = false;
 };
 
-const std::array<ModemDescriptor, 11>& modemCatalog();
+const std::array<ModemDescriptor, 12>& modemCatalog();
 double modemRangeValue(const ModemDescriptor& modem, double rttyShift);
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
 std::unique_ptr<ReceiveModem> createReceiveModem(

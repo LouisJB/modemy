@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(modemy VERSION 0.1.0 LANGUAGES CXX)
+project(modemy VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,20 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(PORTAUDIO REQUIRED IMPORTED_TARGET portaudio-2.0)
 find_package(Curses REQUIRED)
 find_package(Threads REQUIRED)
+
+add_library(ft8_decoder
+    third_party/ft8_lib/ft8/constants.c
+    third_party/ft8_lib/ft8/crc.c
+    third_party/ft8_lib/ft8/decode.c
+    third_party/ft8_lib/ft8/encode.c
+    third_party/ft8_lib/ft8/ldpc.c
+    third_party/ft8_lib/ft8/message.c
+    third_party/ft8_lib/ft8/text.c
+    third_party/ft8_lib/common/monitor.c
+    third_party/ft8_lib/fft/kiss_fft.c
+    third_party/ft8_lib/fft/kiss_fftr.c
+)
+target_include_directories(ft8_decoder PUBLIC third_party/ft8_lib)
 
 add_library(modem_rtty
     src/modems/rtty/receive.cpp
@@ -52,11 +66,17 @@ add_library(modem_olivia
 target_include_directories(modem_olivia PUBLIC include)
 target_compile_options(modem_olivia PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_ft8 src/modems/ft8/receive.cpp)
+target_include_directories(modem_ft8 PUBLIC include)
+target_compile_options(modem_ft8 PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(modem_ft8 PUBLIC ft8_decoder Threads::Threads)
+
 add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC
     modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia
+    modem_ft8
 )
 
 add_library(modem_rsid src/rsid.cpp)
@@ -160,6 +180,11 @@ add_executable(rsid_test tests/rsid_test.cpp)
 target_link_libraries(rsid_test PRIVATE modem_catalog)
 target_compile_options(rsid_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME rsid_test COMMAND rsid_test)
+
+add_executable(ft8_monitor_test tests/ft8_monitor_test.cpp)
+target_link_libraries(ft8_monitor_test PRIVATE modem_catalog)
+target_compile_options(ft8_monitor_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME ft8_monitor_test COMMAND ft8_monitor_test)
 
 add_executable(audio_playback_test
     src/audio_playback.cpp

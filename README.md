@@ -6,8 +6,8 @@ to exchange audio with a radio or virtual audio device.
 
 ## Supported modes
 
-All modes below support both RX and TX. Select a mode with `F12` in either
-application; RX and TX are configured independently.
+Select a mode with `F12`; RX and TX are configured independently. FT8 Monitor
+is receive-only and appears only in the RX mode list.
 
 | Mode | Rate and characteristics |
 | --- | --- |
@@ -22,8 +22,14 @@ application; RX and TX are configured independently.
 | Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
 | Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | Contestia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
+| FT8 Monitor | 8-GFSK; decodes standard FT8 messages across 200-3000 Hz |
 
 See the mode notes below for implementation and interoperability limitations.
+
+FT8 monitoring decodes each 15-second receive slot after it ends. It does not
+transmit, tune to individual signals, or control a radio. The bundled MIT
+licensed decoder supports common standard and free-text messages; callsigns
+that require prior hash lookup may appear as `<...>`.
 
 ## Build
 

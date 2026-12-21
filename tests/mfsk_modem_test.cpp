@@ -481,6 +481,7 @@ bool testFldigiMFSK32Receive(const rtty::ModemDescriptor& modem,
 int main() {
     const auto& modems = rtty::modemCatalog();
     for (const auto& modem : modems) {
+        if (!modem.transmitSupported) continue;
         if (!testTransmitProgress(modem)
                 || !testCharacterCompletionBoundary(modem)
                 || !testResumeTransmission(modem)) {

@@ -1,5 +1,6 @@
 #include "rtty/modem_catalog.hpp"
 #include "rtty/rsid.hpp"
+#include "rtty/modems/ft8/receive.hpp"
 
 #include "rtty/modems/dominoex/receive.hpp"
 #include "rtty/modems/dominoex/transmit.hpp"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -78,7 +80,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 11> kModems = {{
+constexpr std::array<ModemDescriptor, 12> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -232,12 +234,27 @@ constexpr std::array<ModemDescriptor, 11> kModems = {{
         modems::thor::kBaudRate,
         modems::thor::kBandwidth,
         modems::thor::kHalfSpan
+    },
+    {
+        "FT8 Monitor",
+        "FT8 RX  |  8-GFSK  |  RX only",
+        "FT8 is receive-only",
+        "15-second FT8 slot monitor, 200-3000 Hz",
+        "Full-band FT8 decoder",
+        "Hz",
+        ModemFamily::Ft8,
+        false,
+        false,
+        6.25,
+        3000.0,
+        1500.0,
+        false
     }
 }};
 
 }  // namespace
 
-const std::array<ModemDescriptor, 11>& modemCatalog() {
+const std::array<ModemDescriptor, 12>& modemCatalog() {
     return kModems;
 }
 
@@ -253,6 +270,9 @@ double modemHalfSpan(const ModemDescriptor& modem, double rttyShift) {
 
 std::unique_ptr<ReceiveModem> createReceiveModem(
         const ModemDescriptor& modem, const ModemSettings& settings) {
+    if (modem.family == ModemFamily::Ft8) {
+        return std::make_unique<modems::ft8::ReceiveModem>(settings.sampleRate);
+    }
     if (modem.family == ModemFamily::Rtty) {
         const double baudRate = modem.adjustableBaud
             ? settings.baudRate : modem.fixedBaudRate;
@@ -289,6 +309,9 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
 
 std::unique_ptr<TransmitModem> createTransmitModem(
         const ModemDescriptor& modem, const ModemSettings& settings) {
+    if (!modem.transmitSupported) {
+        throw std::invalid_argument("Selected modem is receive-only");
+    }
     std::unique_ptr<TransmitModem> transmitter;
     if (modem.family == ModemFamily::Rtty) {
         const double baudRate = modem.adjustableBaud

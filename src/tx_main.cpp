@@ -631,6 +631,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         selectedModem = static_cast<int>(found - modems.begin());
+        if (!found->transmitSupported) selectedModem = 0;
     }
     const double initialHalfSpan = rtty::modemHalfSpan(
         modems[static_cast<std::size_t>(selectedModem)], options.shift);
@@ -763,14 +764,20 @@ int main(int argc, char** argv) {
                 message = "Stop transmission before changing modem";
             } else {
                 std::vector<std::string> modemNames;
-                for (const auto& entry : modems) {
-                    modemNames.emplace_back(entry.name);
+                std::vector<std::size_t> transmitModemIndexes;
+                int selectedPosition = 0;
+                for (std::size_t index = 0; index < modems.size(); ++index) {
+                    if (!modems[index].transmitSupported) continue;
+                    if (index == static_cast<std::size_t>(selectedModem))
+                        selectedPosition = static_cast<int>(transmitModemIndexes.size());
+                    modemNames.emplace_back(modems[index].name);
+                    transmitModemIndexes.push_back(index);
                 }
                 const int selection =
-                    rtty::tui::chooseModem(modemNames, selectedModem);
+                    rtty::tui::chooseModem(modemNames, selectedPosition);
                 if (selection >= 0) {
                     const auto& selected =
-                        modems[static_cast<std::size_t>(selection)];
+                        modems[transmitModemIndexes[static_cast<std::size_t>(selection)]];
                     const double halfSpan =
                         rtty::modemHalfSpan(selected, options.shift);
                     if (centerFrequency - halfSpan <= 0.0
