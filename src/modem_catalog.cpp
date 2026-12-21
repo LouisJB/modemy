@@ -1,6 +1,7 @@
 #include "rtty/modem_catalog.hpp"
 #include "rtty/rsid.hpp"
 #include "rtty/modems/ft8/receive.hpp"
+#include "rtty/modems/wspr/receive.hpp"
 
 #include "rtty/modems/dominoex/receive.hpp"
 #include "rtty/modems/dominoex/transmit.hpp"
@@ -82,7 +83,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 14> kModems = {{
+constexpr std::array<ModemDescriptor, 15> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -279,12 +280,27 @@ constexpr std::array<ModemDescriptor, 14> kModems = {{
         3000.0,
         1500.0,
         false
+    },
+    {
+        "WSPR-2 Monitor",
+        "WSPR-2 RX  |  4-FSK  |  experimental RX only",
+        "WSPR-2 is receive-only",
+        "2-minute WSPR slot monitor, 1250-1750 Hz",
+        "WSPR sync + sequential FEC",
+        "Hz",
+        ModemFamily::Wspr,
+        false,
+        false,
+        12000.0 / 8192.0,
+        500.0,
+        250.0,
+        false
     }
 }};
 
 }  // namespace
 
-const std::array<ModemDescriptor, 14>& modemCatalog() {
+const std::array<ModemDescriptor, 15>& modemCatalog() {
     return kModems;
 }
 
@@ -302,6 +318,9 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
         const ModemDescriptor& modem, const ModemSettings& settings) {
     if (modem.family == ModemFamily::Ft8) {
         return std::make_unique<modems::ft8::ReceiveModem>(settings.sampleRate);
+    }
+    if (modem.family == ModemFamily::Wspr) {
+        return std::make_unique<modems::wspr::ReceiveModem>(settings.sampleRate);
     }
     if (modem.family == ModemFamily::Rtty) {
         const double baudRate = modem.adjustableBaud

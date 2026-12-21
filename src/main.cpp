@@ -107,17 +107,21 @@ struct SharedState {
 
 constexpr std::size_t kMaximumTextLength = 256 * 1024;
 
+bool isSlotMonitor(rtty::ModemFamily family) {
+    return family == rtty::ModemFamily::Ft8 || family == rtty::ModemFamily::Wspr;
+}
+
 void configureReceiveModem(rtty::ReceiveModem& modem,
                            SharedState& shared,
                            const rtty::ModemDescriptor& descriptor,
                            bool afcEnabled, rtty::Squelch& squelch) {
     modem.setTextCallback([&shared, &squelch, &descriptor](char character) {
-        if (descriptor.family != rtty::ModemFamily::Ft8
+        if (!isSlotMonitor(descriptor.family)
                 && !squelch.allowsText()) {
             return;
         }
         std::lock_guard<std::mutex> lock(shared.mutex);
-        if (descriptor.family == rtty::ModemFamily::Ft8
+        if (isSlotMonitor(descriptor.family)
                 && character == '\n'
                 && (shared.decodedText.empty()
                     || shared.decodedText.back() == '\n')) {
@@ -660,7 +664,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         || modem.family == rtty::ModemFamily::Olivia
         || modem.family == rtty::ModemFamily::Contestia
         || modem.family == rtty::ModemFamily::Mt63
-        || modem.family == rtty::ModemFamily::Ft8;
+        || isSlotMonitor(modem.family);
     mvaddstr(4, 2, bandwidthMode ? "RANGE" : "TONES");
     mvaddstr(5, 2, "SIGNAL");
     mvaddstr(6, 2, "DETECTOR");
@@ -686,6 +690,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     const double halfSpan = rtty::modemHalfSpan(modem, rangeValue);
     if (modem.family == rtty::ModemFamily::Ft8) {
         mvaddstr(4, 11, "200 - 3000 Hz");
+    } else if (modem.family == rtty::ModemFamily::Wspr) {
+        mvaddstr(4, 11, "1250 - 1750 Hz");
     } else {
         mvprintw(4, 11, "%.1f - %.1f Hz",
                  activeCenter - halfSpan, activeCenter + halfSpan);
@@ -706,6 +712,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         signalText = current.signal.detected ? "DETECTED" : "NO SIGNAL";
     } else if (modem.family == rtty::ModemFamily::Ft8) {
         signalText = "FT8 SLOT MONITOR";
+    } else if (modem.family == rtty::ModemFamily::Wspr) {
+        signalText = "WSPR-2 SLOT MONITOR";
     } else if (signalLocked) {
         signalText = modem.family == rtty::ModemFamily::Psk
             ? "CARRIER LOCKED" : "SYNC LOCKED";
@@ -1039,7 +1047,7 @@ int main(int argc, char** argv) {
     }
     const auto& initialModem = modems[static_cast<std::size_t>(selectedModem)];
     const double initialHalfSpan = rtty::modemHalfSpan(initialModem, options.shift);
-    if (initialModem.family != rtty::ModemFamily::Ft8
+    if (!isSlotMonitor(initialModem.family)
             && (options.centerFrequency - initialHalfSpan <= 0.0
             || options.centerFrequency + initialHalfSpan >= kSampleRate / 2.0)) {
         std::cerr << "Selected RX modem tone range is outside audio limits.\n";
@@ -1053,7 +1061,7 @@ int main(int argc, char** argv) {
         *decoder, kSampleRate, squelch);
     configureRsidReporting(*capture, options.centerFrequency);
     capture->setSquelchBand(options.centerFrequency,
-        initialModem.family == rtty::ModemFamily::Ft8 ? 1500.0
+        isSlotMonitor(initialModem.family) ? 1500.0
             : initialHalfSpan + (initialModem.adjustableBaud
                 ? rttyBaudRate : initialModem.fixedBaudRate) / 2.0);
     initscr();
@@ -1137,7 +1145,7 @@ int main(int argc, char** argv) {
             ? static_cast<rtty::modems::psk::ReceiveModem&>(*decoder).afcStatus()
             : rtty::modems::psk::AfcStatus{};
         capture->setSquelchBand(activeCenter,
-            modem.family == rtty::ModemFamily::Ft8 ? 1500.0
+            isSlotMonitor(modem.family) ? 1500.0
                 : rtty::modemHalfSpan(modem, options.shift) + baudRate / 2.0);
         const bool signalLocked =
             (modem.family == rtty::ModemFamily::Mfsk
@@ -1173,9 +1181,11 @@ int main(int argc, char** argv) {
         }
         const int tuningStep = rtty::tui::tuningStep(key);
         if (tuningStep != 0) {
-            if (modem.family == rtty::ModemFamily::Ft8) {
+            if (isSlotMonitor(modem.family)) {
                 std::lock_guard<std::mutex> lock(shared.mutex);
-                shared.message = "FT8 monitor scans the full audio passband";
+                shared.message = modem.family == rtty::ModemFamily::Ft8
+                    ? "FT8 monitor scans the full audio passband"
+                    : "WSPR-2 monitor scans 1250-1750 Hz";
             } else {
                 adjustCenter(tuningStep);
             }
@@ -1427,7 +1437,7 @@ int main(int argc, char** argv) {
                     const double halfSpan =
                         rtty::modemHalfSpan(selected, options.shift);
                     const double nextCenter = effectiveCenter();
-                    if (selected.family != rtty::ModemFamily::Ft8
+                    if (!isSlotMonitor(selected.family)
                             && (nextCenter - halfSpan <= 0.0
                                 || nextCenter + halfSpan >= kSampleRate / 2.0)) {
                         std::lock_guard<std::mutex> lock(shared.mutex);
@@ -1438,7 +1448,7 @@ int main(int argc, char** argv) {
                     const bool wasListening = capture->requested();
                     capture->stop();
                     centerFrequency = effectiveCenter();
-                    if (selected.family != rtty::ModemFamily::Ft8
+                    if (!isSlotMonitor(selected.family)
                             && (centerFrequency - halfSpan <= 0.0
                                 || centerFrequency + halfSpan >= kSampleRate / 2.0)) {
                         decoder->setCenterFrequency(centerFrequency);
@@ -1463,7 +1473,7 @@ int main(int argc, char** argv) {
                         *decoder, kSampleRate, squelch);
                     configureRsidReporting(*capture, centerFrequency);
                     capture->setSquelchBand(centerFrequency,
-                        selected.family == rtty::ModemFamily::Ft8 ? 1500.0
+                        isSlotMonitor(selected.family) ? 1500.0
                             : rtty::modemHalfSpan(selected, options.shift)
                                 + (selected.adjustableBaud
                                     ? rttyBaudRate : selected.fixedBaudRate) / 2.0);
@@ -1483,10 +1493,12 @@ int main(int argc, char** argv) {
                                         ? " selected; waiting for THOR16 preamble"
                             : (selected.family == rtty::ModemFamily::Ft8
                                 ? " selected; monitoring FT8 slots"
+                                : (selected.family == rtty::ModemFamily::Wspr
+                                ? " selected; monitoring WSPR-2 slots"
                                     : ((selected.family == rtty::ModemFamily::Olivia
                                         || selected.family == rtty::ModemFamily::Contestia)
                                         ? " selected; waiting for block"
-                                        : " selected; waiting for tuning preamble"))))));
+                                        : " selected; waiting for tuning preamble")))))));
                 }
             }
             break;

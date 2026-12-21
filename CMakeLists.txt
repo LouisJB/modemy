@@ -78,12 +78,20 @@ target_include_directories(modem_ft8 PUBLIC include)
 target_compile_options(modem_ft8 PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_ft8 PUBLIC ft8_decoder Threads::Threads)
 
+add_library(modem_wspr
+    src/modems/wspr/decode.cpp
+    src/modems/wspr/receive.cpp
+)
+target_include_directories(modem_wspr PUBLIC include)
+target_compile_options(modem_wspr PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(modem_wspr PUBLIC ft8_decoder Threads::Threads)
+
 add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC
     modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia modem_mt63
-    modem_ft8
+    modem_ft8 modem_wspr
 )
 
 add_library(modem_rsid src/rsid.cpp)
@@ -205,6 +213,11 @@ add_executable(ft8_monitor_test tests/ft8_monitor_test.cpp)
 target_link_libraries(ft8_monitor_test PRIVATE modem_catalog)
 target_compile_options(ft8_monitor_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME ft8_monitor_test COMMAND ft8_monitor_test)
+
+add_executable(wspr_monitor_test tests/wspr_monitor_test.cpp)
+target_link_libraries(wspr_monitor_test PRIVATE modem_catalog)
+target_compile_options(wspr_monitor_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME wspr_monitor_test COMMAND wspr_monitor_test)
 
 add_executable(audio_playback_test
     src/audio_playback.cpp

@@ -25,7 +25,8 @@ inline RxMarker rxMarker(std::string_view text) {
         return RxMarker::Rsid;
     }
     const auto digit = [](char ch) { return ch >= '0' && ch <= '9'; };
-    if (text.size() == 18 && text.substr(9) == " UTC FT8]"
+    if (((text.size() == 18 && text.substr(9) == " UTC FT8]")
+            || (text.size() == 21 && text.substr(9) == " UTC WSPR-2]"))
             && digit(text[1]) && digit(text[2]) && text[3] == ':'
             && digit(text[4]) && digit(text[5]) && text[6] == ':'
             && digit(text[7]) && digit(text[8])) {

@@ -7,7 +7,7 @@ to exchange audio with a radio or virtual audio device.
 ## Supported modes
 
 Select a mode with `F12`; RX and TX are configured independently. FT8 Monitor
-is receive-only and appears only in the RX mode list.
+and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
 
 | Mode | Rate and characteristics |
 | --- | --- |
@@ -25,6 +25,7 @@ is receive-only and appears only in the RX mode list.
 | Contestia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | MT63-1000L | 64 carriers, 1000 Hz bandwidth, long interleave; experimental FEC |
 | FT8 Monitor | 8-GFSK; decodes standard FT8 messages across 200-3000 Hz |
+| WSPR-2 Monitor | 4-FSK; experimental two-minute WSPR reception, 1250-1750 Hz |
 
 See the mode notes below for implementation and interoperability limitations.
 
@@ -32,6 +33,18 @@ FT8 monitoring decodes each 15-second receive slot after it ends. It does not
 transmit, tune to individual signals, or control a radio. The bundled MIT
 licensed decoder supports common standard and free-text messages; callsigns
 that require prior hash lookup may appear as `<...>`.
+
+WSPR-2 Monitor scans for signals whose lowest tone is between 1250 and
+1750 Hz and shows decoded messages after each even-minute UTC slot ends.
+Keep the computer clock synchronized with NTP and start listening before the
+slot begins; a partially captured slot may not decode. The tuning cursor does
+not select individual WSPR signals. This experimental decoder has synthetic
+audio tests but has not yet been tested over the air or against a complete
+WSJT-X application. It does not report SNR, correct frequency drift, subtract
+strong signals, or resolve hashed callsigns; type 3 calls appear as `<...>`.
+Sensitivity and crowded-band performance may differ substantially from WSJT-X.
+The decoder adapts MIT-licensed sdrkit code and uses a WsprSharp test vector;
+their notices are in `third_party/`.
 
 ## Build
 
@@ -113,7 +126,7 @@ final count for three seconds after the audio output closes.
 
 On color-capable terminals, received text is rendered in CRT green, with
 distinct colors for receiver state, signal detection, controls, and status.
-Bracketed FT8 timestamps and frequencies are cyan, and RSID reports are yellow.
+Bracketed FT8 and WSPR-2 timestamps and frequencies are cyan, and RSID reports are yellow.
 The interface remains readable in monochrome terminals.
 Tuning values are highlighted in green; TX output level changes to amber near
 full scale and red at 100%.

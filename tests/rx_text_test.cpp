@@ -11,6 +11,7 @@ int main() {
     };
     const Case cases[] = {
         {"[12:34:56 UTC FT8]", RxMarker::Ft8},
+        {"[12:34:56 UTC WSPR-2]", RxMarker::Ft8},
         {"[1234 Hz]", RxMarker::Ft8},
         {"[RSID found: MFSK16 @ 2215.4 Hz]", RxMarker::Rsid},
         {"[12:34:56 UTC FT9]", RxMarker::None},

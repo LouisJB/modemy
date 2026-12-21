@@ -13,6 +13,7 @@ controls, configuration, mode details, and interoperability limitations.
   DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, Contestia 8/250,
   Contestia 8/500, and experimental MT63-1000L.
 - RX-only FT8 monitor with full audio passband detection and decoded text output.
+- Experimental RX-only WSPR-2 monitor with UTC-aligned slot decoding.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
 - Optional serial RTS PTT, disabled by default; CAT control is not implemented.
@@ -44,6 +45,9 @@ controls, configuration, mode details, and interoperability limitations.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.
 - FT8 currently decodes after each receive slot and does not provide the full
   weak-signal and compound-callsign recovery of WSJT-X.
+- WSPR-2 has synthetic audio coverage but needs WSJT-X and radio testing. It
+  scans 1250-1750 Hz and does not currently correct drift, subtract signals,
+  measure SNR, or resolve hashed callsigns.
 
 Development priorities are stability, preserving existing functionality, and
 incremental improvements to modem performance and interoperability. See
