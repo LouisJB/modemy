@@ -15,10 +15,12 @@ struct Parameters {
 inline constexpr Parameters kOlivia8_250Parameters{31.25};
 inline constexpr Parameters kOlivia8_500Parameters{62.5};
 inline constexpr Parameters kContestia8_250Parameters{31.25, true};
+inline constexpr Parameters kContestia8_500Parameters{62.5, true};
 
 inline bool validParameters(Parameters parameters) {
     return parameters.contestia
         ? parameters.baudRate == kContestia8_250Parameters.baudRate
+            || parameters.baudRate == kContestia8_500Parameters.baudRate
         : parameters.baudRate == kOlivia8_250Parameters.baudRate
         || parameters.baudRate == kOlivia8_500Parameters.baudRate;
 }

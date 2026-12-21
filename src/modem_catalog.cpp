@@ -80,7 +80,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 12> kModems = {{
+constexpr std::array<ModemDescriptor, 13> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -222,6 +222,20 @@ constexpr std::array<ModemDescriptor, 12> kModems = {{
         125.0
     },
     {
+        "Contestia 8/500",
+        "Contestia 8/500 RX  |  experimental",
+        "Contestia 8/500 TX  |  experimental",
+        "8 tones; 62.5 Hz spacing",
+        "Walsh FEC; block synchronization",
+        "BW",
+        ModemFamily::Contestia,
+        false,
+        false,
+        modems::olivia::kContestia8_500Parameters.baudRate,
+        500.0,
+        250.0
+    },
+    {
         "THOR16",
         "THOR16 RX  |  18-tone IFK+  |  FEC",
         "THOR16 TX  |  18-tone IFK+ + FEC  |  audio only",
@@ -254,7 +268,7 @@ constexpr std::array<ModemDescriptor, 12> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 12>& modemCatalog() {
+const std::array<ModemDescriptor, 13>& modemCatalog() {
     return kModems;
 }
 

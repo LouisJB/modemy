@@ -22,6 +22,7 @@ is receive-only and appears only in the RX mode list.
 | Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
 | Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | Contestia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
+| Contestia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | FT8 Monitor | 8-GFSK; decodes standard FT8 messages across 200-3000 Hz |
 
 See the mode notes below for implementation and interoperability limitations.
@@ -386,11 +387,13 @@ audio interoperability for either mode with fldigi has **not** yet been verified
 
 ### Contestia
 
-Contestia 8/250 is an experimental eight-tone RX/TX mode using 31.25 baud and
-three characters per 1.024-second FEC block. Partial blocks are padded.
+Contestia 8/250 and 8/500 are experimental eight-tone RX/TX modes. 8/250
+uses 31.25 baud and three characters per 2.048-second FEC block; 8/500 uses
+62.5 baud and a 1.024-second block. Partial blocks are padded.
 The receiver shares Olivia's clean-signal acquisition limitations and has no
 AFC or clock-drift tracking. Its block coding was checked against a reference
-encoder, and RX decoded audio from a reference transmitter. A reference
+encoder, and RX decoded audio from a reference transmitter. TX RSID assignments
+are available for both modes. A reference
 receiver recovered a TX test message but also emitted stray characters; full
 fldigi application and radio interoperability still need testing.
 

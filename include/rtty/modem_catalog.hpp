@@ -45,7 +45,7 @@ struct ModemSettings {
     bool transmitRsidEnabled = false;
 };
 
-const std::array<ModemDescriptor, 12>& modemCatalog();
+const std::array<ModemDescriptor, 13>& modemCatalog();
 double modemRangeValue(const ModemDescriptor& modem, double rttyShift);
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
 std::unique_ptr<ReceiveModem> createReceiveModem(

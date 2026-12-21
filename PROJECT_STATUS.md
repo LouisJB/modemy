@@ -10,7 +10,8 @@ controls, configuration, mode details, and interoperability limitations.
 ## Current functionality
 
 - RX and TX support for RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63,
-  DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, and Contestia 8/250.
+  DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, Contestia 8/250, and
+  Contestia 8/500.
 - RX-only FT8 monitor with full audio passband detection and decoded text output.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
@@ -25,8 +26,8 @@ controls, configuration, mode details, and interoperability limitations.
 
 - Olivia modes are experimental and have not yet been audio cross-tested with
   fldigi. They are not yet optimized for weak or noisy signals.
-- Contestia 8/250 is experimental and needs full fldigi application and radio
-  interoperability testing.
+- Contestia 8/250 and 8/500 are experimental and need full fldigi application
+  and radio interoperability testing.
 - MFSK32, BPSK31/63, and DominoEX11 have application-loopback coverage but
   still need external fldigi interoperability testing. DominoEX FEC is not
   implemented.

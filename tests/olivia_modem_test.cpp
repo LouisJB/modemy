@@ -234,13 +234,13 @@ bool rejectInvalidParameters() {
     return true;
 }
 
-bool contestiaLoopback() {
+bool contestiaLoopback(const std::string& name, double baud, double bandwidth) {
     const auto& catalog = rtty::modemCatalog();
     const auto entry = std::find_if(catalog.begin(), catalog.end(),
-        [](const rtty::ModemDescriptor& modem) { return modem.name == "Contestia 8/250"; });
+        [&name](const rtty::ModemDescriptor& modem) { return modem.name == name; });
     if (entry == catalog.end() || entry->family != rtty::ModemFamily::Contestia
-            || entry->fixedBaudRate != 31.25
-            || rtty::modemRangeValue(*entry, 0) != 250.0) {
+            || entry->fixedBaudRate != baud
+            || rtty::modemRangeValue(*entry, 0) != bandwidth) {
         std::cerr << "Contestia is missing or incorrect in the catalog\n";
         return false;
     }
@@ -289,7 +289,11 @@ int main() {
         && catalogLoopback("Olivia 8/250", 31.25, 250.0, 1537, 2)
         && catalogLoopback("Olivia 8/500", 62.5, 500.0, 0, 0)
         && catalogLoopback("Olivia 8/500", 62.5, 500.0, 901, -2)
-        && rejectInvalidParameters() && contestiaLoopback()
+        && rejectInvalidParameters()
+        && contestiaLoopback("Contestia 8/250", 31.25, 250.0)
+        && contestiaLoopback("Contestia 8/500", 62.5, 500.0)
         && liveQueue(kContestia8_250Parameters)
-        && noiseDoesNotLock(kContestia8_250Parameters) ? 0 : 1;
+        && liveQueue(kContestia8_500Parameters)
+        && noiseDoesNotLock(kContestia8_250Parameters)
+        && noiseDoesNotLock(kContestia8_500Parameters) ? 0 : 1;
 }
