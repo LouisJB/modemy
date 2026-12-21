@@ -467,6 +467,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
                       || modem.family == rtty::ModemFamily::Thor
                       || modem.family == rtty::ModemFamily::Olivia
                       || modem.family == rtty::ModemFamily::Contestia
+                      || modem.family == rtty::ModemFamily::Mt63
         ? "%.1f" : "%.0f", rangeValue);
     mvprintw(3, 52, "%s", modem.adjustablePolarity
         ? (reversePolarity ? "On" : "Off") : "N/A");
@@ -988,7 +989,8 @@ int main(int argc, char** argv) {
                         message = "Backspace cannot cross a transmitted line break";
                     } else if (modem.family == rtty::ModemFamily::Rtty
                             || modem.family == rtty::ModemFamily::Olivia
-                            || modem.family == rtty::ModemFamily::Contestia) {
+                            || modem.family == rtty::ModemFamily::Contestia
+                            || modem.family == rtty::ModemFamily::Mt63) {
                         message = std::string(modem.name)
                             + " cannot backspace transmitted text";
                     } else {

@@ -9,8 +9,8 @@ namespace {
 constexpr std::array<unsigned int, 12> kGenerator = {
     2, 4, 8, 9, 11, 15, 7, 14, 5, 10, 13, 3
 };
-constexpr std::array<Mode, 13> kModes = {{
-    {1, "BPSK31"}, {2, "BPSK63"},
+constexpr std::array<Mode, 14> kModes = {{
+    {1, "BPSK31"}, {2, "BPSK63"}, {12, "MT63-1000L"},
     {39, "RTTY-45"}, {40, "RTTY-50"}, {41, "RTTY-75"},
     {49, "Contestia 8/250"}, {52, "Contestia 8/500"}, {57, "MFSK16"}, {69, "Olivia 8/250"},
     {72, "Olivia 8/500"}, {87, "DominoEX11"}, {138, "THOR16"},

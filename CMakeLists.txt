@@ -66,6 +66,13 @@ add_library(modem_olivia
 target_include_directories(modem_olivia PUBLIC include)
 target_compile_options(modem_olivia PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_mt63
+    src/modems/mt63/receive.cpp
+    src/modems/mt63/transmit.cpp
+)
+target_include_directories(modem_mt63 PUBLIC include)
+target_compile_options(modem_mt63 PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(modem_ft8 src/modems/ft8/receive.cpp)
 target_include_directories(modem_ft8 PUBLIC include)
 target_compile_options(modem_ft8 PRIVATE -Wall -Wextra -Wpedantic)
@@ -75,7 +82,7 @@ add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC
-    modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia
+    modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia modem_mt63
     modem_ft8
 )
 
@@ -155,6 +162,14 @@ add_executable(olivia_modem_test tests/olivia_modem_test.cpp)
 target_link_libraries(olivia_modem_test PRIVATE modem_catalog)
 target_compile_options(olivia_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME olivia_modem_test COMMAND olivia_modem_test)
+
+add_executable(mt63_modem_test tests/mt63_modem_test.cpp)
+target_link_libraries(mt63_modem_test PRIVATE modem_catalog)
+target_compile_options(mt63_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(mt63_modem_test PRIVATE
+    MT63_REFERENCE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mt63-1000l-reference.raw"
+    MT63_REFERENCE_1630_FILE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mt63-1000l-1630.raw")
+add_test(NAME mt63_modem_test COMMAND mt63_modem_test)
 
 add_executable(rtty_modem_test tests/rtty_modem_test.cpp)
 target_link_libraries(rtty_modem_test PRIVATE modem_catalog)

@@ -23,6 +23,7 @@ is receive-only and appears only in the RX mode list.
 | Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | Contestia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
 | Contestia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
+| MT63-1000L | 64 carriers, 1000 Hz bandwidth, long interleave; experimental FEC |
 | FT8 Monitor | 8-GFSK; decodes standard FT8 messages across 200-3000 Hz |
 
 See the mode notes below for implementation and interoperability limitations.
@@ -217,7 +218,7 @@ The mode menu uses Up/Down and Enter; Esc cancels.
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
 lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11,
-THOR16, and Olivia
+THOR16, Olivia, and MT63-1000L
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
 Contestia 8/250 converts lowercase letters to uppercase and supports spaces,
@@ -226,9 +227,9 @@ are rejected.
 
 While stopped, Backspace edits the unsent TX buffer in every mode. During
 transmission, MFSK16/32, BPSK31/63, DominoEX11, and THOR16 queue a backspace after any
-already queued text; RTTY/ITA2, Olivia, and Contestia do not support it.
+already queued text; RTTY/ITA2, Olivia, Contestia, and MT63 do not support it.
 When stopped, editing already transmitted text queues a backspace for the next
-start in the supported modes; RTTY, Olivia, and Contestia cannot erase transmitted text.
+start in the supported modes; RTTY, Olivia, Contestia, and MT63 cannot erase transmitted text.
 Backspace cannot cross a transmitted line break.
 The receiver applies supported backspaces to the current displayed line.
 
@@ -397,6 +398,23 @@ encoder, and RX decoded audio from a reference transmitter. TX RSID assignments
 are available for both modes. A reference
 receiver recovered a TX test message but also emitted stray characters; full
 fldigi application and radio interoperability still need testing.
+
+### MT63-1000L
+
+MT63-1000L is an experimental 64-carrier RX/TX mode with long interleaving
+and 7-bit ASCII. It supports printable characters and line breaks. Clean
+generated audio has been cross-tested in both directions with an independent
+fldigi-derived modem; full fldigi application, noisy-signal, and radio tests
+are still needed.
+
+Tune the audio center accurately using the 1 Hz controls. This receiver does
+not have AFC, and even a few hertz of error can corrupt text. The long
+interleave delays reception by several seconds. TX sends an eight-second
+preamble and continues transmitting for approximately eleven seconds after
+the last character to drain the interleave and receiver buffering. Stopping
+with `F2` interrupts that tail; use `Ctrl+R` to finish it. MT63 has a high
+peak-to-average ratio, so its conservatively bounded audio may sound quieter
+than other modes. Adjust output carefully and avoid radio overdrive.
 
 ## Settings and saved text
 

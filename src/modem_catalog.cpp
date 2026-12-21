@@ -7,6 +7,8 @@
 #include "rtty/modems/dominoex/wire.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
 #include "rtty/modems/mfsk/transmit.hpp"
+#include "rtty/modems/mt63/receive.hpp"
+#include "rtty/modems/mt63/transmit.hpp"
 #include "rtty/modems/olivia/receive.hpp"
 #include "rtty/modems/olivia/transmit.hpp"
 #include "rtty/modems/psk/receive.hpp"
@@ -80,7 +82,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 13> kModems = {{
+constexpr std::array<ModemDescriptor, 14> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -250,6 +252,20 @@ constexpr std::array<ModemDescriptor, 13> kModems = {{
         modems::thor::kHalfSpan
     },
     {
+        "MT63-1000L",
+        "MT63-1000L RX  |  experimental",
+        "MT63-1000L TX  |  experimental",
+        "64 carriers; 1000 Hz bandwidth",
+        "Walsh FEC; long interleave",
+        "BW",
+        ModemFamily::Mt63,
+        false,
+        false,
+        10.0,
+        1000.0,
+        500.0
+    },
+    {
         "FT8 Monitor",
         "FT8 RX  |  8-GFSK  |  RX only",
         "FT8 is receive-only",
@@ -268,7 +284,7 @@ constexpr std::array<ModemDescriptor, 13> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 13>& modemCatalog() {
+const std::array<ModemDescriptor, 14>& modemCatalog() {
     return kModems;
 }
 
@@ -311,6 +327,10 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
         return std::make_unique<modems::thor::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency);
     }
+    if (modem.family == ModemFamily::Mt63) {
+        return std::make_unique<modems::mt63::ReceiveModem>(
+            settings.sampleRate, settings.centerFrequency);
+    }
     if (modem.family == ModemFamily::Olivia || modem.family == ModemFamily::Contestia) {
         return std::make_unique<modems::olivia::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency, modems::olivia::Parameters{
@@ -345,6 +365,9 @@ std::unique_ptr<TransmitModem> createTransmitModem(
             settings.sampleRate, settings.centerFrequency);
     } else if (modem.family == ModemFamily::Thor) {
         transmitter = std::make_unique<modems::thor::TransmitModem>(
+            settings.sampleRate, settings.centerFrequency);
+    } else if (modem.family == ModemFamily::Mt63) {
+        transmitter = std::make_unique<modems::mt63::TransmitModem>(
             settings.sampleRate, settings.centerFrequency);
     } else if (modem.family == ModemFamily::Olivia
             || modem.family == ModemFamily::Contestia) {

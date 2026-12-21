@@ -10,8 +10,8 @@ controls, configuration, mode details, and interoperability limitations.
 ## Current functionality
 
 - RX and TX support for RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63,
-  DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, Contestia 8/250, and
-  Contestia 8/500.
+  DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, Contestia 8/250,
+  Contestia 8/500, and experimental MT63-1000L.
 - RX-only FT8 monitor with full audio passband detection and decoded text output.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
@@ -34,6 +34,9 @@ controls, configuration, mode details, and interoperability limitations.
 - THOR16 primary ASCII RX/TX has application-loopback coverage. Its secondary
   text and image channels are not implemented, and external fldigi
   interoperability still needs testing.
+- MT63-1000L has clean-audio cross-tests with a fldigi-derived modem, but
+  still needs full application, noisy-signal, and radio tests. Its receiver
+  requires accurate tuning and has no AFC.
 - AFC is limited to RTTY and PSK modes; PSK AFC still needs radio and fldigi
   testing. Squelch can suppress delayed decoded text.
 - RTS PTT has worked in a user radio test, but behavior depends on the radio,

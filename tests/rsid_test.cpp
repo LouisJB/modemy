@@ -44,6 +44,12 @@ bool testAssignments() {
         std::cerr << "MFSK16 RSID Reed-Solomon vector mismatch\n";
         return false;
     }
+    if (rtty::rsid::codeForMode("MT63-1000L", 10.0) != 12
+            || !rtty::rsid::modeForCode(12)
+            || rtty::rsid::modeForCode(12)->name != "MT63-1000L") {
+        std::cerr << "MT63-1000L RSID assignment mismatch\n";
+        return false;
+    }
     const auto& modems = rtty::modemCatalog();
     for (const auto& modem : modems) {
         if (!modem.transmitSupported) continue;

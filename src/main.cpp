@@ -3,6 +3,7 @@
 #include "rtty/text_edit.hpp"
 #include "rtty/modems/dominoex/receive.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
+#include "rtty/modems/mt63/receive.hpp"
 #include "rtty/modems/olivia/receive.hpp"
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
@@ -658,6 +659,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         || modem.family == rtty::ModemFamily::Thor
         || modem.family == rtty::ModemFamily::Olivia
         || modem.family == rtty::ModemFamily::Contestia
+        || modem.family == rtty::ModemFamily::Mt63
         || modem.family == rtty::ModemFamily::Ft8;
     mvaddstr(4, 2, bandwidthMode ? "RANGE" : "TONES");
     mvaddstr(5, 2, "SIGNAL");
@@ -1149,6 +1151,9 @@ int main(int argc, char** argv) {
                        *decoder).synchronized())
             || (modem.family == rtty::ModemFamily::Thor
                 && static_cast<rtty::modems::thor::ReceiveModem&>(*decoder)
+                       .synchronized())
+            || (modem.family == rtty::ModemFamily::Mt63
+                && static_cast<rtty::modems::mt63::ReceiveModem&>(*decoder)
                        .synchronized())
             || ((modem.family == rtty::ModemFamily::Olivia
                  || modem.family == rtty::ModemFamily::Contestia)
