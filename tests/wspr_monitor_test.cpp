@@ -68,7 +68,12 @@ bool capturesSlot() {
     std::mutex mutex;
     std::condition_variable ready;
     std::string text;
+    std::vector<rtty::DecodedSpot> spots;
     rtty::modems::wspr::ReceiveModem receiver(rate);
+    receiver.setSpotCallback([&](const rtty::DecodedSpot& spot) {
+        std::lock_guard<std::mutex> lock(mutex);
+        spots.push_back(spot);
+    });
     receiver.setTextCallback([&](char c) {
         std::lock_guard<std::mutex> lock(mutex);
         text += c;
@@ -91,7 +96,10 @@ bool capturesSlot() {
         return text.find("AJ4VD EL89 3 dBm") != std::string::npos;
     });
     const bool correct = received && text.find("[00:00:00 UTC WSPR-2]") != std::string::npos
-        && text.find("[23:58:00 UTC WSPR-2]") == std::string::npos;
+        && text.find("[23:58:00 UTC WSPR-2]") == std::string::npos
+        && !spots.empty() && spots[0].callsign == "AJ4VD" && spots[0].locator == "EL89"
+        && spots[0].mode == "WSPR" && spots[0].utcSeconds == slot * 120
+        && std::abs(spots[0].audioFrequencyHz - 1450.0) < 1;
     lock.unlock();
     return correct;
 }
@@ -143,6 +151,10 @@ bool receiveOnly() {
 }
 
 int main() {
+    if (rtty::modems::wspr::decodedSpot({1500, "<...> FN42AB 10 dBm"}, 1)) {
+        std::cerr << "WSPR unresolved callsign must not produce a spot\n";
+        return 1;
+    }
     if (!detects(1450.0, 1.0F, 0.0F) || !detects(1600.2, 0.14F, 1.0F)) {
         std::cerr << "WSPR independent-vector audio decode failed\n";
         return 1;

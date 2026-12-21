@@ -1,13 +1,16 @@
 #pragma once
 
 #include "rtty/modem.hpp"
+#include "rtty/decoded_spot.hpp"
 
 #include <common/monitor.h>
+#include <ft8/message.h>
 
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -17,6 +20,8 @@ namespace rtty::modems::ft8 {
 std::string formatSlotOutput(
     std::int64_t slot, const std::vector<std::string>& decodedLines);
 double candidateFrequencyHz(const monitor_t& monitor, const ftx_candidate_t& candidate);
+std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
+                                       double frequencyHz, std::int64_t slot);
 
 class ReceiveModem final : public ::rtty::ReceiveModem {
 public:
@@ -27,6 +32,7 @@ public:
     void reset() override;
     void setCenterFrequency(double centerFrequency) override;
     void setTextCallback(TextCallback callback) override;
+    void setSpotCallback(std::function<void(const DecodedSpot&)> callback);
 
 private:
     void decodeLoop();
@@ -42,6 +48,7 @@ private:
     bool haveSlot_ = false;
     std::vector<float> currentSamples_;
     TextCallback callback_;
+    std::function<void(const DecodedSpot&)> spotCallback_;
     std::mutex mutex_;
     std::condition_variable ready_;
     std::deque<SlotSamples> slots_;

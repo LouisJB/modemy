@@ -48,6 +48,24 @@ double candidateFrequencyHz(const monitor_t& monitor, const ftx_candidate_t& can
         / monitor.symbol_period;
 }
 
+std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
+                                       double frequencyHz, std::int64_t slot) {
+    if (ftx_message_get_type(&message) != FTX_MESSAGE_TYPE_STANDARD) return std::nullopt;
+    char recipient[14]{};
+    char sender[14]{};
+    char extra[7]{};
+    ftx_field_t fields[FTX_MAX_MESSAGE_FIELDS]{};
+    if (ftx_message_decode_std(&message, nullptr, recipient, sender, extra, fields)
+            != FTX_MESSAGE_RC_OK || fields[1] != FTX_FIELD_CALL
+            || sender[0] == '<') return std::nullopt;
+    std::string locator;
+    if (fields[2] == FTX_FIELD_GRID) {
+        locator = extra;
+        if (locator.compare(0, 2, "R ") == 0) locator.erase(0, 2);
+    }
+    return DecodedSpot{sender, locator, "FT8", frequencyHz, slot * 15};
+}
+
 ReceiveModem::ReceiveModem(double sampleRate) : sampleRate_(sampleRate) {
     const monitor_config_t config{
         200.0F,
@@ -110,6 +128,11 @@ void ReceiveModem::setTextCallback(TextCallback callback) {
     callback_ = std::move(callback);
 }
 
+void ReceiveModem::setSpotCallback(std::function<void(const DecodedSpot&)> callback) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    spotCallback_ = std::move(callback);
+}
+
 void ReceiveModem::decodeLoop() {
     for (;;) {
         SlotSamples samples{};
@@ -136,6 +159,7 @@ void ReceiveModem::decodeSlot(
         &monitor_.wf, kMaximumCandidates, candidates.data(), kMinimumSyncScore);
     std::vector<std::array<std::uint8_t, FTX_PAYLOAD_LENGTH_BYTES>> decodedPayloads;
     std::vector<std::string> decodedLines;
+    std::vector<DecodedSpot> spots;
     for (int index = 0; index < count; ++index) {
         ftx_message_t message{};
         ftx_decode_status_t status{};
@@ -157,14 +181,19 @@ void ReceiveModem::decodeSlot(
         char line[FTX_MAX_MESSAGE_LENGTH + 32]{};
         std::snprintf(line, sizeof(line), "[%.0f Hz] %s", frequency, text);
         decodedLines.emplace_back(line);
+        if (auto spot = decodedSpot(message, frequency, slot))
+            spots.push_back(std::move(*spot));
     }
     const std::string block = "\n" + formatSlotOutput(slot, decodedLines);
 
     TextCallback callback;
+    std::function<void(const DecodedSpot&)> spotCallback;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         callback = callback_;
+        spotCallback = spotCallback_;
     }
+    if (spotCallback) for (const auto& spot : spots) spotCallback(spot);
     if (callback) {
         for (const char character : block) callback(character);
     }

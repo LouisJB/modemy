@@ -3,6 +3,7 @@
 #include "rtty/squelch.hpp"
 
 #include <filesystem>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,9 @@ struct AppSettings {
     double waterfallRangeDb = 75.0;
     bool txRsidEnabled = false;
     std::string callSign;
+    std::string reporterLocator;
+    std::uint64_t reporterDialHz = 0;
+    bool pskReporterEnabled = false;
     double outputLevelPercent = 35.0;
     std::string pttPort;
 };

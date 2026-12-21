@@ -157,6 +157,38 @@ TX `--play-wav` waits for `F2` by default; `--send-immediately` explicitly
 starts transmission on launch. Command-line recording starts at launch and
 continues until stopped with `Ctrl+E` or the application exits.
 
+## PSK Reporter
+
+RX can optionally upload live FT8 and WSPR-2 reception spots to
+[PSK Reporter](https://pskreporter.info/). Reporting is **off by default**.
+Set your receiver callsign, Maidenhead grid, and the radio's USB dial
+frequency in Hz, then explicitly enable it. For example, replacing the
+callsign and grid with your own:
+
+```sh
+./run-rx.sh --call-sign K1ABC --grid FN42 --dial-hz 14074000 --pskreporter
+```
+
+These settings and the enabled state are saved on normal exit. Use
+`./run-rx.sh --no-pskreporter` to disable reporting. `PSKR ON` appears in the
+RX title when enabled. The receiver reports only FT8 and WSPR-2 decodes, not
+other modes; it omits SNR rather than estimating one. FT8 free-text,
+nonstandard message types, and unresolved callsigns are not reported.
+
+The dial frequency must match the radio's actual USB dial setting; it is not
+read from the radio. Stop RX and restart with an updated `--dial-hz` whenever
+you change bands or dial frequency, or spots will be wrong. For WSPR-2 on
+20 m, for example, use `--dial-hz 14095600`.
+
+Spots are sent to `report.pskreporter.info` over UDP port 4739 in batches
+approximately five minutes apart, or sooner if a packet fills. Duplicate
+callsigns are suppressed for at least five minutes. On exit, pending spots are
+sent if the rate limit permits; otherwise RX warns that they were discarded.
+Leave RX running long enough for batches to send. Network errors
+are shown in the RX status line; UDP does not confirm delivery. Reporting
+shares your callsign, locator, decoded stations, frequencies, and times
+publicly. Accurate system time is required.
+
 ## Receiver controls
 
 On color-capable terminals, received text is rendered in CRT green, with
@@ -494,7 +526,7 @@ and left unchanged.
 Settings files use named properties. For example, a TX configuration might be:
 
 ```text
-modemy 7
+modemy 11
 device_index=3
 device_label="USB Audio (ALSA)"
 modem="RTTY"
@@ -510,6 +542,12 @@ squelch_threshold_dbfs=-40
 squelch_mode=wideband
 squelch_band_threshold_dbfs=-40
 squelch_relative_threshold_db=6
+waterfall_range_db=75
+tx_rsid_enabled=0
+call_sign=""
+reporter_locator=""
+reporter_dial_hz=0
+psk_reporter_enabled=0
 ```
 
 `reverse_polarity`, `afc_enabled`, and `squelch_enabled` use `0` for off and
@@ -523,8 +561,9 @@ closed: a normal exit replaces it with the current settings, so custom comments
 and property ordering are not preserved.
 
 Existing version 1-5 settings continue to load with squelch off; version 6
-retains its wideband squelch setting and threshold. They are rewritten in the
-named version 7 format on the next normal exit. Older Modemy builds cannot read
+retains its wideband squelch setting and threshold. Older settings default PSK
+Reporter to off and are rewritten as version 11 on the next normal exit.
+Older Modemy builds cannot read
 the new format, so keep a backup if you need to use them.
 
 Without saved settings, the initial configuration is 45.45 baud, 2210 Hz audio

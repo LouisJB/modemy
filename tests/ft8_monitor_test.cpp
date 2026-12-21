@@ -70,6 +70,33 @@ bool decodesSyntheticMessage() {
 }
 
 int main() {
+    ftx_message_t standard{};
+    if (ftx_message_encode(&standard, nullptr, "CQ W1ABC FN42") != FTX_MESSAGE_RC_OK) {
+        std::cerr << "Could not encode FT8 reporting fixture\n";
+        return 1;
+    }
+    const auto spot = rtty::modems::ft8::decodedSpot(standard, 1000, 100);
+    if (!spot || spot->callsign != "W1ABC" || spot->locator != "FN42"
+            || spot->mode != "FT8" || spot->audioFrequencyHz != 1000
+            || spot->utcSeconds != 1500) {
+        std::cerr << "FT8 spot did not identify the transmitting station\n";
+        return 1;
+    }
+    if (ftx_message_encode(&standard, nullptr, "W1ABC K1ABC -10") != FTX_MESSAGE_RC_OK) {
+        std::cerr << "Could not encode directed FT8 reporting fixture\n";
+        return 1;
+    }
+    const auto directed = rtty::modems::ft8::decodedSpot(standard, 1200, 100);
+    if (!directed || directed->callsign != "K1ABC" || !directed->locator.empty()) {
+        std::cerr << "FT8 spot confused the recipient with the sender\n";
+        return 1;
+    }
+    ftx_message_t freeText{};
+    if (ftx_message_encode_free(&freeText, "CQ W1ABC") != FTX_MESSAGE_RC_OK
+            || rtty::modems::ft8::decodedSpot(freeText, 1000, 100)) {
+        std::cerr << "FT8 free text must not produce a spot\n";
+        return 1;
+    }
     const std::string firstBlock = rtty::modems::ft8::formatSlotOutput(
         120000, {"[1000 Hz] CQ TA6CQ KN70", "[1200 Hz] K1ABC W9XYZ -10"});
     const std::string secondBlock = rtty::modems::ft8::formatSlotOutput(

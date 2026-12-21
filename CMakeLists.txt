@@ -105,6 +105,11 @@ add_library(app_settings src/settings.cpp)
 target_include_directories(app_settings PUBLIC include)
 target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(psk_reporter src/psk_reporter.cpp)
+target_include_directories(psk_reporter PUBLIC include)
+target_compile_options(psk_reporter PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(psk_reporter PUBLIC Threads::Threads)
+
 add_library(audio_wav src/wav.cpp)
 target_include_directories(audio_wav PUBLIC include)
 target_compile_options(audio_wav PRIVATE -Wall -Wextra -Wpedantic)
@@ -120,6 +125,7 @@ target_compile_options(modemy-rx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modemy-rx PRIVATE
     modem_catalog
     app_settings
+    psk_reporter
     audio_wav
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
@@ -251,6 +257,11 @@ target_link_libraries(settings_test PRIVATE app_settings)
 target_compile_options(settings_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME settings_test COMMAND settings_test)
 
+add_executable(psk_reporter_test tests/psk_reporter_test.cpp)
+target_link_libraries(psk_reporter_test PRIVATE psk_reporter)
+target_compile_options(psk_reporter_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME psk_reporter_test COMMAND psk_reporter_test)
+
 add_executable(squelch_test tests/squelch_test.cpp)
 target_include_directories(squelch_test PRIVATE include)
 target_compile_options(squelch_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -268,7 +279,7 @@ target_include_directories(rx_startup_fixture PRIVATE
 )
 target_compile_options(rx_startup_fixture PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(rx_startup_fixture PRIVATE
-    modem_catalog app_settings audio_wav Threads::Threads ${CURSES_LIBRARIES}
+    modem_catalog app_settings psk_reporter audio_wav Threads::Threads ${CURSES_LIBRARIES}
 )
 
 add_executable(rx_startup_test tests/rx_startup_test.cpp)
@@ -281,6 +292,9 @@ add_test(NAME rx_startup_test COMMAND rx_startup_test $<TARGET_FILE:rx_startup_f
 set_tests_properties(rx_startup_test PROPERTIES TIMEOUT 30)
 add_test(NAME rx_display_test COMMAND rx_startup_test --rx-display $<TARGET_FILE:rx_startup_fixture>)
 set_tests_properties(rx_display_test PROPERTIES TIMEOUT 30)
+add_test(NAME rx_reporting_ui_test
+    COMMAND rx_startup_test --rx-reporting $<TARGET_FILE:rx_startup_fixture>)
+set_tests_properties(rx_reporting_ui_test PROPERTIES TIMEOUT 30)
 
 add_executable(tx_tuning_fixture
     src/audio_playback.cpp

@@ -35,7 +35,8 @@ public:
              const char* extraOption = nullptr,
              const char* extraValue = nullptr,
              const char* extraOption2 = nullptr,
-             const char* extraValue2 = nullptr) {
+             const char* extraValue2 = nullptr,
+             const std::vector<std::string>& extraArguments = {}) {
         winsize size{};
         size.ws_row = 40;
         size.ws_col = 120;
@@ -95,6 +96,8 @@ public:
                     if (extraValue2 != nullptr) arguments.push_back(const_cast<char*>(extraValue2));
                 }
             }
+            for (const auto& argument : extraArguments)
+                arguments.push_back(const_cast<char*>(argument.c_str()));
             arguments.push_back(nullptr);
             execv(executable, arguments.data());
             _exit(127);
@@ -713,6 +716,41 @@ bool createWav(const std::filesystem::path& path) {
     return sf_close(file) == 0 && count == static_cast<sf_count_t>(silence.size());
 }
 
+bool testReporting(const char* executable, const std::filesystem::path& directory) {
+    std::filesystem::create_directories(directory);
+    {
+        Receiver invalid(executable, directory, true, false, false, false,
+                         "xterm", nullptr, "--pskreporter");
+        if (!invalid.waitFor("PSK Reporter requires a valid receiver callsign")
+                || !invalid.exitsWith(2)) return false;
+    }
+    {
+        Receiver enabled(executable, directory, true, false, true, false, "xterm",
+                         nullptr, nullptr, nullptr, nullptr, nullptr,
+                         {"--call-sign", "N1DQ", "--grid", "FN42", "--dial-hz",
+                          "14074000", "--pskreporter"});
+        if (!enabled.waitFor("PSKR ON") || !enabled.send("\033[21~")
+                || !enabled.exitsWith(0)) return false;
+    }
+    {
+        std::ifstream input(directory / ".modemy" / "rx.conf");
+        const std::string contents{std::istreambuf_iterator<char>(input),
+                                   std::istreambuf_iterator<char>()};
+        if (contents.find("psk_reporter_enabled=1") == std::string::npos
+                || contents.find("reporter_dial_hz=14074000") == std::string::npos)
+            return false;
+    }
+    Receiver disabled(executable, directory, true, false, true, false,
+                      "xterm", nullptr, "--no-pskreporter");
+    if (!disabled.waitFor("listening")
+            || !disabled.noTextFor("PSKR ON", std::chrono::milliseconds(300))
+            || !disabled.send("\033[21~") || !disabled.exitsWith(0)) return false;
+    std::ifstream input(directory / ".modemy" / "rx.conf");
+    const std::string contents{std::istreambuf_iterator<char>(input),
+                               std::istreambuf_iterator<char>()};
+    return contents.find("psk_reporter_enabled=0") != std::string::npos;
+}
+
 bool testWavUi(const char* executable, const std::filesystem::path& directory, bool tx) {
     std::filesystem::create_directories(directory);
     const auto source = directory / "source.wav";
@@ -815,7 +853,9 @@ int main(int argc, char** argv) {
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
     const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
-    if (argc != 2 && !testTx && !testDisplay && !testTxWav && !testRxWav) {
+    const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
+    if (argc != 2 && !testTx && !testDisplay && !testTxWav && !testRxWav
+            && !testRxReporting) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
         return 1;
     }
@@ -827,6 +867,7 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path directory(pattern);
     const bool success = testTx ? testTxTuning(argv[2], directory / "tx")
+        : testRxReporting ? testReporting(argv[2], directory / "reporting")
         : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)
         : testDisplay ? testRxDisplay(argv[2], directory / "display")
         : testPicker(argv[1], directory / "picker")

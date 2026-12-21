@@ -39,6 +39,9 @@ bool testSettings(const std::filesystem::path& directory) {
     original.waterfallRangeDb = 65.0;
     original.txRsidEnabled = true;
     original.callSign = "KD2YCK";
+    original.reporterLocator = "FN42ab";
+    original.reporterDialHz = 14074000;
+    original.pskReporterEnabled = true;
     original.outputLevelPercent = 45;
     original.pttPort = "/dev/serial/by-id/USB \"radio\"";
     rtty::AppSettings loaded;
@@ -65,6 +68,9 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.waterfallRangeDb == original.waterfallRangeDb
                       && loaded.txRsidEnabled == original.txRsidEnabled
                       && loaded.callSign == original.callSign
+                      && loaded.reporterLocator == original.reporterLocator
+                      && loaded.reporterDialHz == original.reporterDialHz
+                      && loaded.pskReporterEnabled
                       && loaded.outputLevelPercent == original.outputLevelPercent
                       && loaded.pttPort == original.pttPort,
                       "Settings did not round-trip")) {
@@ -74,7 +80,7 @@ bool testSettings(const std::filesystem::path& directory) {
         std::ifstream input(path);
         const std::string contents{std::istreambuf_iterator<char>(input),
                                    std::istreambuf_iterator<char>()};
-        if (!check(contents.find("modemy 10\n") == 0
+        if (!check(contents.find("modemy 11\n") == 0
                    && contents.find("device_index=3\n") != std::string::npos
                    && contents.find("squelch_enabled=1\n") != std::string::npos
                    && contents.find("squelch_threshold_dbfs=-52\n") != std::string::npos
@@ -84,6 +90,9 @@ bool testSettings(const std::filesystem::path& directory) {
                    && contents.find("waterfall_range_db=65\n") != std::string::npos
                    && contents.find("tx_rsid_enabled=1\n") != std::string::npos
                    && contents.find("call_sign=\"KD2YCK\"\n") != std::string::npos
+                   && contents.find("reporter_locator=\"FN42ab\"\n") != std::string::npos
+                   && contents.find("reporter_dial_hz=14074000\n") != std::string::npos
+                   && contents.find("psk_reporter_enabled=1\n") != std::string::npos
                    && contents.find("ptt_port=\"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
                        != std::string::npos,
                    "Settings were not saved as named properties")) {
@@ -120,7 +129,9 @@ bool testSettings(const std::filesystem::path& directory) {
         legacy << "modemy 1\n3 \"Device\" \"RTTY\" 45.45 2210 170 0 35\n";
     }
     if (!check(rtty::loadSettings(path, loaded, found, error) && found
-               && !loaded.afcEnabled && loaded.pttPort.empty(),
+               && !loaded.afcEnabled && loaded.pttPort.empty()
+               && !loaded.pskReporterEnabled && loaded.reporterDialHz == 0
+               && loaded.reporterLocator.empty(),
                "Legacy settings did not default AFC and PTT to off")) {
         return false;
     }
@@ -277,6 +288,20 @@ bool testSettings(const std::filesystem::path& directory) {
     const std::string validSettings{std::istreambuf_iterator<char>(saved),
                                     std::istreambuf_iterator<char>()};
     {
+        std::string version10 = validSettings;
+        version10.replace(0, std::string("modemy 11").size(), "modemy 10");
+        const auto position = version10.find("reporter_locator=");
+        if (!check(position != std::string::npos, "Missing reporter settings")) return false;
+        version10.erase(position);
+        std::ofstream previous(path);
+        previous << version10;
+        previous.close();
+        if (!check(rtty::loadSettings(path, loaded, found, error) && found
+                   && !loaded.pskReporterEnabled && loaded.reporterLocator.empty()
+                   && loaded.reporterDialHz == 0,
+                   "Version 10 settings did not default reporting to off")) return false;
+    }
+    {
         std::string commented = validSettings;
         const auto position = commented.find("squelch_mode=relative\n");
         if (!check(position != std::string::npos, "Missing saved squelch mode")) {
@@ -301,7 +326,9 @@ bool testSettings(const std::filesystem::path& directory) {
                               {"squelch_band_threshold_dbfs=-61",
                                "squelch_band_threshold_dbfs=1"},
                               {"squelch_relative_threshold_db=9",
-                               "squelch_relative_threshold_db=41"}}) {
+                               "squelch_relative_threshold_db=41"},
+                              {"psk_reporter_enabled=1", "psk_reporter_enabled=2"},
+                              {"reporter_dial_hz=14074000", "reporter_dial_hz=4294967295"}}) {
         std::string invalid = validSettings;
         const auto position = invalid.find(pair.first);
         if (!check(position != std::string::npos, "Missing saved squelch setting")) {

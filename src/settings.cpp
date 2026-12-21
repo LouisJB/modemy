@@ -71,7 +71,7 @@ bool writeFile(int fd, const std::string& contents, std::string& error) {
 
 bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
                        int& reverse, int& afc, int& squelch, int& txRsid,
-                       std::string& error) {
+                       int& pskReporter, std::string& error) {
     std::set<std::string> seen;
     for (;;) {
         input >> std::ws;
@@ -163,6 +163,12 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> txRsid;
         } else if (key == "call_sign") {
             input >> std::quoted(settings.callSign);
+        } else if (version >= 11 && key == "reporter_locator") {
+            input >> std::quoted(settings.reporterLocator);
+        } else if (version >= 11 && key == "reporter_dial_hz") {
+            input >> settings.reporterDialHz;
+        } else if (version >= 11 && key == "psk_reporter_enabled") {
+            input >> pskReporter;
         } else {
             error = "Unknown settings property: " + key;
             return false;
@@ -189,7 +195,10 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
                 || seen.count("squelch_relative_threshold_db") == 0))
             || (version >= 8 && seen.count("waterfall_range_db") == 0)
             || (version >= 9 && seen.count("tx_rsid_enabled") == 0)
-            || (version >= 10 && seen.count("call_sign") == 0)) {
+            || (version >= 10 && seen.count("call_sign") == 0)
+            || (version >= 11 && (seen.count("reporter_locator") == 0
+                || seen.count("reporter_dial_hz") == 0
+                || seen.count("psk_reporter_enabled") == 0))) {
         error = "Missing required settings properties";
         return false;
     }
@@ -232,17 +241,18 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     int afc = 0;
     int squelch = 0;
     int txRsid = 0;
+    int pskReporter = 0;
     if (!(input >> header >> version) || header != "modemy"
             || (version != 1 && version != 2 && version != 3 && version != 4
                 && version != 5 && version != 6 && version != 7 && version != 8
-                && version != 9 && version != 10)) {
+                && version != 9 && version != 10 && version != 11)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
     if (version >= 4) {
         std::string detail;
         if (!readNamedSettings(input, version, loaded, reverse, afc, squelch,
-                               txRsid, detail)) {
+                               txRsid, pskReporter, detail)) {
             error = "Invalid settings file " + path.string() + ": " + detail;
             return false;
         }
@@ -267,6 +277,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
             || (afc != 0 && afc != 1)
             || (squelch != 0 && squelch != 1)
             || (txRsid != 0 && txRsid != 1)
+            || (pskReporter != 0 && pskReporter != 1)
             || loaded.squelchThresholdDbfs < kSquelchMinDbfs
             || loaded.squelchThresholdDbfs > kSquelchMaxDbfs
             || loaded.squelchBandThresholdDbfs < kSquelchMinDbfs
@@ -282,6 +293,9 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
             || loaded.waterfallRangeDb < 30.0 || loaded.waterfallRangeDb > 100.0
             || loaded.callSign.size() > 12
             || loaded.callSign.find_first_of("\n\r\t") != std::string::npos
+            || loaded.reporterLocator.size() > 6
+            || loaded.reporterLocator.find_first_of("\n\r\t") != std::string::npos
+            || loaded.reporterDialHz > UINT32_MAX - 3000U
             || !validPttPort(loaded.pttPort)) {
         error = "Invalid settings values in " + path.string();
         return false;
@@ -290,6 +304,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     loaded.afcEnabled = afc == 1;
     loaded.squelchEnabled = squelch == 1;
     loaded.txRsidEnabled = txRsid == 1;
+    loaded.pskReporterEnabled = pskReporter == 1;
     settings = std::move(loaded);
     found = true;
     return true;
@@ -300,6 +315,12 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
     if (settings.callSign.size() > 12
             || settings.callSign.find_first_of("\n\r\t") != std::string::npos) {
         error = "Call sign must be at most 12 characters and contain no whitespace controls";
+        return false;
+    }
+    if (settings.reporterLocator.size() > 6
+            || settings.reporterLocator.find_first_of("\n\r\t") != std::string::npos
+            || settings.reporterDialHz > UINT32_MAX - 3000U) {
+        error = "Invalid PSK Reporter locator or dial frequency";
         return false;
     }
     if (settings.squelchThresholdDbfs < kSquelchMinDbfs
@@ -337,7 +358,7 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return false;
     }
     std::ostringstream output;
-    output << "modemy 10\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 11\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << "device_index=" << settings.deviceIndex << '\n'
            << "device_label=" << std::quoted(settings.deviceLabel) << '\n'
            << "modem=" << std::quoted(settings.modem) << '\n'
@@ -355,7 +376,10 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
            << "squelch_relative_threshold_db=" << settings.squelchRelativeThresholdDb << '\n'
            << "waterfall_range_db=" << settings.waterfallRangeDb << '\n'
            << "tx_rsid_enabled=" << (settings.txRsidEnabled ? 1 : 0) << '\n'
-           << "call_sign=" << std::quoted(settings.callSign) << '\n';
+           << "call_sign=" << std::quoted(settings.callSign) << '\n'
+           << "reporter_locator=" << std::quoted(settings.reporterLocator) << '\n'
+           << "reporter_dial_hz=" << settings.reporterDialHz << '\n'
+           << "psk_reporter_enabled=" << (settings.pskReporterEnabled ? 1 : 0) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

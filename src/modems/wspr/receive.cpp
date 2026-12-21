@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -60,6 +61,16 @@ std::string slotOutput(std::int64_t slot, const std::vector<Decode>& decoded) {
 }
 }
 
+std::optional<DecodedSpot> decodedSpot(const Decode& decode, std::int64_t slot) {
+    std::istringstream input(decode.text);
+    std::string call;
+    std::string second;
+    if (!(input >> call >> second) || call.empty() || call.front() == '<')
+        return std::nullopt;
+    const std::string locator = second.size() == 4 ? second : "";
+    return DecodedSpot{call, locator, "WSPR", decode.frequencyHz, slot * 120};
+}
+
 ReceiveModem::ReceiveModem(double sampleRate)
     : sampleRate_(static_cast<int>(std::lround(sampleRate))),
       slotLength_(static_cast<std::int64_t>(sampleRate_) * 120) {
@@ -95,6 +106,11 @@ void ReceiveModem::setCenterFrequency(double) {}
 void ReceiveModem::setTextCallback(TextCallback callback) {
     std::lock_guard<std::mutex> lock(mutex_);
     callback_ = std::move(callback);
+}
+
+void ReceiveModem::setSpotCallback(std::function<void(const DecodedSpot&)> callback) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    spotCallback_ = std::move(callback);
 }
 
 void ReceiveModem::process(const float* samples, std::size_t count) {
@@ -170,9 +186,17 @@ void ReceiveModem::decodeLoop() {
         if (dropped) output = "\n[WSPR: skipped " + std::to_string(dropped) + " busy slot(s)]";
         output += slotOutput(slot.number, decoded);
         TextCallback callback;
+        std::function<void(const DecodedSpot&)> spotCallback;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             callback = callback_;
+            spotCallback = spotCallback_;
+        }
+        if (spotCallback) {
+            for (const auto& result : decoded) {
+                if (cancelled()) break;
+                if (auto spot = decodedSpot(result, slot.number)) spotCallback(*spot);
+            }
         }
         if (callback) {
             for (const char ch : output) {
