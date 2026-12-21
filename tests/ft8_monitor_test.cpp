@@ -47,6 +47,7 @@ bool decodesSyntheticMessage() {
     std::array<ftx_candidate_t, 140> candidates{};
     const int count = ftx_find_candidates(&monitor.wf, 140, candidates.data(), 10);
     bool found = false;
+    double detectedFrequency = 0.0;
     for (int index = 0; index < count && !found; ++index) {
         ftx_message_t decoded{};
         ftx_decode_status_t status{};
@@ -58,9 +59,13 @@ bool decodesSyntheticMessage() {
         found = ftx_message_decode(&decoded, nullptr, text, &offsets)
                 == FTX_MESSAGE_RC_OK
             && std::string(text) == "CQ TA6CQ KN70";
+        if (found) {
+            detectedFrequency = rtty::modems::ft8::candidateFrequencyHz(
+                monitor, candidates[index]);
+        }
     }
     monitor_free(&monitor);
-    return found;
+    return found && std::abs(detectedFrequency - 1000.0) <= 8.0;
 }
 }
 

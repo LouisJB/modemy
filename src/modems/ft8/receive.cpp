@@ -42,6 +42,12 @@ std::string formatSlotOutput(
     return block;
 }
 
+double candidateFrequencyHz(const monitor_t& monitor, const ftx_candidate_t& candidate) {
+    return (monitor.min_bin + candidate.freq_offset
+            + static_cast<double>(candidate.freq_sub) / monitor.wf.freq_osr)
+        / monitor.symbol_period;
+}
+
 ReceiveModem::ReceiveModem(double sampleRate) : sampleRate_(sampleRate) {
     const monitor_config_t config{
         200.0F,
@@ -147,10 +153,7 @@ void ReceiveModem::decodeSlot(
         ftx_message_offsets_t offsets{};
         if (ftx_message_decode(&message, nullptr, text, &offsets) != FTX_MESSAGE_RC_OK)
             continue;
-        const double frequency =
-            (200.0 + candidates[index].freq_offset
-             + static_cast<double>(candidates[index].freq_sub) / kFrequencyOversampling)
-            / FT8_SYMBOL_PERIOD;
+        const double frequency = candidateFrequencyHz(monitor_, candidates[index]);
         char line[FTX_MAX_MESSAGE_LENGTH + 32]{};
         std::snprintf(line, sizeof(line), "[%.0f Hz] %s", frequency, text);
         decodedLines.emplace_back(line);

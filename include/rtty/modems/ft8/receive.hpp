@@ -16,6 +16,7 @@ namespace rtty::modems::ft8 {
 
 std::string formatSlotOutput(
     std::int64_t slot, const std::vector<std::string>& decodedLines);
+double candidateFrequencyHz(const monitor_t& monitor, const ftx_candidate_t& candidate);
 
 class ReceiveModem final : public ::rtty::ReceiveModem {
 public:
