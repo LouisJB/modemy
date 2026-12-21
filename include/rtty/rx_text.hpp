@@ -1,0 +1,81 @@
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <string_view>
+#include <vector>
+
+namespace rtty::tui {
+
+enum class RxMarker { None, Ft8, Rsid };
+
+struct RxTextCell {
+    char character;
+    RxMarker marker;
+};
+
+inline RxMarker rxMarker(std::string_view text) {
+    if (text.size() < 3 || text.front() != '[' || text.back() != ']'
+            || text.find_first_of("\r\n") != std::string_view::npos) {
+        return RxMarker::None;
+    }
+    if (text.substr(0, 13) == "[RSID found: "
+            && text.size() > 17
+            && text.substr(text.size() - 4) == " Hz]") {
+        return RxMarker::Rsid;
+    }
+    const auto digit = [](char ch) { return ch >= '0' && ch <= '9'; };
+    if (text.size() == 18 && text.substr(9) == " UTC FT8]"
+            && digit(text[1]) && digit(text[2]) && text[3] == ':'
+            && digit(text[4]) && digit(text[5]) && text[6] == ':'
+            && digit(text[7]) && digit(text[8])) {
+        return RxMarker::Ft8;
+    }
+    if (text.size() > 5 && text.substr(text.size() - 4) == " Hz]"
+            && std::all_of(text.begin() + 1, text.end() - 4, digit)) {
+        return RxMarker::Ft8;
+    }
+    return RxMarker::None;
+}
+
+inline std::vector<std::vector<RxTextCell>> wrappedRxLines(
+        std::string_view text, std::size_t viewEnd, bool cursor, int width) {
+    std::vector<std::vector<RxTextCell>> lines(1);
+    if (width <= 0) {
+        return lines;
+    }
+    viewEnd = std::min(viewEnd, text.size());
+    RxMarker marker = RxMarker::None;
+    std::size_t markerEnd = 0;
+    const auto append = [&](char ch, RxMarker cellMarker) {
+        if (ch == '\n') {
+            lines.emplace_back();
+        } else if (ch != '\r') {
+            if (lines.back().size() >= static_cast<std::size_t>(width)) {
+                lines.emplace_back();
+            }
+            lines.back().push_back({ch, cellMarker});
+        }
+    };
+    for (std::size_t i = 0; i < viewEnd; ++i) {
+        if (i == markerEnd) {
+            marker = RxMarker::None;
+        }
+        if (marker == RxMarker::None && text[i] == '[') {
+            const auto end = text.find_first_of("[]\r\n", i + 1);
+            if (end != std::string_view::npos && text[end] == ']') {
+                marker = rxMarker(text.substr(i, end - i + 1));
+                if (marker != RxMarker::None) {
+                    markerEnd = end + 1;
+                }
+            }
+        }
+        append(text[i], marker);
+    }
+    if (cursor) {
+        append('|', RxMarker::None);
+    }
+    return lines;
+}
+
+}  // namespace rtty::tui

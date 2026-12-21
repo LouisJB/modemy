@@ -117,6 +117,11 @@ target_link_libraries(modemy-tx PRIVATE
 )
 
 enable_testing()
+add_executable(rx_text_test tests/rx_text_test.cpp)
+target_include_directories(rx_text_test PRIVATE include)
+target_compile_options(rx_text_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME rx_text_test COMMAND rx_text_test)
+
 add_executable(ptt_test src/ptt.cpp tests/ptt_test.cpp)
 target_include_directories(ptt_test PRIVATE include)
 target_compile_options(ptt_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -227,6 +232,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME rx_startup_test COMMAND rx_startup_test $<TARGET_FILE:rx_startup_fixture>)
 set_tests_properties(rx_startup_test PROPERTIES TIMEOUT 30)
+add_test(NAME rx_display_test COMMAND rx_startup_test --rx-display $<TARGET_FILE:rx_startup_fixture>)
+set_tests_properties(rx_display_test PROPERTIES TIMEOUT 30)
 
 add_executable(tx_tuning_fixture
     src/audio_playback.cpp

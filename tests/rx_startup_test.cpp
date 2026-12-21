@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -145,6 +146,51 @@ public:
 
     void clearOutput() {
         output_.clear();
+    }
+
+    bool textHasForeground(const std::string& text, int expected) const {
+        const auto textPosition = output_.find(text);
+        if (textPosition == std::string::npos) {
+            return false;
+        }
+        int foreground = -1;
+        for (std::size_t i = 0; i + 2 < textPosition; ++i) {
+            if (output_[i] != '\033' || output_[i + 1] != '[') {
+                continue;
+            }
+            std::vector<int> parameters;
+            std::size_t end = i + 2;
+            int value = 0;
+            while (end < textPosition
+                    && ((output_[end] >= '0' && output_[end] <= '9')
+                        || output_[end] == ';')) {
+                if (output_[end] == ';') {
+                    parameters.push_back(value);
+                    value = 0;
+                } else {
+                    value = value * 10 + (output_[end] - '0');
+                }
+                ++end;
+            }
+            if (end >= textPosition || output_[end] != 'm') {
+                continue;
+            }
+            parameters.push_back(value);
+            for (std::size_t p = 0; p < parameters.size(); ++p) {
+                const int code = parameters[p];
+                if ((code == 38 || code == 48) && p + 1 < parameters.size()) {
+                    const int mode = parameters[++p];
+                    p = std::min(parameters.size() - 1,
+                                 p + (mode == 5 ? 1 : mode == 2 ? 3 : 0));
+                } else if (code == 0 || code == 39) {
+                    foreground = -1;
+                } else if (code >= 30 && code <= 37) {
+                    foreground = code - 30;
+                }
+            }
+            i = end;
+        }
+        return foreground == expected;
     }
 
     bool exitsWith(int code) {
@@ -334,13 +380,41 @@ bool testRsidReport(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home / ".modemy");
     Receiver receiver(executable, home, true, false, true, false,
                       "xterm", "RSID");
+    const std::string marker = "[RSID found: MFSK16 @ 2215.4 Hz]";
     if (!receiver.waitFor("RSID found: MFSK16")
-            || !receiver.waitFor("[RSID found: MFSK16 @ 2215.4 Hz]")
+            || !receiver.waitFor(marker)
+            || !receiver.textHasForeground(marker, 3)
             || !receiver.send("\033[21~") || !receiver.exitsWith(0)) {
         std::cerr << "RX did not report a detected RSID in the text status\n";
         return false;
     }
     return true;
+}
+
+bool testRxDisplay(const char* executable, const std::filesystem::path& directory) {
+    struct Terminal {
+        const char* name;
+        const char* quit;
+        bool color;
+    };
+    const Terminal terminals[] = {
+        {"xterm", "\033[21~", true},
+        {"xterm-256color", "\033[21~", true},
+        {"vt100", "\033Ox", false}
+    };
+    for (const auto& terminal : terminals) {
+        const auto home = directory / terminal.name;
+        std::filesystem::create_directories(home);
+        Receiver receiver(executable, home, true, false, true, true, terminal.name);
+        if (!receiver.waitFor("Q|")
+                || (terminal.color && !receiver.textHasForeground("Q|", 2))
+                || !receiver.send(terminal.quit) || !receiver.exitsWith(0)) {
+            std::cerr << "Decoded RX text was not displayed correctly on "
+                      << terminal.name << '\n';
+            return false;
+        }
+    }
+    return testRsidReport(executable, directory / "rsid");
 }
 
 bool testTunedSquelch(const char* executable, const std::filesystem::path& home,
@@ -610,8 +684,9 @@ bool testWaterfallTerminals(const char* executable, const std::filesystem::path&
 
 int main(int argc, char** argv) {
     const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
-    if (argc != 2 && !testTx) {
-        std::cerr << "Expected receiver fixture path or --tx-tuning and TX fixture path\n";
+    const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
+    if (argc != 2 && !testTx && !testDisplay) {
+        std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
         return 1;
     }
     std::string pattern = (std::filesystem::temp_directory_path()
@@ -622,6 +697,7 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path directory(pattern);
     const bool success = testTx ? testTxTuning(argv[2], directory / "tx")
+        : testDisplay ? testRxDisplay(argv[2], directory / "display")
         : testPicker(argv[1], directory / "picker")
         && testCancel(argv[1], directory / "cancel")
         && testExistingDefault(argv[1], directory / "default")

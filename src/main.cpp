@@ -8,6 +8,7 @@
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modems/thor/receive.hpp"
 #include "rtty/modem_menu.hpp"
+#include "rtty/rx_text.hpp"
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
 #include "rtty/waterfall.hpp"
@@ -444,24 +445,6 @@ bool copyToClipboard(const std::string& text) {
 #endif
 }
 
-std::vector<std::string> wrappedLines(const std::string& text, int width) {
-    std::vector<std::string> lines(1);
-    if (width <= 0) {
-        return lines;
-    }
-    for (const char character : text) {
-        if (character == '\n') {
-            lines.emplace_back();
-        } else if (character != '\r') {
-            if (static_cast<int>(lines.back().size()) >= width) {
-                lines.emplace_back();
-            }
-            lines.back().push_back(character);
-        }
-    }
-    return lines;
-}
-
 std::vector<std::size_t> wrappedLineEnds(const std::string& text, int width) {
     std::vector<std::size_t> ends;
     if (width <= 0) {
@@ -863,8 +846,6 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     const std::size_t viewEnd = current.followLive
         ? current.text.size()
         : std::min(current.textViewEnd, current.text.size());
-    const std::string viewText = current.text.substr(0, viewEnd)
-        + (current.followLive ? "|" : "");
     if (!current.followLive) {
         const std::size_t newCharacters = current.text.size() - viewEnd;
         std::ostringstream scrollStatus;
@@ -875,7 +856,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
                   std::max(0, columns - 14));
         attroff(style(kPairWarning, A_BOLD));
     }
-    const auto lines = wrappedLines(viewText, textWidth);
+    const auto lines = rtty::tui::wrappedRxLines(
+        current.text, viewEnd, current.followLive, textWidth);
     const std::size_t visibleCount = static_cast<std::size_t>(
         std::max(0, textBottom - textTop));
     const std::size_t firstLine = lines.size() > visibleCount
@@ -885,9 +867,20 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         if (row >= textBottom) {
             break;
         }
-        attron(style(kPairRx, A_BOLD));
-        mvaddnstr(row, 2, lines[i].c_str(), textWidth);
-        attroff(style(kPairRx, A_BOLD));
+        for (std::size_t column = 0; column < lines[i].size();) {
+            const auto marker = lines[i][column].marker;
+            const short pair = marker == rtty::tui::RxMarker::Ft8 ? kPairInfo
+                : marker == rtty::tui::RxMarker::Rsid ? kPairWarning : kPairRx;
+            const std::size_t start = column;
+            std::string text;
+            while (column < lines[i].size() && lines[i][column].marker == marker) {
+                text.push_back(lines[i][column++].character);
+            }
+            attron(style(pair, A_BOLD));
+            mvaddnstr(row, 2 + static_cast<int>(start), text.c_str(),
+                      static_cast<int>(text.size()));
+            attroff(style(pair, A_BOLD));
+        }
     }
 
     mvhline(rows - 4, 0, ACS_HLINE, columns);

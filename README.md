@@ -112,6 +112,7 @@ final count for three seconds after the audio output closes.
 
 On color-capable terminals, received text is rendered in CRT green, with
 distinct colors for receiver state, signal detection, controls, and status.
+Bracketed FT8 timestamps and frequencies are cyan, and RSID reports are yellow.
 The interface remains readable in monochrome terminals.
 Tuning values are highlighted in green; TX output level changes to amber near
 full scale and red at 100%.
