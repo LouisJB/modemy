@@ -1,4 +1,5 @@
 #include "rtty/modem_catalog.hpp"
+#include "rtty/modems/ft8/receive.hpp"
 
 #include <common/monitor.h>
 #include <ft8/encode.h>
@@ -64,6 +65,17 @@ bool decodesSyntheticMessage() {
 }
 
 int main() {
+    const std::string firstBlock = rtty::modems::ft8::formatSlotOutput(
+        120000, {"[1000 Hz] CQ TA6CQ KN70", "[1200 Hz] K1ABC W9XYZ -10"});
+    const std::string secondBlock = rtty::modems::ft8::formatSlotOutput(
+        120001, {"[900 Hz] CQ W1ABC FN42"});
+    if (firstBlock != "[20:00:00 UTC FT8]\n[1000 Hz] CQ TA6CQ KN70"
+            "\n[1200 Hz] K1ABC W9XYZ -10"
+            || firstBlock.find("\n\n") != std::string::npos
+            || secondBlock.find("\n\n") != std::string::npos) {
+        std::cerr << "FT8 slot output spacing or stamp was incorrect\n";
+        return 1;
+    }
     if (!decodesSyntheticMessage()) {
         std::cerr << "FT8 decoder missed a synthetic standard message\n";
         return 1;

@@ -114,6 +114,12 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
             return;
         }
         std::lock_guard<std::mutex> lock(shared.mutex);
+        if (descriptor.family == rtty::ModemFamily::Ft8
+                && character == '\n'
+                && (shared.decodedText.empty()
+                    || shared.decodedText.back() == '\n')) {
+            return;
+        }
         if (character == '\b') {
             rtty::erasePreviousCharacter(shared.decodedText);
             shared.textViewEnd = std::min(shared.textViewEnd,

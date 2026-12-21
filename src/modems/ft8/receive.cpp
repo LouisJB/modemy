@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
+#include <string>
 #include <utility>
 
 namespace rtty::modems::ft8 {
@@ -22,6 +24,22 @@ std::int64_t currentSlot() {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     return std::chrono::duration_cast<std::chrono::seconds>(now).count() / 15;
 }
+}
+
+std::string formatSlotOutput(
+        std::int64_t slot, const std::vector<std::string>& decodedLines) {
+    if (decodedLines.empty()) return {};
+    const std::time_t slotTime = static_cast<std::time_t>(slot * 15);
+    std::tm utc{};
+    gmtime_r(&slotTime, &utc);
+    char stamp[32]{};
+    std::strftime(stamp, sizeof(stamp), "%H:%M:%S UTC FT8", &utc);
+    std::string block = "[" + std::string(stamp) + "]";
+    for (const auto& line : decodedLines) {
+        block.push_back('\n');
+        block += line;
+    }
+    return block;
 }
 
 ReceiveModem::ReceiveModem(double sampleRate) : sampleRate_(sampleRate) {
@@ -52,18 +70,18 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
     if (samples == nullptr || count == 0) return;
     const auto slot = currentSlot();
     if (!haveSlot_) {
-        currentSlot_ = static_cast<int>(slot);
+        currentSlot_ = slot;
         haveSlot_ = true;
     } else if (slot != currentSlot_) {
         if (currentSamples_.size() >= static_cast<std::size_t>(sampleRate_ * 8.0)) {
             std::lock_guard<std::mutex> lock(mutex_);
             if (slots_.size() == 2) slots_.pop_front();
-            slots_.push_back(std::move(currentSamples_));
+            slots_.push_back({currentSlot_, std::move(currentSamples_)});
             ready_.notify_one();
         }
         currentSamples_.clear();
         currentSamples_.reserve(static_cast<std::size_t>(sampleRate_ * 15.0));
-        currentSlot_ = static_cast<int>(slot);
+        currentSlot_ = slot;
     }
     const std::size_t maximum = static_cast<std::size_t>(sampleRate_ * 15.0);
     const std::size_t copied = std::min(count, maximum - currentSamples_.size());
@@ -88,7 +106,7 @@ void ReceiveModem::setTextCallback(TextCallback callback) {
 
 void ReceiveModem::decodeLoop() {
     for (;;) {
-        std::vector<float> samples;
+        SlotSamples samples{};
         {
             std::unique_lock<std::mutex> lock(mutex_);
             ready_.wait(lock, [this] { return stopping_ || !slots_.empty(); });
@@ -96,11 +114,12 @@ void ReceiveModem::decodeLoop() {
             samples = std::move(slots_.front());
             slots_.pop_front();
         }
-        decodeSlot(samples);
+        decodeSlot(samples.slot, samples.samples);
     }
 }
 
-void ReceiveModem::decodeSlot(const std::vector<float>& samples) {
+void ReceiveModem::decodeSlot(
+        std::int64_t slot, const std::vector<float>& samples) {
     monitor_reset(&monitor_);
     const std::size_t frameSize = static_cast<std::size_t>(monitor_.block_size);
     for (std::size_t offset = 0; offset + frameSize <= samples.size(); offset += frameSize)
@@ -110,6 +129,7 @@ void ReceiveModem::decodeSlot(const std::vector<float>& samples) {
     const int count = ftx_find_candidates(
         &monitor_.wf, kMaximumCandidates, candidates.data(), kMinimumSyncScore);
     std::vector<std::array<std::uint8_t, FTX_PAYLOAD_LENGTH_BYTES>> decodedPayloads;
+    std::vector<std::string> decodedLines;
     for (int index = 0; index < count; ++index) {
         ftx_message_t message{};
         ftx_decode_status_t status{};
@@ -131,17 +151,19 @@ void ReceiveModem::decodeSlot(const std::vector<float>& samples) {
             (200.0 + candidates[index].freq_offset
              + static_cast<double>(candidates[index].freq_sub) / kFrequencyOversampling)
             / FT8_SYMBOL_PERIOD;
-        char line[FTX_MAX_MESSAGE_LENGTH + 64]{};
-        std::snprintf(line, sizeof(line), "\n[FT8 @ %.0f Hz] %s\n", frequency, text);
-        TextCallback callback;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            callback = callback_;
-        }
-        if (callback) {
-            for (const char* character = line; *character != '\0'; ++character)
-                callback(*character);
-        }
+        char line[FTX_MAX_MESSAGE_LENGTH + 32]{};
+        std::snprintf(line, sizeof(line), "[%.0f Hz] %s", frequency, text);
+        decodedLines.emplace_back(line);
+    }
+    const std::string block = "\n" + formatSlotOutput(slot, decodedLines);
+
+    TextCallback callback;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        callback = callback_;
+    }
+    if (callback) {
+        for (const char character : block) callback(character);
     }
 }
 

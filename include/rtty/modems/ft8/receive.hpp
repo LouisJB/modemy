@@ -8,10 +8,14 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
 namespace rtty::modems::ft8 {
+
+std::string formatSlotOutput(
+    std::int64_t slot, const std::vector<std::string>& decodedLines);
 
 class ReceiveModem final : public ::rtty::ReceiveModem {
 public:
@@ -25,16 +29,21 @@ public:
 
 private:
     void decodeLoop();
-    void decodeSlot(const std::vector<float>& samples);
+    void decodeSlot(std::int64_t slot, const std::vector<float>& samples);
+
+    struct SlotSamples {
+        std::int64_t slot;
+        std::vector<float> samples;
+    };
 
     double sampleRate_;
-    int currentSlot_ = 0;
+    std::int64_t currentSlot_ = 0;
     bool haveSlot_ = false;
     std::vector<float> currentSamples_;
     TextCallback callback_;
     std::mutex mutex_;
     std::condition_variable ready_;
-    std::deque<std::vector<float>> slots_;
+    std::deque<SlotSamples> slots_;
     bool stopping_ = false;
     std::thread worker_;
     monitor_t monitor_{};
