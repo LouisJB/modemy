@@ -24,6 +24,7 @@ struct AppSettings {
     int squelchRelativeThresholdDb = kSquelchDefaultRelativeDb;
     double waterfallRangeDb = 75.0;
     bool txRsidEnabled = false;
+    std::string callSign;
     double outputLevelPercent = 35.0;
     std::string pttPort;
 };

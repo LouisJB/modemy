@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <exception>
 #include <iostream>
 #include <iomanip>
@@ -585,7 +586,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             bool reversePolarity, bool afcEnabled, bool colorsEnabled,
             const rtty::modems::psk::AfcStatus& pskAfc,
             const rtty::Squelch& squelch, const WaterfallPalette& palette,
-            bool waterfallGuides, float waterfallFloorDb, bool showPeaks) {
+            bool waterfallGuides, float waterfallFloorDb, bool showPeaks,
+            const std::string& callSign) {
     const UiSnapshot current = snapshot(state);
     erase();
     int rows;
@@ -599,6 +601,19 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     const std::string title(modem.receiveTitle);
     mvaddnstr(0, 2, title.c_str(), columns - 4);
     attroff(titleStyle);
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+    gmtime_r(&now, &utc);
+    char clockText[32]{};
+    std::strftime(clockText, sizeof(clockText), "%Y-%m-%d %H:%M:%S", &utc);
+    const std::string clockLabel = std::string(clockText)
+        + (callSign.empty() ? "" : " - " + callSign);
+    const int clockColumn = (columns - static_cast<int>(clockLabel.size())) / 2;
+    if (clockColumn >= 2 && clockColumn + static_cast<int>(clockLabel.size()) < columns - 2) {
+        attron(style(kPairInfo, A_BOLD));
+        mvaddnstr(0, clockColumn, clockLabel.c_str(), static_cast<int>(clockLabel.size()));
+        attroff(style(kPairInfo, A_BOLD));
+    }
 
     const char* listening = capture.active() ? "LISTENING"
         : (capture.requested() ? "STARTING" : "STOPPED");
@@ -1152,7 +1167,7 @@ int main(int argc, char** argv) {
                rtty::modemRangeValue(modem, options.shift),
                reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch,
                waterfallPalette, waterfallGuides, -15.0F - waterfallRangeDb,
-               showWaterfallPeaks);
+               showWaterfallPeaks, settings.callSign);
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
             std::lock_guard<std::mutex> lock(shared.mutex);

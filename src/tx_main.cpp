@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cmath>
 #include <csignal>
+#include <ctime>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -388,7 +389,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             bool txRsidEnabled,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
-            const std::string& message, bool tuneMode, double totMinutes) {
+            const std::string& message, bool tuneMode, double totMinutes,
+            const std::string& callSign) {
     erase();
     int rows;
     int columns;
@@ -415,6 +417,20 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         mvaddnstr(0, timerColumn, timer.c_str(),
                   static_cast<int>(timer.size()));
         attroff(style(kPairActive, A_BOLD));
+    }
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+    gmtime_r(&now, &utc);
+    char clockText[32]{};
+    std::strftime(clockText, sizeof(clockText), "%Y-%m-%d %H:%M:%S", &utc);
+    const std::string clockLabel = std::string(clockText)
+        + (callSign.empty() ? "" : " - " + callSign);
+    const int clockColumn = (columns - static_cast<int>(clockLabel.size())) / 2;
+    if (clockColumn >= 2 && clockColumn + static_cast<int>(clockLabel.size()) < columns - 2
+            && (!showTimer || clockColumn + static_cast<int>(clockLabel.size()) < timerColumn)) {
+        attron(style(kPairInfo, A_BOLD));
+        mvaddnstr(0, clockColumn, clockLabel.c_str(), static_cast<int>(clockLabel.size()));
+        attroff(style(kPairInfo, A_BOLD));
     }
 
     const bool active = playback.active();
@@ -747,7 +763,7 @@ int main(int argc, char** argv) {
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
-               message, tuneMode, options.totMinutes);
+               message, tuneMode, options.totMinutes, settings.callSign);
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());

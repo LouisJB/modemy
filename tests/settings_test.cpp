@@ -38,6 +38,7 @@ bool testSettings(const std::filesystem::path& directory) {
     original.squelchRelativeThresholdDb = 9;
     original.waterfallRangeDb = 65.0;
     original.txRsidEnabled = true;
+    original.callSign = "KD2YCK";
     original.outputLevelPercent = 45;
     original.pttPort = "/dev/serial/by-id/USB \"radio\"";
     rtty::AppSettings loaded;
@@ -63,6 +64,7 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.squelchRelativeThresholdDb == original.squelchRelativeThresholdDb
                       && loaded.waterfallRangeDb == original.waterfallRangeDb
                       && loaded.txRsidEnabled == original.txRsidEnabled
+                      && loaded.callSign == original.callSign
                       && loaded.outputLevelPercent == original.outputLevelPercent
                       && loaded.pttPort == original.pttPort,
                       "Settings did not round-trip")) {
@@ -72,7 +74,7 @@ bool testSettings(const std::filesystem::path& directory) {
         std::ifstream input(path);
         const std::string contents{std::istreambuf_iterator<char>(input),
                                    std::istreambuf_iterator<char>()};
-        if (!check(contents.find("modemy 9\n") == 0
+        if (!check(contents.find("modemy 10\n") == 0
                    && contents.find("device_index=3\n") != std::string::npos
                    && contents.find("squelch_enabled=1\n") != std::string::npos
                    && contents.find("squelch_threshold_dbfs=-52\n") != std::string::npos
@@ -81,6 +83,7 @@ bool testSettings(const std::filesystem::path& directory) {
                    && contents.find("squelch_relative_threshold_db=9\n") != std::string::npos
                    && contents.find("waterfall_range_db=65\n") != std::string::npos
                    && contents.find("tx_rsid_enabled=1\n") != std::string::npos
+                   && contents.find("call_sign=\"KD2YCK\"\n") != std::string::npos
                    && contents.find("ptt_port=\"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
                        != std::string::npos,
                    "Settings were not saved as named properties")) {
@@ -99,6 +102,19 @@ bool testSettings(const std::filesystem::path& directory) {
         return false;
     }
     original.pttPort.clear();
+    original.callSign = "ABCDEFGHIJKLM";
+    if (!check(!rtty::saveSettings(path, original, error) && !error.empty(),
+               "Call sign longer than 12 characters was saved")) {
+        return false;
+    }
+    original.callSign = "ABCDEFGHIJKL";
+    if (!check(rtty::saveSettings(path, original, error)
+                   && rtty::loadSettings(path, loaded, found, error)
+                   && loaded.callSign == "ABCDEFGHIJKL",
+               "12-character call sign did not round-trip")) {
+        return false;
+    }
+    original.callSign.clear();
     {
         std::ofstream legacy(path);
         legacy << "modemy 1\n3 \"Device\" \"RTTY\" 45.45 2210 170 0 35\n";
@@ -222,6 +238,23 @@ bool testSettings(const std::filesystem::path& directory) {
         if (!check(rtty::loadSettings(path, loaded, found, error) && found
                    && loaded.waterfallRangeDb == 75.0,
                    "Version 8 settings did not default TX RSID")) {
+            return false;
+        }
+    }
+    {
+        std::ofstream previous(path);
+        previous << "modemy 9\ndevice_index=3\ndevice_label=\"Device\"\n"
+                    "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                    "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                    "afc_enabled=0\nptt_port=\"\"\nsquelch_enabled=0\n"
+                    "squelch_threshold_dbfs=-40\nsquelch_mode=wideband\n"
+                    "squelch_band_threshold_dbfs=-40\n"
+                    "squelch_relative_threshold_db=6\nwaterfall_range_db=75\n"
+                    "tx_rsid_enabled=0\ncall_sign=\"KD2YCK\"\n";
+        previous.close();
+        if (!check(rtty::loadSettings(path, loaded, found, error) && found
+                   && loaded.callSign == "KD2YCK",
+                   "Version 9 settings with an optional call sign did not load")) {
             return false;
         }
     }

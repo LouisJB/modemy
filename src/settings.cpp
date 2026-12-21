@@ -161,6 +161,8 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> settings.waterfallRangeDb;
         } else if (version >= 9 && key == "tx_rsid_enabled") {
             input >> txRsid;
+        } else if (key == "call_sign") {
+            input >> std::quoted(settings.callSign);
         } else {
             error = "Unknown settings property: " + key;
             return false;
@@ -186,7 +188,8 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
                 || seen.count("squelch_band_threshold_dbfs") == 0
                 || seen.count("squelch_relative_threshold_db") == 0))
             || (version >= 8 && seen.count("waterfall_range_db") == 0)
-            || (version >= 9 && seen.count("tx_rsid_enabled") == 0)) {
+            || (version >= 9 && seen.count("tx_rsid_enabled") == 0)
+            || (version >= 10 && seen.count("call_sign") == 0)) {
         error = "Missing required settings properties";
         return false;
     }
@@ -232,7 +235,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     if (!(input >> header >> version) || header != "modemy"
             || (version != 1 && version != 2 && version != 3 && version != 4
                 && version != 5 && version != 6 && version != 7 && version != 8
-                && version != 9)) {
+                && version != 9 && version != 10)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
@@ -277,6 +280,8 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
             || loaded.outputLevelPercent < 0.0 || loaded.outputLevelPercent > 100.0
             || !std::isfinite(loaded.waterfallRangeDb)
             || loaded.waterfallRangeDb < 30.0 || loaded.waterfallRangeDb > 100.0
+            || loaded.callSign.size() > 12
+            || loaded.callSign.find_first_of("\n\r\t") != std::string::npos
             || !validPttPort(loaded.pttPort)) {
         error = "Invalid settings values in " + path.string();
         return false;
@@ -292,6 +297,11 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
 
 bool saveSettings(const std::filesystem::path& path, const AppSettings& settings,
                   std::string& error) {
+    if (settings.callSign.size() > 12
+            || settings.callSign.find_first_of("\n\r\t") != std::string::npos) {
+        error = "Call sign must be at most 12 characters and contain no whitespace controls";
+        return false;
+    }
     if (settings.squelchThresholdDbfs < kSquelchMinDbfs
             || settings.squelchThresholdDbfs > kSquelchMaxDbfs) {
         error = "Squelch threshold must be between -80 and 0 dBFS";
@@ -327,7 +337,7 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return false;
     }
     std::ostringstream output;
-    output << "modemy 9\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 10\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << "device_index=" << settings.deviceIndex << '\n'
            << "device_label=" << std::quoted(settings.deviceLabel) << '\n'
            << "modem=" << std::quoted(settings.modem) << '\n'
@@ -344,7 +354,8 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
            << "squelch_band_threshold_dbfs=" << settings.squelchBandThresholdDbfs << '\n'
            << "squelch_relative_threshold_db=" << settings.squelchRelativeThresholdDb << '\n'
            << "waterfall_range_db=" << settings.waterfallRangeDb << '\n'
-           << "tx_rsid_enabled=" << (settings.txRsidEnabled ? 1 : 0) << '\n';
+           << "tx_rsid_enabled=" << (settings.txRsidEnabled ? 1 : 0) << '\n'
+           << "call_sign=" << std::quoted(settings.callSign) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {
