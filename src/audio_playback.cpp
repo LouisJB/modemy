@@ -1,5 +1,6 @@
 #include "rtty/audio_playback.hpp"
 #include "rtty/audio_level.hpp"
+#include "rtty/wav.hpp"
 
 #include <portaudio.h>
 
@@ -104,7 +105,12 @@ float AudioPlayback::outputLevel() const {
 
 std::string AudioPlayback::error() const {
     std::lock_guard<std::mutex> lock(errorMutex_);
+    if (error_.empty() && recorder_ != nullptr) return recorder_->error();
     return error_;
+}
+
+void AudioPlayback::setRecorder(WavRecorder* recorder) {
+    recorder_ = recorder;
 }
 
 void AudioPlayback::clearError() {
@@ -201,6 +207,7 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
                             Pa_GetErrorText(error));
                 break;
             }
+            if (recorder_ != nullptr) recorder_->write(buffer.data(), buffer.size());
             writtenCharacters_.store(modem.renderedCharacters());
             if (finished) {
                 break;

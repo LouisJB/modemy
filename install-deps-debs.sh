@@ -13,6 +13,8 @@ if [[ "$EUID" -eq 0 ]]; then
         cmake \
         pkg-config \
         portaudio19-dev \
+        libsndfile1-dev \
+        libsamplerate0-dev \
         libncurses-dev
 else
     if ! command -v sudo >/dev/null 2>&1; then
@@ -25,5 +27,7 @@ else
         cmake \
         pkg-config \
         portaudio19-dev \
+        libsndfile1-dev \
+        libsamplerate0-dev \
         libncurses-dev
 fi

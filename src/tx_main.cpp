@@ -1,10 +1,12 @@
 #include "rtty/audio_playback.hpp"
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modem_menu.hpp"
+#include "rtty/path_prompt.hpp"
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
 #include "rtty/transmit_buffer.hpp"
 #include "rtty/transmit_timer.hpp"
+#include "rtty/wav.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -40,6 +42,8 @@ constexpr int kCtrlR = 18;
 constexpr int kCtrlT = 20;
 constexpr int kCtrlG = 7;
 constexpr int kCtrlN = 14;
+constexpr int kCtrlL = 12;
+constexpr int kCtrlE = 5;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
 constexpr short kPairActive = 3;
@@ -108,6 +112,9 @@ struct Options {
     bool help = false;
     bool deviceSpecified = false;
     int deviceIndex = -1;
+    std::string wavPath;
+    std::string recordPath;
+    bool sendImmediately = false;
 };
 
 struct OutputDevice {
@@ -138,6 +145,9 @@ void printUsage(const char* executable) {
         << "  --shift HZ           Tone separation (default 170)\n"
         << "  --output-level PCT   Output level from 0 to 100 (default 35)\n"
         << "  --tot-minutes MIN    TX time limit (default 4; 0 disables)\n"
+        << "  --play-wav PATH      Load WAV for transmission (F2 starts)\n"
+        << "  --send-immediately   Start the loaded WAV immediately\n"
+        << "  --record-wav PATH    Record TX audio to a new WAV file\n"
         << "  --reverse            Start with reversed polarity\n"
         << "  --normal             Start with normal polarity\n"
         << "  --help               Show this help\n";
@@ -171,6 +181,12 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 options.outputLevelPercent = std::stod(argv[++i]);
             } else if (argument == "--tot-minutes" && i + 1 < argc) {
                 options.totMinutes = std::stod(argv[++i]);
+            } else if (argument == "--play-wav" && i + 1 < argc) {
+                options.wavPath = argv[++i];
+            } else if (argument == "--record-wav" && i + 1 < argc) {
+                options.recordPath = argv[++i];
+            } else if (argument == "--send-immediately") {
+                options.sendImmediately = true;
             } else {
                 std::cerr << "Unknown or incomplete option: " << argument << '\n';
                 printUsage(argv[0]);
@@ -182,6 +198,10 @@ bool parseOptions(int argc, char** argv, Options& options) {
         return false;
     }
 
+    if (options.sendImmediately && options.wavPath.empty()) {
+        std::cerr << "--send-immediately requires --play-wav.\n";
+        return false;
+    }
     if (!std::isfinite(options.baudRate)
             || !std::isfinite(options.centerFrequency)
             || !std::isfinite(options.shift)
@@ -390,7 +410,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
             const std::string& message, bool tuneMode, double totMinutes,
-            const std::string& callSign) {
+            const std::string& callSign, bool wavLoaded, bool wavActive,
+            bool recording) {
     erase();
     int rows;
     int columns;
@@ -484,7 +505,9 @@ void drawUi(const rtty::TransmitBuffer::View& view,
 
     mvhline(5, 0, ACS_HLINE, columns);
     attron(style(kPairActive, A_BOLD));
-    mvaddstr(5, 2, tuneMode
+    mvaddstr(5, 2, wavActive ? "WAV PLAYBACK  |  F2 stops"
+        : wavLoaded ? "WAV LOADED  |  F2 starts transmission"
+        : tuneMode
         ? "TUNE MODE  |  steady tone; arrows adjust frequency"
         : "TX TEXT  |  bright: output  dim: pending");
     attroff(style(kPairActive, A_BOLD));
@@ -521,7 +544,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              "Ctrl+T Start Ctrl+R Finish F10 Quit F11 PTT Ctrl+N RSID Tune",
+              recording ? "Ctrl+L WAV Ctrl+E Stop recording F10 Quit F11 PTT"
+                        : "Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
@@ -531,7 +555,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             : (playback.finishing()
                 ? "Finishing queued text; TX audio will close"
                 : (active
-                    ? "Audio output open - transmitting; typed text is sent live"
+                    ? (wavActive ? "Audio output open - transmitting WAV"
+                                 : "Audio output open - transmitting; typed text is sent live")
                     : message)));
     const short statusPair = !playbackError.empty() ? kPairError
         : (playback.underflowed() || playback.finishing() ? kPairWarning
@@ -624,18 +649,40 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    rtty::WavRecorder recorder;
+    if (!options.recordPath.empty()) {
+        std::string wavError;
+        if (!recorder.start(options.recordPath, static_cast<int>(kSampleRate), wavError)) {
+            std::cerr << wavError << '\n';
+            return 1;
+        }
+    }
     rtty::AudioPlayback playback(kSampleRate);
+    playback.setRecorder(&recorder);
     if (!playback.setOutputLevel(
             static_cast<float>(options.outputLevelPercent / 100.0))) {
         std::cerr << "Could not set TX output level\n";
         return 2;
     }
     std::unique_ptr<rtty::TransmitModem> encoder;
+    std::unique_ptr<rtty::WavTransmitModem> loadedWav;
+    std::string loadedWavPath;
+    if (!options.wavPath.empty()) {
+        try {
+            loadedWav = std::make_unique<rtty::WavTransmitModem>(
+                options.wavPath, static_cast<int>(kSampleRate));
+            loadedWavPath = options.wavPath;
+        } catch (const std::runtime_error& failure) {
+            std::cerr << failure.what() << '\n';
+            return 1;
+        }
+    }
     std::unique_ptr<rtty::SerialRtsPtt> serialPtt;
     std::string pttPort = settings.pttPort;
     rtty::TransmitBuffer textBuffer;
     std::string message =
-        "Type a message; F12 selects a modem";
+        loadedWav ? "WAV loaded: " + loadedWavPath + " (F2 starts)"
+                  : "Type a message; F12 selects a modem";
     const auto& modems = rtty::modemCatalog();
     int selectedModem = 0;
     if (settingsFound) {
@@ -694,6 +741,7 @@ int main(int argc, char** argv) {
     bool quit = false;
     bool returnAfterQueue = false;
     bool tuneMode = false;
+    bool wavActive = false;
     std::unique_ptr<TuneToneModem> tuneTone;
     std::optional<rtty::TransmitTimer::Clock::time_point> totStarted;
     rtty::TransmitTimer transmitTimer;
@@ -710,17 +758,34 @@ int main(int argc, char** argv) {
         if (encoder && !playback.requested() && !playback.active()) {
             playback.stop();
             textBuffer.endTransmission(playback.writtenCharacters());
+            const auto* wav = dynamic_cast<const rtty::WavTransmitModem*>(encoder.get());
+            const std::string wavError = wav != nullptr ? wav->error() : std::string{};
             encoder.reset();
             serialPtt.reset();
-            if (returnAfterQueue && playback.error().empty()) {
+            if (!wavError.empty()) {
+                message = "WAV input failed: " + wavError;
+            } else if (wavActive && playback.error().empty()) {
+                message = "WAV transmission finished";
+            } else if (returnAfterQueue && playback.error().empty()) {
                 textBuffer.clear();
                 message = "Transmission finished; audio output closed";
             } else if (!playback.error().empty()) {
                 message = playback.error();
             }
             returnAfterQueue = false;
+            wavActive = false;
         }
     };
+    const auto startWav = [&]() {
+        encoder = std::move(loadedWav);
+        loadedWavPath.clear();
+        if (!pttPort.empty()) serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+        wavActive = true;
+        returnAfterQueue = false;
+        playback.start(selectedDevice, *encoder, serialPtt.get());
+        message = "Opening audio output for WAV...";
+    };
+    if (options.sendImmediately) startWav();
     while (!quit) {
         settleFinishedPlayback();
         const auto timerNow = rtty::TransmitTimer::Clock::now();
@@ -741,6 +806,7 @@ int main(int argc, char** argv) {
                     textBuffer.endTransmission(playback.writtenCharacters());
                     encoder.reset();
                     serialPtt.reset();
+                    wavActive = false;
                 }
                 returnAfterQueue = false;
                 totStarted.reset();
@@ -764,13 +830,39 @@ int main(int argc, char** argv) {
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
-               message, tuneMode, options.totMinutes, settings.callSign);
+               message, tuneMode, options.totMinutes, settings.callSign,
+               loadedWav != nullptr, wavActive, recorder.active());
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());
         const int tuningStep = rtty::tui::tuningStep(key);
         if (key == KEY_F(10)) {
             quit = true;
+        } else if (key == kCtrlL) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before loading WAV";
+            } else if (const auto path = rtty::tui::promptPath("Load WAV for TX")) {
+                try {
+                    auto next = std::make_unique<rtty::WavTransmitModem>(
+                        *path, static_cast<int>(kSampleRate));
+                    loadedWav = std::move(next);
+                    loadedWavPath = *path;
+                    message = "WAV loaded: " + loadedWavPath + " (F2 starts)";
+                } catch (const std::runtime_error& failure) {
+                    message = failure.what();
+                }
+            }
+        } else if (key == kCtrlE) {
+            if (playback.requested() || playback.active()) {
+                message = "Stop transmission before changing WAV recording";
+            } else if (recorder.active()) {
+                recorder.stop();
+                message = recorder.error().empty() ? "WAV recording saved" : recorder.error();
+            } else if (const auto path = rtty::tui::promptPath("Create TX WAV recording")) {
+                std::string wavError;
+                message = recorder.start(*path, static_cast<int>(kSampleRate), wavError)
+                    ? "Recording TX audio" : wavError;
+            }
         } else if (key == kCtrlN) {
             settings.txRsidEnabled = !settings.txRsidEnabled;
             message = settings.txRsidEnabled
@@ -822,8 +914,8 @@ int main(int argc, char** argv) {
             }
         } else if (key == kCtrlR) {
             if (playback.finishAfterQueue()) {
-                returnAfterQueue = true;
-                message = tuneMode ? "Stopping tune mode"
+                returnAfterQueue = !wavActive;
+                message = wavActive ? "Playing WAV to its end" : tuneMode ? "Stopping tune mode"
                     : "Finishing queued text before stopping TX";
             } else {
                 message = "No active transmission to finish";
@@ -862,12 +954,17 @@ int main(int argc, char** argv) {
                         textBuffer.endTransmission(playback.writtenCharacters());
                         encoder.reset();
                         serialPtt.reset();
+                        wavActive = false;
                         returnAfterQueue = false;
                         message = "Transmission stopped; unsent text retained";
                     }
                 }
             } else {
                 settleFinishedPlayback();
+                if (loadedWav) {
+                    startWav();
+                    continue;
+                }
                 const auto& selected =
                     modems[static_cast<std::size_t>(selectedModem)];
                 auto nextEncoder = rtty::createTransmitModem(
@@ -1039,6 +1136,8 @@ int main(int argc, char** argv) {
     encoder.reset();
     tuneTone.reset();
     serialPtt.reset();
+    recorder.stop();
+    if (!recorder.error().empty()) std::cerr << recorder.error() << '\n';
     settings.deviceIndex = selectedDevice;
     settings.deviceLabel = deviceLabel(selectedDevice);
     settings.modem = std::string(modems[static_cast<std::size_t>(selectedModem)].name);
@@ -1055,5 +1154,5 @@ int main(int argc, char** argv) {
     if (playback.pttFault()) {
         std::cerr << playback.error() << '\n';
     }
-    return saved && !playback.pttFault() ? 0 : 1;
+    return saved && !playback.pttFault() && recorder.error().empty() ? 0 : 1;
 }

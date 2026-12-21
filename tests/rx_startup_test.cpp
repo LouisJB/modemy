@@ -16,6 +16,7 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
+#include <sndfile.h>
 
 #ifdef __APPLE__
 #include <util.h>
@@ -32,7 +33,9 @@ public:
              bool signal = false, const char* terminal = "xterm",
              const char* pskSignal = nullptr,
              const char* extraOption = nullptr,
-             const char* extraValue = nullptr) {
+             const char* extraValue = nullptr,
+             const char* extraOption2 = nullptr,
+             const char* extraValue2 = nullptr) {
         winsize size{};
         size.ws_row = 40;
         size.ws_col = 120;
@@ -86,6 +89,10 @@ public:
                 arguments.push_back(const_cast<char*>(extraOption));
                 if (extraValue != nullptr) {
                     arguments.push_back(const_cast<char*>(extraValue));
+                }
+                if (extraOption2 != nullptr) {
+                    arguments.push_back(const_cast<char*>(extraOption2));
+                    if (extraValue2 != nullptr) arguments.push_back(const_cast<char*>(extraValue2));
                 }
             }
             arguments.push_back(nullptr);
@@ -146,6 +153,20 @@ public:
 
     void clearOutput() {
         output_.clear();
+    }
+
+    bool noTextFor(const std::string& text, std::chrono::milliseconds duration) {
+        const auto deadline = std::chrono::steady_clock::now() + duration;
+        while (std::chrono::steady_clock::now() < deadline) {
+            pollfd descriptor{terminal_, POLLIN, 0};
+            if (poll(&descriptor, 1, 25) > 0 && (descriptor.revents & POLLIN)) {
+                char buffer[4096];
+                const ssize_t count = read(terminal_, buffer, sizeof(buffer));
+                if (count > 0) output_.append(buffer, static_cast<std::size_t>(count));
+            }
+            if (output_.find(text) != std::string::npos) return false;
+        }
+        return true;
     }
 
     bool textHasForeground(const std::string& text, int expected) const {
@@ -680,12 +701,121 @@ bool testWaterfallTerminals(const char* executable, const std::filesystem::path&
         && mono.exitsWith(0);
 }
 
+bool createWav(const std::filesystem::path& path) {
+    SF_INFO info{};
+    info.samplerate = 48000;
+    info.channels = 1;
+    info.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+    SNDFILE* file = sf_open(path.c_str(), SFM_WRITE, &info);
+    if (file == nullptr) return false;
+    const std::vector<float> silence(96000, 0.0F);
+    const auto count = sf_writef_float(file, silence.data(), silence.size());
+    return sf_close(file) == 0 && count == static_cast<sf_count_t>(silence.size());
+}
+
+bool testWavUi(const char* executable, const std::filesystem::path& directory, bool tx) {
+    std::filesystem::create_directories(directory);
+    const auto source = directory / "source.wav";
+    if (!createWav(source)) return false;
+    const std::string path = source.string();
+    if (!tx) {
+        {
+            Receiver rx(executable, directory, false, false, true, false,
+                        "xterm", nullptr, "--play-wav", path.c_str());
+            if (!rx.waitFor("WAV:") || !rx.waitFor("WAV finished")
+                    || !rx.send("\033[21~") || !rx.exitsWith(0)) return false;
+        }
+        const auto interactiveHome = directory / "interactive";
+        std::filesystem::create_directories(interactiveHome);
+        const auto recorded = interactiveHome / "rx-recording.wav";
+        Receiver interactive(executable, interactiveHome, true);
+        if (!interactive.waitFor("listening") || !interactive.send("\014")
+                || !interactive.waitFor("Open WAV for RX") || !interactive.send(path + "\n")
+                || !interactive.waitFor("WAV finished") || !interactive.send("\005")
+                || !interactive.waitFor("Create RX WAV recording")
+                || !interactive.send(recorded.string() + "\n")
+                || !interactive.waitFor("Recording RX audio")) return false;
+        interactive.clearOutput();
+        if (!interactive.send("\033OQ") || !interactive.waitFor("listening")) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (!interactive.send("\005") || !interactive.waitFor("WAV recording saved")
+                || !interactive.send("\033[21~") || !interactive.exitsWith(0)) return false;
+        SF_INFO recordedInfo{};
+        SNDFILE* input = sf_open(recorded.c_str(), SFM_READ, &recordedInfo);
+        if (input == nullptr) return false;
+        sf_close(input);
+        if (recordedInfo.frames == 0) return false;
+        const auto slotHome = directory / "slot";
+        std::filesystem::create_directories(slotHome / ".modemy");
+        {
+            std::ofstream config(slotHome / ".modemy" / "rx.conf");
+            config << "modemy 6\ndevice_index=0\ndevice_label=\"Output only (Fake Audio)\"\n"
+                      "modem=\"WSPR-2 Monitor\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                      "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                      "afc_enabled=0\nptt_port=\"\"\nsquelch_enabled=0\n"
+                      "squelch_threshold_dbfs=-40\n";
+        }
+        Receiver slot(executable, slotHome, true, false, false, false,
+                      "xterm", nullptr, "--play-wav", path.c_str());
+        return slot.waitFor("WAV input is not yet supported") && slot.exitsWith(2);
+    }
+    const auto recording = directory / "tx-recording.wav";
+    const std::string recordedPath = recording.string();
+    {
+        Receiver armed(executable, directory, true, false, true, false,
+                       "xterm", nullptr, "--play-wav", path.c_str(),
+                       "--record-wav", recordedPath.c_str());
+        if (!armed.waitFor("WAV LOADED") || !armed.noTextFor("TRANSMITTING", std::chrono::milliseconds(300))
+                || !armed.send("\033OQ") || !armed.waitFor("transmitting WAV")
+                || !armed.waitFor("WAV transmission finished")
+                || !armed.send("\033[21~") || !armed.exitsWith(0)) return false;
+    }
+    SF_INFO info{};
+    SNDFILE* file = sf_open(recording.c_str(), SFM_READ, &info);
+    if (file == nullptr) return false;
+    sf_close(file);
+    if (info.frames < 96000) return false;
+    {
+        const auto interactiveHome = directory / "interactive-tx";
+        std::filesystem::create_directories(interactiveHome);
+        const auto interactiveRecording = interactiveHome / "recording.wav";
+        Receiver interactive(executable, interactiveHome, true);
+        if (!interactive.waitFor("Type a message") || !interactive.send("\005")
+                || !interactive.waitFor("Create TX WAV recording")
+                || !interactive.send(interactiveRecording.string() + "\n")
+                || !interactive.waitFor("Recording TX audio") || !interactive.send("\014")
+                || !interactive.waitFor("Load WAV for TX") || !interactive.send(path + "\n")
+                || !interactive.waitFor("WAV LOADED")
+                || !interactive.noTextFor("transmitting WAV", std::chrono::milliseconds(300))
+                || !interactive.send("\033OQ") || !interactive.waitFor("transmitting WAV")
+                || !interactive.waitFor("WAV transmission finished") || !interactive.send("\005")
+                || !interactive.waitFor("recording saved")
+                || !interactive.send("\033[21~") || !interactive.exitsWith(0)) return false;
+        SF_INFO recordedInfo{};
+        SNDFILE* input = sf_open(interactiveRecording.c_str(), SFM_READ, &recordedInfo);
+        if (input == nullptr) return false;
+        sf_close(input);
+        if (recordedInfo.frames < 96000) return false;
+    }
+    {
+        Receiver immediate(executable, directory, true, false, true, false,
+                           "xterm", nullptr, "--play-wav", path.c_str(), "--send-immediately");
+        if (!immediate.waitFor("transmitting WAV") || !immediate.waitFor("WAV transmission finished")
+                || !immediate.send("\033[21~") || !immediate.exitsWith(0)) return false;
+    }
+    Receiver invalid(executable, directory, true, false, false, false,
+                     "xterm", nullptr, "--send-immediately");
+    return invalid.waitFor("--send-immediately requires --play-wav") && invalid.exitsWith(2);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
-    if (argc != 2 && !testTx && !testDisplay) {
+    const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
+    const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
+    if (argc != 2 && !testTx && !testDisplay && !testTxWav && !testRxWav) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
         return 1;
     }
@@ -697,6 +827,7 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path directory(pattern);
     const bool success = testTx ? testTxTuning(argv[2], directory / "tx")
+        : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)
         : testDisplay ? testRxDisplay(argv[2], directory / "display")
         : testPicker(argv[1], directory / "picker")
         && testCancel(argv[1], directory / "cancel")

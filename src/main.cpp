@@ -9,10 +9,12 @@
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modems/thor/receive.hpp"
 #include "rtty/modem_menu.hpp"
+#include "rtty/path_prompt.hpp"
 #include "rtty/rx_text.hpp"
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
 #include "rtty/waterfall.hpp"
+#include "rtty/wav.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -79,6 +81,8 @@ struct Options {
     bool markSpecified = false;
     bool deviceSpecified = false;
     int deviceIndex = -1;
+    std::string wavPath;
+    std::string recordPath;
 };
 
 struct InputDevice {
@@ -205,6 +209,8 @@ void printUsage(const char* executable) {
         << "Usage: " << executable << " [options]\n"
         << "  --list-devices       List available audio input devices\n"
         << "  --device INDEX       Select a PortAudio input device\n"
+        << "  --play-wav PATH      Decode WAV instead of live audio\n"
+        << "  --record-wav PATH    Record RX audio to a new WAV file\n"
         << "  --baud RATE          Baud rate (default 45.45)\n"
         << "  --center HZ          Audio center frequency (default 2210)\n"
         << "  --shift HZ           Tone separation (default 170)\n"
@@ -232,6 +238,10 @@ bool parseOptions(int argc, char** argv, Options& options) {
             } else if (argument == "--device" && i + 1 < argc) {
                 options.deviceIndex = std::stoi(argv[++i]);
                 options.deviceSpecified = true;
+            } else if (argument == "--play-wav" && i + 1 < argc) {
+                options.wavPath = argv[++i];
+            } else if (argument == "--record-wav" && i + 1 < argc) {
+                options.recordPath = argv[++i];
             } else if (argument == "--baud" && i + 1 < argc) {
                 options.baudRate = std::stod(argv[++i]);
             } else if (argument == "--center" && i + 1 < argc) {
@@ -575,7 +585,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             const rtty::modems::psk::AfcStatus& pskAfc,
             const rtty::Squelch& squelch, const WaterfallPalette& palette,
             bool waterfallGuides, float waterfallFloorDb, bool showPeaks,
-            const std::string& callSign) {
+            const std::string& callSign, bool recording) {
     const UiSnapshot current = snapshot(state);
     erase();
     int rows;
@@ -670,7 +680,10 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddstr(6, 2, "DETECTOR");
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairActive, A_BOLD));
-    mvaddnstr(2, 11, deviceLabel(selectedDevice).c_str(),
+    const auto wavPath = capture.wavPath();
+    const std::string inputLabel = wavPath.empty()
+        ? deviceLabel(selectedDevice) : "WAV: " + wavPath;
+    mvaddnstr(2, 11, inputLabel.c_str(),
               std::max(0, columns - 13));
     attroff(style(kPairActive, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
@@ -903,7 +916,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              "F9 Copy F10 Quit F11 Save F12 Mode  Up/Dn PgUp/Dn Scroll Home/End",
+              recording ? "Ctrl+L WAV Ctrl+E Stop recording F9 Copy F10 Quit F11 Save F12 Mode"
+                        : "Ctrl+L WAV Ctrl+E Record F9 Copy F10 Quit F11 Save F12 Mode",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string error = capture.error();
@@ -970,13 +984,13 @@ int main(int argc, char** argv) {
         printDevices(devices);
         return 0;
     }
-    if (devices.empty()) {
+    if (devices.empty() && options.wavPath.empty()) {
         std::cerr << "No audio input devices were found.\n";
         return 1;
     }
 
     int selectedDevice = options.deviceIndex < 0 ? 0 : options.deviceIndex;
-    if (settingsFound && !options.deviceSpecified) {
+    if (settingsFound && !options.deviceSpecified && options.wavPath.empty()) {
         std::vector<rtty::SettingsDevice> available;
         for (const auto& device : devices) {
             available.push_back({device.index, deviceLabel(device.index)});
@@ -990,9 +1004,9 @@ int main(int argc, char** argv) {
         devices.begin(), devices.end(), [selectedDevice](const InputDevice& device) {
             return device.index == selectedDevice;
         });
-    const bool chooseInitialDevice = !deviceAvailable && !settingsFound
+    const bool chooseInitialDevice = options.wavPath.empty() && !deviceAvailable && !settingsFound
         && !options.deviceSpecified;
-    if (!deviceAvailable) {
+    if (!deviceAvailable && options.wavPath.empty()) {
         if (!chooseInitialDevice) {
             std::cerr << "Invalid audio input device index: "
                       << selectedDevice << '\n';
@@ -1046,6 +1060,10 @@ int main(int argc, char** argv) {
         selectedModem = static_cast<int>(found - modems.begin());
     }
     const auto& initialModem = modems[static_cast<std::size_t>(selectedModem)];
+    if (!options.wavPath.empty() && isSlotMonitor(initialModem.family)) {
+        std::cerr << "WAV input is not yet supported for FT8 or WSPR slot monitors.\n";
+        return 2;
+    }
     const double initialHalfSpan = rtty::modemHalfSpan(initialModem, options.shift);
     if (!isSlotMonitor(initialModem.family)
             && (options.centerFrequency - initialHalfSpan <= 0.0
@@ -1057,8 +1075,17 @@ int main(int argc, char** argv) {
         initialModem, {kSampleRate, rttyBaudRate, options.centerFrequency,
                     options.shift, reversePolarity});
     configureReceiveModem(*decoder, shared, initialModem, afcEnabled, squelch);
+    rtty::WavRecorder recorder;
+    if (!options.recordPath.empty()) {
+        std::string wavError;
+        if (!recorder.start(options.recordPath, static_cast<int>(kSampleRate), wavError)) {
+            std::cerr << wavError << '\n';
+            return 1;
+        }
+    }
     auto capture = std::make_unique<rtty::AudioCapture>(
         *decoder, kSampleRate, squelch);
+    capture->setRecorder(&recorder);
     configureRsidReporting(*capture, options.centerFrequency);
     capture->setSquelchBand(options.centerFrequency,
         isSlotMonitor(initialModem.family) ? 1500.0
@@ -1084,7 +1111,18 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    capture->start(selectedDevice);
+    bool wasWavPlaying = false;
+    if (!options.wavPath.empty()) {
+        std::string wavError;
+        if (!capture->startWav(options.wavPath, wavError)) {
+            std::cerr << wavError << '\n';
+            return 1;
+        }
+        shared.message = "Playing WAV input";
+        wasWavPlaying = true;
+    } else {
+        capture->start(selectedDevice);
+    }
     bool quit = false;
     bool waterfallGuides = true;
     bool showWaterfallPeaks = true;
@@ -1132,6 +1170,11 @@ int main(int argc, char** argv) {
     };
 
     while (!quit) {
+        if (wasWavPlaying && !capture->requested()) {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.message = "WAV finished; F2 starts live input";
+            wasWavPlaying = false;
+        }
         const auto& modem = modems[static_cast<std::size_t>(selectedModem)];
         const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
         const bool pskMode = modem.family == rtty::ModemFamily::Psk;
@@ -1173,7 +1216,7 @@ int main(int argc, char** argv) {
                rtty::modemRangeValue(modem, options.shift),
                reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch,
                waterfallPalette, waterfallGuides, -15.0F - waterfallRangeDb,
-               showWaterfallPeaks, settings.callSign);
+               showWaterfallPeaks, settings.callSign, recorder.active());
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
             std::lock_guard<std::mutex> lock(shared.mutex);
@@ -1192,6 +1235,33 @@ int main(int argc, char** argv) {
             continue;
         }
         switch (key) {
+        case 12: {
+            if (isSlotMonitor(modem.family)) {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = "WAV input is not yet supported for FT8 or WSPR";
+            } else if (const auto path = rtty::tui::promptPath("Open WAV for RX")) {
+                std::string wavError;
+                const bool started = capture->startWav(*path, wavError);
+                if (started) wasWavPlaying = true;
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = started ? "Playing WAV input" : wavError;
+            }
+            break;
+        }
+        case 5: {
+            if (recorder.active()) {
+                recorder.stop();
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = recorder.error().empty()
+                    ? "WAV recording saved" : recorder.error();
+            } else if (const auto path = rtty::tui::promptPath("Create RX WAV recording")) {
+                std::string wavError;
+                const bool started = recorder.start(*path, static_cast<int>(kSampleRate), wavError);
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = started ? "Recording RX audio" : wavError;
+            }
+            break;
+        }
         case KEY_PPAGE:
         case KEY_UP: {
             int rows;
@@ -1337,11 +1407,20 @@ int main(int argc, char** argv) {
         case KEY_F(2):
             if (capture->requested()) {
                 capture->stop();
+                wasWavPlaying = false;
                 centerFrequency = effectiveCenter();
                 decoder->setCenterFrequency(centerFrequency);
                 std::lock_guard<std::mutex> lock(shared.mutex);
                 shared.message = "Listening stopped";
             } else {
+                if (devices.empty() || !std::any_of(devices.begin(), devices.end(),
+                        [selectedDevice](const InputDevice& device) {
+                            return device.index == selectedDevice;
+                        })) {
+                    std::lock_guard<std::mutex> lock(shared.mutex);
+                    shared.message = "Select an available live input with F4";
+                    break;
+                }
                 {
                     std::lock_guard<std::mutex> lock(shared.mutex);
                     shared.message = "Opening audio input...";
@@ -1352,6 +1431,7 @@ int main(int argc, char** argv) {
         case KEY_F(4):
             if (capture->requested()) {
                 capture->stop();
+                wasWavPlaying = false;
                 centerFrequency = effectiveCenter();
                 decoder->setCenterFrequency(centerFrequency);
             }
@@ -1432,6 +1512,11 @@ int main(int argc, char** argv) {
                 const int selection =
                     rtty::tui::chooseModem(modemNames, selectedModem);
                 if (selection >= 0 && selection != selectedModem) {
+                    if (capture->requested() && !capture->wavPath().empty()) {
+                        std::lock_guard<std::mutex> lock(shared.mutex);
+                        shared.message = "Stop WAV playback before changing modem";
+                        break;
+                    }
                     const auto& selected =
                         modems[static_cast<std::size_t>(selection)];
                     const double halfSpan =
@@ -1471,6 +1556,7 @@ int main(int argc, char** argv) {
                     configureReceiveModem(*decoder, shared, selected, afcEnabled, squelch);
                     capture = std::make_unique<rtty::AudioCapture>(
                         *decoder, kSampleRate, squelch);
+                    capture->setRecorder(&recorder);
                     configureRsidReporting(*capture, centerFrequency);
                     capture->setSquelchBand(centerFrequency,
                         isSlotMonitor(selected.family) ? 1500.0
@@ -1508,11 +1594,16 @@ int main(int argc, char** argv) {
     }
 
     capture->stop();
+    recorder.stop();
     centerFrequency = effectiveCenter();
     capture.reset();
     decoder.reset();
-    settings.deviceIndex = selectedDevice;
-    settings.deviceLabel = deviceLabel(selectedDevice);
+    if (std::any_of(devices.begin(), devices.end(), [selectedDevice](const InputDevice& device) {
+            return device.index == selectedDevice;
+        })) {
+        settings.deviceIndex = selectedDevice;
+        settings.deviceLabel = deviceLabel(selectedDevice);
+    }
     settings.modem = std::string(modems[static_cast<std::size_t>(selectedModem)].name);
     settings.baudRate = rttyBaudRate;
     settings.centerFrequency = centerFrequency;
@@ -1528,6 +1619,10 @@ int main(int argc, char** argv) {
     const bool saved = rtty::saveSettings(directory / "rx.conf", settings, settingsError);
     if (!saved) {
         std::cerr << "Could not save RX settings: " << settingsError << '\n';
+        return 1;
+    }
+    if (!recorder.error().empty()) {
+        std::cerr << recorder.error() << '\n';
         return 1;
     }
     return 0;

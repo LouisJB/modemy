@@ -11,6 +11,8 @@
 
 namespace rtty {
 
+class WavRecorder;
+
 class AudioPlayback {
 public:
     explicit AudioPlayback(double sampleRate);
@@ -34,6 +36,7 @@ public:
     float outputLevel() const;
     std::string error() const;
     void clearError();
+    void setRecorder(WavRecorder* recorder);
 
 private:
     void run(int deviceIndex, TransmitModem& modem, Ptt* ptt);
@@ -56,6 +59,7 @@ private:
     std::mutex stopMutex_;
     std::condition_variable stopCondition_;
     std::string error_;
+    WavRecorder* recorder_ = nullptr;
 };
 
 }  // namespace rtty

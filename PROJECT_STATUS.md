@@ -16,6 +16,7 @@ controls, configuration, mode details, and interoperability limitations.
 - Experimental RX-only WSPR-2 monitor with UTC-aligned slot decoding.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
+- RX/TX WAV recording and WAV playback, with RX file input and PTT-aware TX.
 - Optional serial RTS PTT, disabled by default; CAT control is not implemented.
 - RTTY tuning aid and optional AFC for RTTY and PSK, plus adjustable RX squelch.
 - Independent RX and TX settings, saved as named properties, and RX text export.
@@ -48,6 +49,7 @@ controls, configuration, mode details, and interoperability limitations.
 - WSPR-2 has synthetic audio coverage but needs WSJT-X and radio testing. It
   scans 1250-1750 Hz and does not currently correct drift, subtract signals,
   measure SNR, or resolve hashed callsigns.
+- WAV input is not supported for the FT8 and WSPR-2 slot monitors yet.
 
 Development priorities are stability, preserving existing functionality, and
 incremental improvements to modem performance and interoperability. See

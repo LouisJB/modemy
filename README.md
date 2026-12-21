@@ -54,11 +54,12 @@ Dependencies:
 - CMake and pkg-config
 - PortAudio
 - ncurses
+- libsndfile and libsamplerate
 
 On macOS with Homebrew:
 
 ```sh
-brew install cmake pkg-config portaudio ncurses
+brew install cmake pkg-config portaudio ncurses libsndfile libsamplerate
 ```
 
 On Debian or Ubuntu:
@@ -122,6 +123,40 @@ around the restart boundary, especially in interleaved modes.
 The top-right TX timer shows elapsed seconds while transmitting, then holds the
 final count for three seconds after the audio output closes.
 
+## WAV recording and playback
+
+RX and TX can record audio to a new WAV file with `Ctrl+E`; press it again to
+finish the recording. RX records its input; TX records the audio sent to the
+output after the TX level control. On TX, start or stop recording while
+transmission is stopped. Files are mono, 48 kHz, 16-bit PCM. Existing files
+are never overwritten.
+
+Press `Ctrl+L` in RX to enter a WAV path and decode it instead of live input.
+At EOF, press `F2` to return to the selected live input. Choose the receive
+mode before opening the file. WAV playback is not yet supported for the FT8
+or WSPR-2 slot monitors because recording UTC timing is not available.
+
+Press `Ctrl+L` in TX to load a WAV while stopped, then `F2` or `Ctrl+T` to
+transmit it. `F2` stops playback; load the file again to replay it. WAV TX
+uses the configured PTT, output level, and time-on-transmit limit. Check the
+radio frequency, audio level, and transmission permissions before starting.
+
+WAV playback accepts common PCM and floating-point WAV files, converts sample
+rates to 48 kHz, and averages multiple channels to mono. Playback is paced in
+real time. Recording and playback can also be requested on the command line:
+
+```sh
+./run-rx.sh --play-wav received.wav
+./run-rx.sh --record-wav received.wav
+./run-tx.sh --play-wav audio.wav
+./run-tx.sh --play-wav audio.wav --send-immediately
+./run-tx.sh --record-wav transmitted.wav
+```
+
+TX `--play-wav` waits for `F2` by default; `--send-immediately` explicitly
+starts transmission on launch. Command-line recording starts at launch and
+continues until stopped with `Ctrl+E` or the application exits.
+
 ## Receiver controls
 
 On color-capable terminals, received text is rendered in CRT green, with
@@ -137,6 +172,8 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `F2`: Start or stop audio capture
 - `F3`: Clear decoded text
 - `F4`: Select an audio input device (stops capture; use `F2` to restart)
+- `Ctrl+L`: Open a WAV file for RX (except FT8/WSPR-2)
+- `Ctrl+E`: Start or stop WAV recording
 - `F5`: Cycle baud rates in regular RTTY (45.45, 50, 75)
 - `F6`: Toggle reverse polarity in RTTY or RTTY WX
 - `F7` / `F8`: Decrease/increase audio center by 10 Hz
@@ -197,6 +234,8 @@ squelch if it interferes with reception.
 - `Ctrl+T`: Start transmission
 - `Ctrl+G`: Start or stop a steady tune tone
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
+- `Ctrl+L`: Load a WAV file for transmission (while stopped)
+- `Ctrl+E`: Start or stop WAV recording (while stopped)
 - `F3`: Clear the composed buffer (while stopped)
 - `F4`: Select an audio output device (while stopped)
 - `F5`: Cycle regular RTTY baud rates (45.45, 50, 75) (while stopped)
@@ -217,7 +256,8 @@ squelch if it interferes with reception.
 TX has a four-minute time-on-transmit limit by default. Set `--tot-minutes N`
 to choose another limit; `--tot-minutes 0` disables it. The limit applies to
 text transmission and tune mode and starts when audio begins or PTT keys. When
-it expires, transmission stops and unsent text remains in the TX buffer.
+it expires, transmission stops and unsent text remains in the TX buffer. The
+limit also applies to WAV transmission.
 
 TX RSID is off by default. When enabled, a standard mode identifier is sent
 before the modem's normal preamble for each supported mode. RX listens for

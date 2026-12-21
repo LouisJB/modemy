@@ -7,6 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PORTAUDIO REQUIRED IMPORTED_TARGET portaudio-2.0)
+pkg_check_modules(SNDFILE REQUIRED IMPORTED_TARGET sndfile)
+pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)
 find_package(Curses REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -103,6 +105,11 @@ add_library(app_settings src/settings.cpp)
 target_include_directories(app_settings PUBLIC include)
 target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(audio_wav src/wav.cpp)
+target_include_directories(audio_wav PUBLIC include)
+target_compile_options(audio_wav PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(audio_wav PUBLIC PkgConfig::SNDFILE PkgConfig::SAMPLERATE Threads::Threads)
+
 add_executable(modemy-rx
     src/audio_capture.cpp
     src/audio_spectrum.cpp
@@ -113,6 +120,7 @@ target_compile_options(modemy-rx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modemy-rx PRIVATE
     modem_catalog
     app_settings
+    audio_wav
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
@@ -127,6 +135,7 @@ target_compile_options(modemy-tx PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modemy-tx PRIVATE
     modem_catalog
     app_settings
+    audio_wav
     PkgConfig::PORTAUDIO
     ${CURSES_LIBRARIES}
 )
@@ -145,7 +154,7 @@ add_test(NAME ptt_test COMMAND ptt_test)
 add_executable(playback_ptt_test src/audio_playback.cpp tests/playback_ptt_test.cpp)
 target_include_directories(playback_ptt_test PRIVATE include ${PORTAUDIO_INCLUDE_DIRS})
 target_compile_options(playback_ptt_test PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(playback_ptt_test PRIVATE Threads::Threads)
+target_link_libraries(playback_ptt_test PRIVATE Threads::Threads audio_wav)
 add_test(NAME playback_ptt_test COMMAND playback_ptt_test)
 
 add_executable(rx_tuning_test tests/rx_tuning_test.cpp)
@@ -219,13 +228,22 @@ target_link_libraries(wspr_monitor_test PRIVATE modem_catalog)
 target_compile_options(wspr_monitor_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME wspr_monitor_test COMMAND wspr_monitor_test)
 
+add_executable(wav_test
+    src/audio_capture.cpp
+    src/audio_spectrum.cpp
+    tests/wav_test.cpp
+)
+target_link_libraries(wav_test PRIVATE audio_wav modem_catalog PkgConfig::PORTAUDIO)
+target_compile_options(wav_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME wav_test COMMAND wav_test)
+
 add_executable(audio_playback_test
     src/audio_playback.cpp
     tests/audio_playback_test.cpp
 )
 target_include_directories(audio_playback_test PRIVATE include)
 target_compile_options(audio_playback_test PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(audio_playback_test PRIVATE PkgConfig::PORTAUDIO)
+target_link_libraries(audio_playback_test PRIVATE PkgConfig::PORTAUDIO audio_wav)
 add_test(NAME audio_playback_test COMMAND audio_playback_test)
 
 add_executable(settings_test tests/settings_test.cpp)
@@ -250,11 +268,12 @@ target_include_directories(rx_startup_fixture PRIVATE
 )
 target_compile_options(rx_startup_fixture PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(rx_startup_fixture PRIVATE
-    modem_catalog app_settings Threads::Threads ${CURSES_LIBRARIES}
+    modem_catalog app_settings audio_wav Threads::Threads ${CURSES_LIBRARIES}
 )
 
 add_executable(rx_startup_test tests/rx_startup_test.cpp)
 target_compile_options(rx_startup_test PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(rx_startup_test PRIVATE audio_wav)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(rx_startup_test PRIVATE util)
 endif()
@@ -274,8 +293,13 @@ target_include_directories(tx_tuning_fixture PRIVATE
 )
 target_compile_options(tx_tuning_fixture PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(tx_tuning_fixture PRIVATE
-    modem_catalog app_settings Threads::Threads ${CURSES_LIBRARIES}
+    modem_catalog app_settings audio_wav Threads::Threads ${CURSES_LIBRARIES}
 )
 add_test(NAME tx_tuning_test
     COMMAND rx_startup_test --tx-tuning $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_tuning_test PROPERTIES TIMEOUT 30)
+add_test(NAME tx_wav_ui_test
+    COMMAND rx_startup_test --tx-wav $<TARGET_FILE:tx_tuning_fixture>)
+add_test(NAME rx_wav_ui_test
+    COMMAND rx_startup_test --rx-wav $<TARGET_FILE:rx_startup_fixture>)
+set_tests_properties(tx_wav_ui_test rx_wav_ui_test PROPERTIES TIMEOUT 60)

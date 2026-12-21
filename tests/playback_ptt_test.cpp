@@ -1,14 +1,18 @@
 #include "rtty/audio_playback.hpp"
+#include "rtty/wav.hpp"
 
 #include <portaudio.h>
+#include <sndfile.h>
 
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
 #include <iostream>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -337,6 +341,47 @@ bool testCancelAndReleaseFailure() {
     }
     return true;
 }
+
+bool testWavPttAndRecording() {
+    auto directory = (std::filesystem::temp_directory_path() / "modemy-ptt-wav-XXXXXX").string();
+    if (mkdtemp(directory.data()) == nullptr) return false;
+    const auto source = std::filesystem::path(directory) / "source.wav";
+    const auto output = std::filesystem::path(directory) / "recorded.wav";
+    bool success = false;
+    {
+        rtty::WavRecorder createSource;
+        std::string error;
+        if (createSource.start(source.string(), 48000, error)) {
+            std::vector<float> signal(960, 0.25F);
+            createSource.write(signal.data(), signal.size());
+            createSource.stop();
+            rtty::WavRecorder recorder;
+            if (createSource.error().empty() && recorder.start(output.string(), 48000, error)) {
+                resetEvents();
+                FakePtt ptt;
+                rtty::WavTransmitModem modem(source.string(), 48000);
+                rtty::AudioPlayback playback(48000);
+                playback.setRecorder(&recorder);
+                playback.start(0, modem, &ptt);
+                const bool finished = waitDone(playback);
+                playback.stop();
+                recorder.stop();
+                SF_INFO info{};
+                SNDFILE* file = sf_open(output.c_str(), SFM_READ, &info);
+                if (file != nullptr) sf_close(file);
+                success = finished && playback.error().empty() && modem.error().empty()
+                    && !playback.pttKeyed() && recorder.error().empty()
+                    && file != nullptr && info.frames >= 960
+                    && checkEvents({"open", "key", "start", "write", "write",
+                                    "stop", "close", "unkey"}, "WAV PTT");
+            }
+        }
+    }
+    std::filesystem::remove(source);
+    std::filesystem::remove(output);
+    std::filesystem::remove(directory);
+    return success;
+}
 }
 
 extern "C" {
@@ -387,6 +432,6 @@ const char* Pa_GetErrorText(PaError) {
 int main() {
     return testWithoutPtt() && testNormal() && testOutputUnderflow(1)
         && testOutputUnderflow(2) && testFailureAfterUnderflow()
-        && testFailurePaths() && testCancelAndReleaseFailure()
+        && testFailurePaths() && testCancelAndReleaseFailure() && testWavPttAndRecording()
         ? 0 : 1;
 }
