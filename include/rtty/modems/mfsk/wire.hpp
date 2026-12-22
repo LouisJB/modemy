@@ -206,8 +206,9 @@ public:
                 }
             }
         }
-        const unsigned int minimum = *std::min_element(
+        const float minimum = *std::min_element(
             nextMetrics.begin(), nextMetrics.end());
+        lastCost_ = minimum;
         for (auto& metric : nextMetrics) {
             metric -= minimum;
         }
@@ -241,7 +242,10 @@ public:
         metrics_.fill(std::numeric_limits<float>::max() / 4.0F);
         metrics_[0] = 0;
         history_.clear();
+        lastCost_ = 0.0F;
     }
+
+    float lastCost() const { return lastCost_; }
 
     ViterbiDecoder() {
         reset();
@@ -250,6 +254,7 @@ public:
 private:
     std::array<float, 64> metrics_{};
     std::deque<std::array<std::uint8_t, 64>> history_;
+    float lastCost_ = 0.0F;
 };
 
 }  // namespace rtty::modems::mfsk

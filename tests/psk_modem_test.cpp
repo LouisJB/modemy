@@ -406,7 +406,8 @@ bool testApplicationRoundTrip(const rtty::ModemDescriptor& modem,
             expectedDecoded.push_back(character);
         }
         if (queueDuringRender) {
-            for (int i = 0; i < 10; ++i) {
+            const int blocks = modem.name == "PSK125R" ? 100 : 10;
+            for (int i = 0; i < blocks; ++i) {
                 transmitter->render(buffer.data(), buffer.size());
                 receiver->process(buffer.data(), buffer.size());
             }
@@ -487,6 +488,134 @@ bool testBpsk63TransmitWaveform(const rtty::ModemDescriptor& modem) {
     return true;
 }
 
+bool testPsk125rFldigiVector(const rtty::ModemDescriptor& modem, double offset,
+                             bool afc = false, std::size_t skipSymbols = 0,
+                             bool dropout = false, bool noisy = false) {
+    // Generated with fldigi's encoder, interleaver and MFSK varicode at
+    // commit 61b97f4133c488063f3de1795c894d22d5032e8a.
+    constexpr std::string_view bits =
+        "01010000000001000100010001000100010001000100010001000100010001000100010001000100"
+        "11000110010011001100110011001100110011001100110011001100110011001100110011001100"
+        "11001100110011001100110011001100110011001100110011001100110011001100110011001100"
+        "11001100110011001101100110001100100111001100100111011101110110001101110110001001"
+        "10011101110110011110101100000000111111101101111011100010100110100001010011101100"
+        "00001100011101010110100110100110110010111111000101111001110000101111010001010000"
+        "00000111011000110010000011111100110111000000001110000011011110000111010111010101"
+        "01111101011111011111011111011111111101011101011101011101110111011111111111111111"
+        "11111111111111111111111111111111111111111111111111111111111111111111111111111111"
+        "11111111111111111111111111111111111111111111111111111111111111111111";
+    constexpr std::string_view text = "PSK125R fldigi 123";
+    constexpr std::size_t symbolSamples = 384;
+    constexpr double pi = 3.14159265358979323846;
+    std::vector<float> signal;
+    signal.reserve(bits.size() * symbolSamples);
+    double phase = 0.0;
+    double previousLevel = 1.0;
+    for (char bit : bits) {
+        const double target = bit == '0' ? -previousLevel : previousLevel;
+        for (std::size_t position = 0; position < symbolSamples; ++position) {
+            const double transition =
+                0.5 - 0.5 * std::cos(pi * (position + 1) / symbolSamples);
+            const double level = previousLevel + (target - previousLevel) * transition;
+            signal.push_back(static_cast<float>(level * std::cos(phase)));
+            phase += 2.0 * pi * (kCenterFrequency + offset) / kSampleRate;
+            if (phase >= 2.0 * pi) phase -= 2.0 * pi;
+        }
+        previousLevel = target;
+    }
+
+    if (offset == 0.0 && !afc && skipSymbols == 0 && !dropout && !noisy) {
+        auto transmitter = rtty::createTransmitModem(
+            modem, {kSampleRate, 125.0, kCenterFrequency, 0.0, false});
+        for (char character : text) {
+            std::string error;
+            if (!transmitter->enqueueCharacter(character, error)) {
+                std::cerr << "PSK125R vector enqueue: " << error << '\n';
+                return false;
+            }
+        }
+        transmitter->finishAfterQueue();
+        std::vector<float> actual(signal.size());
+        transmitter->render(actual.data(), actual.size());
+        double squaredError = 0.0;
+        std::size_t firstDifference = signal.size();
+        for (std::size_t i = 0; i < signal.size(); ++i) {
+            const double difference = actual[i] - signal[i];
+            squaredError += difference * difference;
+            if (firstDifference == signal.size() && std::abs(difference) > 0.01)
+                firstDifference = i;
+        }
+        float trailingSample = 1.0F;
+        if (std::sqrt(squaredError / signal.size()) > 1.0e-5
+                || !transmitter->render(&trailingSample, 1)
+                || trailingSample != 0.0F) {
+            std::cerr << "PSK125R TX differs from fldigi FEC vector: RMS "
+                      << std::sqrt(squaredError / signal.size())
+                      << ", first difference symbol " << firstDifference / symbolSamples
+                      << '\n';
+            return false;
+        }
+    }
+    auto receiver = rtty::createReceiveModem(
+        modem, {kSampleRate, 125.0, kCenterFrequency, 0.0, false});
+    auto& pskReceiver = static_cast<rtty::modems::psk::ReceiveModem&>(*receiver);
+    pskReceiver.setAfcEnabled(afc);
+    std::string decoded;
+    receiver->setTextCallback([&decoded](char character) { decoded += character; });
+    const std::vector<float> silence(1379, 0.0F);
+    receiver->process(silence.data(), silence.size());
+    if (dropout) {
+        std::fill(signal.begin() + 400 * symbolSamples,
+                  signal.begin() + 402 * symbolSamples, 0.0F);
+    }
+    if (noisy) {
+        std::uint32_t random = 17;
+        for (auto& sample : signal) {
+            random = random * 1664525U + 1013904223U;
+            sample = 0.5F * sample + static_cast<float>(
+                (static_cast<double>(random) / 4294967295.0 - 0.5) * 0.2);
+        }
+    }
+    for (std::size_t position = skipSymbols * symbolSamples;
+         position < signal.size(); position += 257) {
+        receiver->process(signal.data() + position,
+                          std::min<std::size_t>(257, signal.size() - position));
+    }
+    if (decoded != text) {
+        std::cerr << "PSK125R fldigi vector at " << offset
+                  << " Hz: expected \"" << text << "\", got \"" << decoded << "\"\n";
+        return false;
+    }
+    if (afc && std::abs(pskReceiver.afcStatus().correctionHz - offset) > 4.0) {
+        std::cerr << "PSK125R AFC offset " << offset << " corrected to "
+                  << pskReceiver.afcStatus().correctionHz << '\n';
+        return false;
+    }
+    return true;
+}
+
+bool testPsk125rProgress(const rtty::ModemDescriptor& modem) {
+    auto transmitter = rtty::createTransmitModem(
+        modem, {kSampleRate, 125.0, kCenterFrequency, 0.0, false});
+    std::string error;
+    if (!transmitter->enqueueCharacter('A', error)) return false;
+    std::vector<float> audio(static_cast<std::size_t>(kSampleRate * 4.0));
+    if (transmitter->render(audio.data(), audio.size())
+            || transmitter->queuedCharacters() != 1
+            || transmitter->renderedCharacters() != 1) {
+        std::cerr << "PSK125R idle did not drain character progress\n";
+        return false;
+    }
+    if (!transmitter->enqueueCharacter('B', error)) return false;
+    transmitter->requestStop();
+    transmitter->render(audio.data(), audio.size());
+    if (transmitter->renderedCharacters() != 1) {
+        std::cerr << "PSK125R stop marked unsent text as rendered\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -502,6 +631,23 @@ int main() {
     constexpr double kClockScale = 1.002;
 
     if (!testVaricode() || !testBackspaceEditing()) {
+        return 1;
+    }
+    const auto* robust = findPskModem("PSK125R");
+    if (robust == nullptr || robust->fixedBaudRate != 125.0
+            || !testPsk125rFldigiVector(*robust, 0.0)
+            || !testPsk125rFldigiVector(*robust, 5.0)
+            || !testPsk125rFldigiVector(*robust, -5.0)
+            || !testPsk125rFldigiVector(*robust, 0.0, false, 1)
+            || !testPsk125rFldigiVector(*robust, 0.0, false, 0, true)
+            || !testPsk125rFldigiVector(*robust, 5.0, false, 0, false, true)
+            || !testPsk125rFldigiVector(*robust, 20.0, true)
+            || !testPsk125rFldigiVector(*robust, -20.0, true)
+            || !testPsk125rProgress(*robust)
+            || !testApplicationRoundTrip(*robust, text)
+            || !testApplicationRoundTrip(*robust, printableAscii)
+            || !testApplicationRoundTrip(*robust, "Keyboard test 123.", true)) {
+        std::cerr << "PSK125R catalog or round-trip failed\n";
         return 1;
     }
     for (const std::string_view name : {"BPSK31", "BPSK63"}) {

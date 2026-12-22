@@ -13,6 +13,7 @@
 #include "rtty/modems/olivia/receive.hpp"
 #include "rtty/modems/olivia/transmit.hpp"
 #include "rtty/modems/psk/receive.hpp"
+#include "rtty/modems/psk/robust.hpp"
 #include "rtty/modems/psk/transmit.hpp"
 #include "rtty/modems/psk/wire.hpp"
 #include "rtty/modems/rtty/receive.hpp"
@@ -83,7 +84,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 15> kModems = {{
+constexpr std::array<ModemDescriptor, 16> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -167,6 +168,20 @@ constexpr std::array<ModemDescriptor, 15> kModems = {{
         modems::psk::kBpsk63BaudRate,
         modems::psk::kBpsk63BaudRate,
         modems::psk::kBpsk63BaudRate / 2.0
+    },
+    {
+        "PSK125R",
+        "PSK125R RX  |  BPSK  |  FEC",
+        "PSK125R TX  |  BPSK + FEC  |  audio only",
+        "125 baud; rate-1/2 FEC",
+        "MFSK varicode + interleaved Viterbi",
+        "BW",
+        ModemFamily::Psk,
+        false,
+        false,
+        modems::psk::kPsk125rBaudRate,
+        modems::psk::kPsk125rBaudRate,
+        modems::psk::kPsk125rBaudRate / 2.0
     },
     {
         "DominoEX11",
@@ -300,7 +315,7 @@ constexpr std::array<ModemDescriptor, 15> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 15>& modemCatalog() {
+const std::array<ModemDescriptor, 16>& modemCatalog() {
     return kModems;
 }
 
@@ -357,7 +372,8 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
             });
     }
     return std::make_unique<modems::psk::ReceiveModem>(
-        settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);
+        settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate,
+        modem.name == "PSK125R");
 }
 
 std::unique_ptr<TransmitModem> createTransmitModem(
@@ -396,7 +412,8 @@ std::unique_ptr<TransmitModem> createTransmitModem(
             });
     } else {
         transmitter = std::make_unique<modems::psk::TransmitModem>(
-            settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate);
+            settings.sampleRate, settings.centerFrequency, modem.fixedBaudRate,
+            modem.name == "PSK125R");
     }
     if (settings.transmitRsidEnabled) {
         if (const auto code = rsid::codeForMode(modem.name,

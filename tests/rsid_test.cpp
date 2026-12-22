@@ -50,6 +50,12 @@ bool testAssignments() {
         std::cerr << "MT63-1000L RSID assignment mismatch\n";
         return false;
     }
+    if (rtty::rsid::codeForMode("PSK125R", 125.0) != 183
+            || !rtty::rsid::modeForCode(183)
+            || rtty::rsid::modeForCode(183)->name != "PSK125R") {
+        std::cerr << "PSK125R RSID assignment mismatch\n";
+        return false;
+    }
     const auto& modems = rtty::modemCatalog();
     for (const auto& modem : modems) {
         if (!modem.transmitSupported) continue;

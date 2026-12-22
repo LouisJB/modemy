@@ -26,15 +26,17 @@ constexpr double kAfcMinCoherence = 0.75;
 }  // namespace
 
 ReceiveModem::ReceiveModem(
-        double sampleRate, double centerFrequency, double baudRate)
+        double sampleRate, double centerFrequency, double baudRate, bool robust)
     : sampleRate_(sampleRate),
       baudRate_(baudRate),
+      robust_(robust),
       centerFrequency_(centerFrequency),
       activeCenterFrequency_(centerFrequency),
       afcDelay_(std::max<std::size_t>(1, static_cast<std::size_t>(
           std::round(sampleRate * kAfcDelaySeconds / kAfcDecimation)))),
       lowPassAlpha_(1.0 - std::exp(
-          -2.0 * kPi * kLowPassCutoffHz / sampleRate)) {
+          -2.0 * kPi * (robust ? std::max(kLowPassCutoffHz, baudRate * 1.5)
+                               : kLowPassCutoffHz) / sampleRate)) {
     resetSignalState();
 }
 
@@ -300,19 +302,25 @@ void ReceiveModem::detectPreambleMinimum(
     if (interval < nominalPeriod * 0.65) {
         return;
     }
-    if (interval > preamblePeriodSamples_ * 1.35) {
+    const double periods = robust_ ? std::round(interval / preamblePeriodSamples_) : 1.0;
+    const double measuredPeriod = interval / std::max(1.0, periods);
+    if ((!robust_ && interval > preamblePeriodSamples_ * 1.35)
+            || (robust_ && (periods > 8.0
+                || std::abs(measuredPeriod - preamblePeriodSamples_)
+                    > nominalPeriod * 0.20))) {
         preambleMinimumCount_ = 1;
         preamblePeriodSamples_ = nominalPeriod;
         lastPreambleMinimum_ = minimumSample;
         return;
     }
 
-    preamblePeriodSamples_ = 0.85 * preamblePeriodSamples_ + 0.15 * interval;
+    preamblePeriodSamples_ = 0.85 * preamblePeriodSamples_ + 0.15 * measuredPeriod;
     lastPreambleMinimum_ = minimumSample;
     ++preambleMinimumCount_;
-    if (preambleMinimumCount_ >= kPreambleBits
+    if ((robust_ && preambleMinimumCount_ >= 16)
+            || (!robust_ && preambleMinimumCount_ >= kPreambleBits)
             || (activeAfcEnabled_ && haveAfcReliable_
-                && preambleMinimumCount_ >= kPreambleBits - 8)) {
+                && preambleMinimumCount_ >= (robust_ ? 12 : kPreambleBits - 8))) {
         symbolPeriodSamples_ = preamblePeriodSamples_;
         nextSymbolCenter_ = static_cast<double>(minimumSample)
             + symbolPeriodSamples_;
@@ -326,8 +334,12 @@ void ReceiveModem::detectPreambleMinimum(
 
 void ReceiveModem::finishSymbolWindow() {
     if (windowMaximumPower_ < peakPower_ * kSignalPresenceRatio) {
-        varicodeBuffer_.clear();
-        previousBitWasZero_ = false;
+        if (robust_) {
+            decodeRobustSymbol(0.0F);
+        } else {
+            varicodeBuffer_.clear();
+            previousBitWasZero_ = false;
+        }
         ++symbolIndex_;
         nextSymbolCenter_ += symbolPeriodSamples_;
         symbolWindowActive_ = false;
@@ -365,7 +377,14 @@ void ReceiveModem::finishSymbolWindow() {
         haveLastDataZero_ = true;
     }
 
-    decodeBit(bit);
+    if (robust_) {
+        const double ratio = windowMaximumPower_ > 1.0e-12
+            ? windowMinimumPower_ / windowMaximumPower_ : 1.0;
+        decodeRobustSymbol(static_cast<float>(
+            std::clamp((ratio - kBitZeroThreshold) * 4.0, -1.0, 1.0)));
+    } else {
+        decodeBit(bit);
+    }
     ++symbolIndex_;
     const double minimumTimingError =
         static_cast<double>(actualCenter) - predictedCenter;
@@ -377,6 +396,85 @@ void ReceiveModem::finishSymbolWindow() {
     nextSymbolCenter_ = predictedCenter + symbolPeriodSamples_
         + timingCorrection;
     symbolWindowActive_ = false;
+}
+
+void ReceiveModem::decodeRobustSymbol(float softBit) {
+    for (std::size_t i = 0; i < robustCandidates_.size(); ++i) {
+        auto& candidate = robustCandidates_[i];
+        if (!candidate.havePending) {
+            candidate.pending = softBit;
+            candidate.havePending = true;
+            continue;
+        }
+        candidate.havePending = false;
+        const float second = candidate.deinterleaver.process(softBit);
+        unsigned int bit = 0;
+        const bool decoded = candidate.decoder.process(candidate.pending, second, bit);
+        ++candidate.pairs;
+        if (candidate.pairs > kPsk125rInterleaverDepth + 45) {
+            candidate.cost = candidate.cost * 0.95
+                + candidate.decoder.lastCost() * 0.05;
+        }
+        if (decoded && candidate.pairs > kPsk125rInterleaverDepth + 45) {
+            decodeRobustBit(i, bit);
+        }
+    }
+    if (selectedRobustCandidate_ < 0
+            && robustCandidates_[0].pairs > kPsk125rInterleaverDepth + 75
+            && robustCandidates_[1].pairs > kPsk125rInterleaverDepth + 75
+            && (std::abs(robustCandidates_[0].cost - robustCandidates_[1].cost) > 0.02
+                || robustCandidates_[0].pairs > 320)) {
+        selectedRobustCandidate_ = robustCandidates_[0].cost <= robustCandidates_[1].cost
+            ? 0 : 1;
+        auto& selected = robustCandidates_[static_cast<std::size_t>(selectedRobustCandidate_)];
+        if (textCallback_) for (char character : selected.pendingText) textCallback_(character);
+        selected.pendingText.clear();
+        robustCandidates_[1 - selectedRobustCandidate_].pendingText.clear();
+    }
+}
+
+void ReceiveModem::decodeRobustBit(std::size_t index, unsigned int bit) {
+    auto& candidate = robustCandidates_[index];
+    // Acquisition can start inside a code; recognize the next complete null.
+    candidate.recentBits.push_back(bit == 0 ? '0' : '1');
+    if (candidate.recentBits.size() > mfsk::kNullCode.size() + 1) {
+        candidate.recentBits.erase(0, 1);
+    }
+    if (candidate.recentBits.size() == mfsk::kNullCode.size() + 1
+            && candidate.recentBits.back() == '1'
+            && std::string_view(candidate.recentBits.data(), mfsk::kNullCode.size())
+                == mfsk::kNullCode) {
+        candidate.code = "1";
+        return;
+    }
+    candidate.code.push_back(bit == 0 ? '0' : '1');
+    if (candidate.code.size() >= 3
+            && candidate.code.compare(candidate.code.size() - 3, 3, "001") == 0) {
+        const std::string_view code(candidate.code.data(), candidate.code.size() - 1);
+        char character = '\0';
+        bool found = true;
+        if (code == mfsk::kBackspaceCode) character = '\b';
+        else if (code == mfsk::kCarriageReturnCode) character = '\r';
+        else if (code == mfsk::kLineFeedCode) character = '\n';
+        else if (code == mfsk::kNullCode) character = '\0';
+        else {
+            const auto entry = std::find_if(mfsk::kVaricode.begin(), mfsk::kVaricode.end(),
+                [code](const auto& value) { return value.bits == code; });
+            found = entry != mfsk::kVaricode.end();
+            if (found) character = entry->character;
+        }
+        if (found && character != '\0') {
+            if (selectedRobustCandidate_ < 0) {
+                candidate.pendingText.push_back(character);
+            } else if (static_cast<std::size_t>(selectedRobustCandidate_) == index
+                       && textCallback_) {
+                textCallback_(character);
+            }
+        }
+        candidate.code = "1";
+    } else if (candidate.code.size() > 20) {
+        candidate.code.clear();
+    }
 }
 
 void ReceiveModem::decodeBit(unsigned int bit) {
@@ -460,6 +558,9 @@ void ReceiveModem::resetSignalState() {
     lowSignalSamples_ = 0;
     varicodeBuffer_.clear();
     previousBitWasZero_ = false;
+    robustCandidates_ = {};
+    robustCandidates_[1].havePending = true;
+    selectedRobustCandidate_ = -1;
     synchronized_.store(false);
 }
 

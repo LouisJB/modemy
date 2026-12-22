@@ -1,6 +1,8 @@
 #pragma once
 
 #include "rtty/modem.hpp"
+#include "rtty/modems/mfsk/wire.hpp"
+#include "rtty/modems/psk/robust.hpp"
 #include "rtty/modems/psk/wire.hpp"
 
 #include <atomic>
@@ -23,7 +25,7 @@ struct AfcStatus {
 class ReceiveModem : public ::rtty::ReceiveModem {
 public:
     ReceiveModem(double sampleRate, double centerFrequency,
-                 double baudRate = kBaudRate);
+                 double baudRate = kBaudRate, bool robust = false);
 
     void process(const float* samples, std::size_t count) override;
     void reset() override;
@@ -39,12 +41,15 @@ private:
     void detectPreambleMinimum(double power, std::uint64_t sampleIndex);
     void finishSymbolWindow();
     void decodeBit(unsigned int bit);
+    void decodeRobustSymbol(float softBit);
+    void decodeRobustBit(std::size_t candidate, unsigned int bit);
     void resetSignalState();
     void resetAfcEstimator();
     void processAfc(std::uint64_t sampleIndex);
 
     double sampleRate_;
     double baudRate_;
+    bool robust_;
     mutable std::mutex tuningMutex_;
     double centerFrequency_;
     bool afcEnabled_ = false;
@@ -97,6 +102,19 @@ private:
     std::atomic<bool> synchronized_{false};
     std::string varicodeBuffer_;
     bool previousBitWasZero_ = false;
+    struct RobustCandidate {
+        RobustDelay<float> deinterleaver;
+        mfsk::ViterbiDecoder decoder;
+        std::string code = "1";
+        std::string recentBits;
+        std::string pendingText;
+        float pending = 0.0F;
+        double cost = 0.0;
+        std::size_t pairs = 0;
+        bool havePending = false;
+    };
+    std::array<RobustCandidate, 2> robustCandidates_;
+    int selectedRobustCandidate_ = -1;
     TextCallback textCallback_;
 };
 

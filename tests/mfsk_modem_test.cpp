@@ -1,6 +1,7 @@
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modems/mfsk/receive.hpp"
 #include "rtty/modems/mfsk/transmit.hpp"
+#include "rtty/modems/psk/robust.hpp"
 #include "rtty/transmit_buffer.hpp"
 
 #include <algorithm>
@@ -226,6 +227,14 @@ bool testCharacterCompletionBoundary(const rtty::ModemDescriptor& modem) {
         sampleCount = static_cast<std::size_t>(std::llround(kSampleRate * 0.25))
             + static_cast<std::size_t>(
                 std::llround(15.0 * kSampleRate / (2.0 * baudRate)));
+    } else if (modem.name == "PSK125R") {
+        std::string_view code;
+        if (!rtty::modems::mfsk::varicode('e', code)) return false;
+        const auto inputBits = rtty::modems::psk::kPsk125rPreambleBits
+            + rtty::modems::mfsk::kNullCode.size() + code.size()
+            + rtty::modems::psk::kPsk125rInterleaverDepth + 6;
+        sampleCount = static_cast<std::size_t>(
+            std::llround(2.0 * inputBits * kSampleRate / modem.fixedBaudRate));
     } else if (modem.family == rtty::ModemFamily::Psk) {
         sampleCount = static_cast<std::size_t>(
             std::llround(36.0 * kSampleRate / modem.fixedBaudRate));

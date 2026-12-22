@@ -17,6 +17,7 @@ and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
 | MFSK32 | 16 tones, 31.25 baud; FEC |
 | BPSK31 | 31.25 baud; PSK31 Varicode |
 | BPSK63 | 62.5 baud; PSK31 Varicode |
+| PSK125R | 125 baud; MFSK Varicode and interleaved FEC; experimental |
 | DominoEX11 | 18-tone IFK+, approximately 10.77 baud; no FEC |
 | THOR16 | 18-tone IFK+, 15.625 baud; convolutional FEC |
 | Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
@@ -209,7 +210,7 @@ full scale. A red `CLIP` indicator appears when an input sample reaches 99.9%
 of full scale and clears three seconds after the last such sample. This flags
 near-full-scale peaks, not necessarily confirmed distortion.
 
-- `F1`: Toggle AFC for RTTY, RTTY WX, BPSK31, and BPSK63
+- `F1`: Toggle AFC for RTTY, RTTY WX, BPSK31, BPSK63, and PSK125R
 - `F2`: Start or stop audio capture
 - `F3`: Clear decoded text
 - `F4`: Select an audio input device (stops capture; use `F2` to restart)
@@ -312,7 +313,7 @@ The mode menu uses Up/Down and Enter; Esc cancels.
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
-lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, DominoEX11,
+lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, PSK125R, DominoEX11,
 THOR16, Olivia, and MT63-1000L
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
@@ -321,7 +322,7 @@ line breaks, and printable characters from `!` through `Z`; other characters
 are rejected.
 
 While stopped, Backspace edits the unsent TX buffer in every mode. During
-transmission, MFSK16/32, BPSK31/63, DominoEX11, and THOR16 queue a backspace after any
+transmission, MFSK16/32, BPSK31/63, PSK125R, DominoEX11, and THOR16 queue a backspace after any
 already queued text; RTTY/ITA2, Olivia, Contestia, and MT63 do not support it.
 When stopped, editing already transmitted text queues a backspace for the next
 start in the supported modes; RTTY, Olivia, Contestia, and MT63 cannot erase transmitted text.
@@ -396,7 +397,7 @@ correction when a reliable estimate is unavailable. Manual tuning, stopping
 capture, changing modes, or disabling AFC retains the corrected center and
 starts a new correction range there. AFC affects RX audio tuning only.
 
-For BPSK31 and BPSK63, F1 uses the same AFC controls and correction limits.
+For BPSK31, BPSK63, and experimental PSK125R, F1 uses the same AFC controls and correction limits.
 The detector row shows `WAIT`, `TRACK`, or `LIMIT`, a residual frequency
 estimate while tracking, and the correction. AFC uses PSK phase reversals
 and requires evidence of a preamble or an acquired signal; it holds its
@@ -455,6 +456,26 @@ from the alternating-phase preamble and detects the shaped transitions.
 Neither mode has forward-error correction. Both have application loopback and
 synthetic tuning/clock-offset coverage; external fldigi interoperability
 still needs testing.
+
+PSK125R uses 125 symbols/s, MFSK Varicode, rate-1/2 convolutional coding,
+and 40-pair interleaving. Its startup and FEC introduce several seconds of
+latency, and stopping normally adds a roughly two-second flush. Leave TX
+running while typing so idle symbols can carry delayed data. Clean loopback
+and a vector generated with fldigi's coding components are tested; full fldigi
+application, keyboard-to-keyboard, and radio interoperability remain unverified.
+PSK125R acquisition and AFC are experimental; interference and tuning offsets
+may produce spurious characters. PSK125RC5 and other RC variants are
+not implemented.
+
+To regenerate a coded-symbol reference using a local fldigi source checkout
+and a C++ compiler, run:
+
+```sh
+python3 tests/analysis/python/psk125r_fldigi_vector.py /path/to/fldigi 'PSK125R fldigi 123'
+```
+
+This compiles fldigi's locally supplied FEC components temporarily; it does not
+run the fldigi application or validate its audio path.
 
 ### DominoEX
 
