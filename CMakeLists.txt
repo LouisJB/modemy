@@ -12,6 +12,33 @@ pkg_check_modules(SAMPLERATE REQUIRED IMPORTED_TARGET samplerate)
 find_package(Curses REQUIRED)
 find_package(Threads REQUIRED)
 
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_INCLUDES ${CURSES_INCLUDE_DIRS})
+set(CMAKE_REQUIRED_LIBRARIES ${CURSES_LIBRARIES})
+set(CMAKE_REQUIRED_DEFINITIONS -D_XOPEN_SOURCE_EXTENDED=1)
+check_cxx_source_compiles(
+    "#include <curses.h>\nint main() { return waddnwstr(stdscr, L\"x\", 1); }"
+    MODEMY_CURSES_HAS_WIDE)
+set(MODEMY_RX_CURSES_LIBRARIES ${CURSES_LIBRARIES})
+set(MODEMY_RX_CURSES_INCLUDES ${CURSES_INCLUDE_DIRS})
+if(NOT MODEMY_CURSES_HAS_WIDE)
+    pkg_check_modules(NCURSESW QUIET IMPORTED_TARGET ncursesw)
+    if(NCURSESW_FOUND)
+        set(CMAKE_REQUIRED_INCLUDES ${NCURSESW_INCLUDE_DIRS})
+        set(CMAKE_REQUIRED_LIBRARIES PkgConfig::NCURSESW)
+        check_cxx_source_compiles(
+            "#include <curses.h>\nint main() { return waddnwstr(stdscr, L\"x\", 1); }"
+            MODEMY_NCURSESW_HAS_WIDE)
+        if(MODEMY_NCURSESW_HAS_WIDE)
+            set(MODEMY_RX_CURSES_LIBRARIES PkgConfig::NCURSESW)
+            set(MODEMY_RX_CURSES_INCLUDES ${NCURSESW_INCLUDE_DIRS})
+        endif()
+    endif()
+endif()
+unset(CMAKE_REQUIRED_INCLUDES)
+unset(CMAKE_REQUIRED_LIBRARIES)
+unset(CMAKE_REQUIRED_DEFINITIONS)
+
 add_library(ft8_decoder
     third_party/ft8_lib/ft8/constants.c
     third_party/ft8_lib/ft8/crc.c
@@ -120,15 +147,18 @@ add_executable(modemy-rx
     src/audio_spectrum.cpp
     src/main.cpp
 )
-target_include_directories(modemy-rx PRIVATE ${CURSES_INCLUDE_DIRS})
+target_include_directories(modemy-rx PRIVATE ${MODEMY_RX_CURSES_INCLUDES})
 target_compile_options(modemy-rx PRIVATE -Wall -Wextra -Wpedantic)
+if(MODEMY_CURSES_HAS_WIDE OR MODEMY_NCURSESW_HAS_WIDE)
+    target_compile_definitions(modemy-rx PRIVATE _XOPEN_SOURCE_EXTENDED=1 MODEMY_WIDE_CURSES=1)
+endif()
 target_link_libraries(modemy-rx PRIVATE
     modem_catalog
     app_settings
     psk_reporter
     audio_wav
     PkgConfig::PORTAUDIO
-    ${CURSES_LIBRARIES}
+    ${MODEMY_RX_CURSES_LIBRARIES}
 )
 
 add_executable(modemy-tx
@@ -275,15 +305,21 @@ add_executable(rx_startup_fixture
     tests/rx_startup_fake_audio.cpp
 )
 target_include_directories(rx_startup_fixture PRIVATE
-    ${CURSES_INCLUDE_DIRS} ${PORTAUDIO_INCLUDE_DIRS}
+    ${MODEMY_RX_CURSES_INCLUDES} ${PORTAUDIO_INCLUDE_DIRS}
 )
 target_compile_options(rx_startup_fixture PRIVATE -Wall -Wextra -Wpedantic)
+if(MODEMY_CURSES_HAS_WIDE OR MODEMY_NCURSESW_HAS_WIDE)
+    target_compile_definitions(rx_startup_fixture PRIVATE _XOPEN_SOURCE_EXTENDED=1 MODEMY_WIDE_CURSES=1)
+endif()
 target_link_libraries(rx_startup_fixture PRIVATE
-    modem_catalog app_settings psk_reporter audio_wav Threads::Threads ${CURSES_LIBRARIES}
+    modem_catalog app_settings psk_reporter audio_wav Threads::Threads ${MODEMY_RX_CURSES_LIBRARIES}
 )
 
 add_executable(rx_startup_test tests/rx_startup_test.cpp)
 target_compile_options(rx_startup_test PRIVATE -Wall -Wextra -Wpedantic)
+if(MODEMY_CURSES_HAS_WIDE OR MODEMY_NCURSESW_HAS_WIDE)
+    target_compile_definitions(rx_startup_test PRIVATE MODEMY_WIDE_CURSES=1)
+endif()
 target_link_libraries(rx_startup_test PRIVATE audio_wav)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(rx_startup_test PRIVATE util)
@@ -292,6 +328,9 @@ add_test(NAME rx_startup_test COMMAND rx_startup_test $<TARGET_FILE:rx_startup_f
 set_tests_properties(rx_startup_test PROPERTIES TIMEOUT 30)
 add_test(NAME rx_display_test COMMAND rx_startup_test --rx-display $<TARGET_FILE:rx_startup_fixture>)
 set_tests_properties(rx_display_test PROPERTIES TIMEOUT 30)
+add_test(NAME waterfall_styles_test
+    COMMAND rx_startup_test --waterfall-styles $<TARGET_FILE:rx_startup_fixture>)
+set_tests_properties(waterfall_styles_test PROPERTIES TIMEOUT 30)
 add_test(NAME rx_reporting_ui_test
     COMMAND rx_startup_test --rx-reporting $<TARGET_FILE:rx_startup_fixture>)
 set_tests_properties(rx_reporting_ui_test PROPERTIES TIMEOUT 30)

@@ -26,16 +26,19 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <clocale>
 #include <csignal>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cwchar>
 #include <exception>
 #include <iostream>
 #include <iomanip>
 #include <memory>
 #include <mutex>
+#include <langinfo.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -76,9 +79,12 @@ constexpr short kPairWarning = 5;
 constexpr short kPairError = 6;
 constexpr short kPairControls = 7;
 constexpr short kFirstWaterfallPair = 8;
+constexpr short kFirstWaterfallGlyphPair =
+    kFirstWaterfallPair + rtty::tui::kWaterfallPalette256.size();
 
 struct WaterfallPalette {
     bool filled = false;
+    bool glyphColors = false;
     short bluePair = kPairInfo;
 };
 
@@ -221,7 +227,41 @@ WaterfallPalette initializeWaterfallPalette(bool colorsEnabled) {
             palette.bluePair = kFirstWaterfallPair;
         }
     }
+    if (palette.filled && COLOR_PAIRS >= kFirstWaterfallGlyphPair
+            + static_cast<int>(rtty::tui::kWaterfallPalette256.size())) {
+        palette.glyphColors = true;
+        for (std::size_t i = 0; i < rtty::tui::kWaterfallPalette256.size(); ++i) {
+            if (init_pair(static_cast<short>(kFirstWaterfallGlyphPair + i),
+                          rtty::tui::kWaterfallPalette256[i], COLOR_BLACK) == ERR) {
+                palette.glyphColors = false;
+                break;
+            }
+        }
+    }
     return palette;
+}
+
+bool supportsWaterfallUnicode() {
+#ifdef MODEMY_WIDE_CURSES
+    const char* locale = std::setlocale(LC_CTYPE, "");
+    const char* terminal = std::getenv("TERM");
+    if (locale == nullptr || terminal == nullptr || std::strcmp(terminal, "dumb") == 0) {
+        return false;
+    }
+    const char* encoding = nl_langinfo(CODESET);
+    if (encoding == nullptr
+            || (std::strcmp(encoding, "UTF-8") != 0 && std::strcmp(encoding, "UTF8") != 0)) {
+        return false;
+    }
+    for (std::size_t i = 0; i < rtty::tui::kWaterfallPalette256.size(); ++i) {
+        if (wcwidth(rtty::tui::waterfallShadeGlyph(i)) != 1) {
+            return false;
+        }
+    }
+    return true;
+#else
+    return false;
+#endif
 }
 
 void printUsage(const char* executable) {
@@ -556,14 +596,16 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
                    int top, int height, int width, double lowHz, double highHz,
                    double centerHz, double halfSpan, bool colorsEnabled,
                    const WaterfallPalette& palette, float floorDb,
-                   bool showPeaks) {
+                   bool showPeaks, bool shaded, bool unicode) {
     if (height <= 0 || width <= 0) {
         return;
     }
     const auto cellColor = [&](const rtty::tui::WaterfallCell& cell) {
         short pair = 0;
         if (colorsEnabled) {
-            if (palette.filled) {
+            if (shaded && palette.glyphColors) {
+                pair = static_cast<short>(kFirstWaterfallGlyphPair + cell.intensity);
+            } else if (!shaded && palette.filled) {
                 pair = static_cast<short>(kFirstWaterfallPair + cell.intensity);
             } else {
                 pair = cell.intensity < 7 ? palette.bluePair
@@ -573,6 +615,23 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
             }
         }
         return colorsEnabled ? COLOR_PAIR(pair) : 0;
+    };
+    const auto drawCell = [&](int row, int column, const rtty::tui::WaterfallCell& cell) {
+        const auto color = cellColor(cell);
+#ifdef MODEMY_WIDE_CURSES
+        if (shaded && unicode) {
+            const wchar_t glyph[] = {rtty::tui::waterfallShadeGlyph(cell.intensity), L'\0'};
+            attron(color);
+            mvaddnwstr(row, column, glyph, 1);
+            attroff(color);
+            return;
+        }
+#else
+        (void)unicode;
+#endif
+        const char glyph = shaded ? rtty::tui::waterfallAsciiShade(cell.intensity)
+            : palette.filled ? ' ' : cell.glyph;
+        mvaddch(row, column, static_cast<chtype>(glyph) | color);
     };
     const int dataTop = top + (showPeaks ? 1 : 0);
     const int dataHeight = height - (showPeaks ? 1 : 0);
@@ -585,9 +644,7 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
         }
         for (std::size_t column = 0; column < magnitudes.size(); ++column) {
             const auto cell = rtty::tui::waterfallCell(magnitudes[column], floorDb);
-            mvaddch(dataTop + row, 2 + static_cast<int>(column),
-                    static_cast<chtype>(palette.filled ? ' ' : cell.glyph)
-                        | cellColor(cell));
+            drawCell(dataTop + row, 2 + static_cast<int>(column), cell);
         }
     }
     if (showPeaks && !history.empty()) {
@@ -598,9 +655,7 @@ void drawWaterfall(const rtty::AudioSpectrum::History& history,
         for (std::size_t column = 0; column < peaks.size(); ++column) {
             if (peaks[column]) {
                 const auto cell = rtty::tui::waterfallCell(latest[column], floorDb);
-                const chtype glyph = static_cast<chtype>(
-                    palette.filled ? ' ' : cell.glyph) | cellColor(cell);
-                mvaddch(top, 2 + static_cast<int>(column), glyph);
+                drawCell(top, 2 + static_cast<int>(column), cell);
             }
         }
     }
@@ -635,6 +690,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             const rtty::modems::psk::AfcStatus& pskAfc,
             const rtty::Squelch& squelch, const WaterfallPalette& palette,
             bool waterfallGuides, float waterfallFloorDb, bool showPeaks,
+            bool shadedWaterfall, bool unicodeWaterfall,
             const std::string& callSign, std::uint64_t dialHz, bool recording,
             const rtty::PskReporter* reporter) {
     const UiSnapshot current = snapshot(state);
@@ -892,7 +948,9 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
                                           0.0, kSampleRate / 2.0 - 500.0);
         attron(style(kPairInfo, A_BOLD));
         std::ostringstream overviewLabel;
-        overviewLabel << "OVERVIEW ";
+        overviewLabel << "OVERVIEW "
+            << (!shadedWaterfall ? "[classic] "
+                : unicodeWaterfall ? "[shade UTF-8] " : "[shade ASCII] ");
         if (waterfallGuides) {
             overviewLabel << "0 | 1k | 2k | 3kHz  "
                 << static_cast<int>(waterfallFloorDb) << "..-15dBFS  "
@@ -904,7 +962,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         attroff(style(kPairInfo, A_BOLD));
         drawWaterfall(history, textHeader + 1, overviewRows, width,
                       0.0, 3000.0, activeCenter, halfSpan, colorsEnabled, palette,
-                      waterfallFloorDb, showPeaks);
+                      waterfallFloorDb, showPeaks, shadedWaterfall, unicodeWaterfall);
         textHeader += overviewRows + 1;
         attron(style(kPairInfo, A_BOLD));
         std::ostringstream fineLabel;
@@ -923,7 +981,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         attroff(style(kPairInfo, A_BOLD));
         drawWaterfall(history, textHeader + 1, fineRows, width,
                       fineLow, fineLow + 500.0, activeCenter, halfSpan,
-                      colorsEnabled, palette, waterfallFloorDb, showPeaks);
+                      colorsEnabled, palette, waterfallFloorDb, showPeaks,
+                      shadedWaterfall, unicodeWaterfall);
         textHeader += fineRows + 1;
     }
 
@@ -981,7 +1040,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         + "F2 RX F3 Clear F4 Input "
         + (modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
-        + "F7/8 10Hz  w Guides +/- dB  p Peaks";
+        + "F7/8 10Hz  w Guides +/- dB  p Peaks  g Style";
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
@@ -1170,6 +1229,7 @@ int main(int argc, char** argv) {
         isSlotMonitor(initialModem.family) ? 1500.0
             : initialHalfSpan + (initialModem.adjustableBaud
                 ? rttyBaudRate : initialModem.fixedBaudRate) / 2.0);
+    const bool unicodeWaterfall = supportsWaterfallUnicode();
     initscr();
     CursesSession cursesSession;
     cbreak();
@@ -1205,6 +1265,7 @@ int main(int argc, char** argv) {
     bool quit = false;
     bool waterfallGuides = true;
     bool showWaterfallPeaks = true;
+    bool shadedWaterfall = false;
     float waterfallRangeDb = static_cast<float>(settings.waterfallRangeDb);
     double centerFrequency = options.centerFrequency;
     const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
@@ -1295,7 +1356,8 @@ int main(int argc, char** argv) {
                rtty::modemRangeValue(modem, options.shift),
                reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch,
                waterfallPalette, waterfallGuides, -15.0F - waterfallRangeDb,
-               showWaterfallPeaks, settings.callSign, settings.reporterDialHz,
+               showWaterfallPeaks, shadedWaterfall, unicodeWaterfall,
+               settings.callSign, settings.reporterDialHz,
                recorder.active(), reporter.get());
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
@@ -1415,6 +1477,15 @@ int main(int argc, char** argv) {
         case 'P':
             showWaterfallPeaks = !showWaterfallPeaks;
             break;
+        case 'g':
+        case 'G': {
+            shadedWaterfall = !shadedWaterfall;
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.message = !shadedWaterfall ? "Waterfall style: classic"
+                : unicodeWaterfall ? "Waterfall style: shaded Unicode"
+                : "Waterfall style: shaded ASCII fallback";
+            break;
+        }
         case '+':
         case '=':
             waterfallRangeDb = std::max(30.0F, waterfallRangeDb - 5.0F);

@@ -228,6 +228,7 @@ full scale, and a red `CLIP` indicator latches until capture is restarted.
 - `[` / `]`: Lower/raise the squelch threshold by 1 dB
 - `w`: Toggle waterfall frequency, time, and level annotations
 - `p`: Toggle waterfall peak markers
+- `g`: Switch between classic and shaded waterfall styles
 - `+` / `-`: Narrow/widen the waterfall display range by 5 dB; the selected
   dynamic range is saved when RX exits normally
 
@@ -418,7 +419,13 @@ Modified arrow keys require a terminal that forwards them distinctly; F7/F8
 remain available for 10 Hz tuning. The overview covers the voice band,
 not the entire audio device range; the detail view follows the selected center
 even outside that band. The waterfall is hidden on terminals smaller than
-40 columns by 22 rows and while capture is stopped shows no history.
+40 columns by 23 rows and while capture is stopped shows no history.
+
+Press `g` to switch from the classic waterfall to shaded blocks and back. The
+overview header identifies the current style. Shading uses Unicode blocks when
+wide-character curses, a UTF-8 locale, and single-column glyphs are available;
+otherwise it uses ASCII density characters. Both views and the peak strip use
+the selected style. The style resets to classic on startup.
 
 ### MFSK
 

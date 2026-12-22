@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <clocale>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -37,7 +38,8 @@ public:
              const char* extraOption2 = nullptr,
              const char* extraValue2 = nullptr,
              const std::vector<std::string>& extraArguments = {},
-             unsigned short columns = 120, unsigned short rows = 40) {
+             unsigned short columns = 120, unsigned short rows = 40,
+             const char* locale = nullptr) {
         winsize size{};
         size.ws_row = rows;
         size.ws_col = columns;
@@ -67,6 +69,9 @@ public:
         if (pid_ == 0) {
             setenv("HOME", home.c_str(), 1);
             setenv("TERM", terminal, 1);
+            if (locale != nullptr) {
+                setenv("LC_ALL", locale, 1);
+            }
             if (inputZero) {
                 setenv("MODEMY_TEST_INPUT_ZERO", "1", 1);
             } else {
@@ -706,6 +711,65 @@ bool testWaterfallTerminals(const char* executable, const std::filesystem::path&
         && mono.exitsWith(0);
 }
 
+bool testWaterfallStyles(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / "ascii");
+    Receiver ascii(executable, home / "ascii", true, false, true, true, "xterm-256color",
+                   nullptr, nullptr, nullptr, nullptr, nullptr, {}, 120, 40, "C");
+    if (!ascii.waitFor("[classic]") || !ascii.send("g")
+            || !ascii.waitFor("Waterfall style: shaded ASCII fallback")
+            || !ascii.waitFor("shade ASCII]")
+            || !ascii.waitFor("\033[38;5;")
+            || !ascii.noTextFor("\xe2\x96", std::chrono::milliseconds(300))) {
+        return false;
+    }
+    ascii.clearOutput();
+    if (!ascii.send("G") || !ascii.waitFor("classic")
+            || !ascii.send("\033[21~") || !ascii.exitsWith(0)) {
+        return false;
+    }
+    std::filesystem::create_directories(home / "mono");
+    Receiver mono(executable, home / "mono", true, false, true, true, "vt100",
+                  nullptr, nullptr, nullptr, nullptr, nullptr, {}, 120, 40, "C");
+    if (!mono.waitFor("[classic]") || !mono.send("g")
+            || !mono.waitFor("Waterfall style: shaded ASCII fallback")
+            || !mono.waitFor("shade ASCII]")
+            || !mono.send("\033Ox") || !mono.exitsWith(0)) {
+        return false;
+    }
+    const char* utf8Locale = nullptr;
+    for (const char* candidate : {"C.UTF-8", "en_US.UTF-8"}) {
+        if (std::setlocale(LC_CTYPE, candidate) != nullptr) {
+            utf8Locale = candidate;
+            break;
+        }
+    }
+    std::setlocale(LC_CTYPE, "C");
+    if (utf8Locale != nullptr) {
+        std::filesystem::create_directories(home / "unicode");
+        Receiver unicode(executable, home / "unicode", true, false, true, true,
+                         "xterm-256color", nullptr, nullptr, nullptr, nullptr, nullptr,
+                         {}, 120, 40, utf8Locale);
+#ifdef MODEMY_WIDE_CURSES
+        if (!unicode.waitFor("[classic]") || !unicode.send("g")
+                || !unicode.waitFor("Waterfall style: shaded Unicode")
+                || !unicode.waitFor("shade UTF-8]") || !unicode.waitFor("\xe2\x96")) {
+            return false;
+        }
+#else
+        if (!unicode.waitFor("[classic]") || !unicode.send("g")
+                || !unicode.waitFor("Waterfall style: shaded ASCII fallback")
+                || !unicode.waitFor("shade ASCII]")
+                || !unicode.noTextFor("\xe2\x96", std::chrono::milliseconds(300))) {
+            return false;
+        }
+#endif
+        if (!unicode.send("\033[21~") || !unicode.exitsWith(0)) return false;
+    } else {
+        std::cerr << "Skipping Unicode waterfall test: no UTF-8 locale available\n";
+    }
+    return true;
+}
+
 bool createWav(const std::filesystem::path& path) {
     SF_INFO info{};
     info.samplerate = 48000;
@@ -937,8 +1001,9 @@ int main(int argc, char** argv) {
     const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
+    const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
     if (argc != 2 && !testTx && !testDisplay && !testTxWav && !testRxWav
-            && !testRxReporting && !testCommon) {
+            && !testRxReporting && !testCommon && !testWaterfall) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
         return 1;
     }
@@ -950,6 +1015,7 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path directory(pattern);
     const bool success = testCommon ? testCommonConfig(argv[2], argv[3], directory / "common")
+        : testWaterfall ? testWaterfallStyles(argv[2], directory / "waterfall-styles")
         : testTx ? testTxTuning(argv[2], directory / "tx")
         : testRxReporting ? testReporting(argv[2], directory / "reporting")
         : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)

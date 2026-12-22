@@ -28,6 +28,21 @@ inline WaterfallCell waterfallCell(float decibels, float floorDb = -90.0F,
     return {levels[glyph], intensity};
 }
 
+inline std::size_t waterfallShade(std::size_t intensity) {
+    const auto maximum = kWaterfallPalette256.size() - 1;
+    return (std::min(intensity, maximum) * 4 + maximum / 2) / maximum;
+}
+
+inline wchar_t waterfallShadeGlyph(std::size_t intensity) {
+    constexpr wchar_t levels[] = L" \u2591\u2592\u2593\u2588";
+    return levels[waterfallShade(intensity)];
+}
+
+inline char waterfallAsciiShade(std::size_t intensity) {
+    constexpr char levels[] = " .oO#";
+    return levels[waterfallShade(intensity)];
+}
+
 inline std::vector<bool> waterfallPeakColumns(const std::vector<float>& levels,
                                                float floorDb) {
     std::vector<bool> peaks(levels.size(), false);

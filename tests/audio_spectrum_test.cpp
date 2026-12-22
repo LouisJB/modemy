@@ -239,6 +239,17 @@ bool testWaterfallLevels() {
         std::cerr << "Waterfall does not map levels to increasing intensity\n";
         return false;
     }
+    if (rtty::tui::waterfallShadeGlyph(floor.intensity) != L' '
+            || rtty::tui::waterfallShadeGlyph(weak.intensity) != L'\u2591'
+            || rtty::tui::waterfallShadeGlyph(medium.intensity) != L'\u2592'
+            || rtty::tui::waterfallShadeGlyph(strong.intensity) != L'\u2593'
+            || rtty::tui::waterfallShadeGlyph(peak.intensity) != L'\u2588'
+            || rtty::tui::waterfallAsciiShade(floor.intensity) != ' '
+            || rtty::tui::waterfallAsciiShade(medium.intensity) != 'o'
+            || rtty::tui::waterfallAsciiShade(100) != '#') {
+        std::cerr << "Waterfall shade levels do not match intensity\n";
+        return false;
+    }
     return true;
 }
 }
