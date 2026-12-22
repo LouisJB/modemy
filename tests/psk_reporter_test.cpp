@@ -153,7 +153,8 @@ bool testLoopback() {
                     && setEnd - offset < 4 && nextCorrect && fields
                     && nextEnd - nextOffset < 4 && reporter.error().empty();
                 reporter.submit({"K2XYZ", "", "FT8", 1200, 1700000030});
-                correct = correct && reporter.stop() == 1;
+                correct = correct && reporter.active() && reporter.stop() == 1
+                    && !reporter.active();
             }
         }
     }

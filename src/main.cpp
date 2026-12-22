@@ -529,9 +529,9 @@ std::vector<std::size_t> wrappedLineEnds(const std::string& text, int width) {
 }
 
 std::size_t textPageRows(int rows, int columns) {
-    int textHeader = 8;
-    if (rows >= 22 && columns >= 40) {
-        textHeader += std::min(12, rows - 19) + 2;
+    int textHeader = 9;
+    if (rows >= 23 && columns >= 40) {
+        textHeader += std::min(12, rows - 20) + 2;
     }
     return static_cast<std::size_t>(
         std::max(1, rows - 4 - (textHeader + 2)));
@@ -626,7 +626,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             const rtty::modems::psk::AfcStatus& pskAfc,
             const rtty::Squelch& squelch, const WaterfallPalette& palette,
             bool waterfallGuides, float waterfallFloorDb, bool showPeaks,
-            const std::string& callSign, bool recording,
+            const std::string& callSign, std::uint64_t dialHz, bool recording,
             const rtty::PskReporter* reporter) {
     const UiSnapshot current = snapshot(state);
     erase();
@@ -638,9 +638,18 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     };
     const attr_t titleStyle = style(kPairTitle, A_BOLD);
     attron(titleStyle);
-    const std::string title = std::string(modem.receiveTitle)
-        + (reporter != nullptr ? " [PSKR ON]" : "");
-    mvaddnstr(0, 2, title.c_str(), columns - 4);
+    std::string title(modem.receiveTitle);
+    const auto titleWidth = static_cast<std::size_t>(std::max(0, columns - 4));
+    if (reporter != nullptr) {
+        const std::string indicator = reporter->active() ? " [PSKR ON]" : " [PSKR OFF]";
+        if (indicator.size() <= titleWidth) {
+            title.resize(std::min(title.size(), titleWidth - indicator.size()));
+            title += indicator;
+        } else {
+            title = indicator.substr(0, titleWidth);
+        }
+    }
+    mvaddnstr(0, 2, title.c_str(), static_cast<int>(titleWidth));
     attroff(titleStyle);
     const std::time_t now = std::time(nullptr);
     std::tm utc{};
@@ -649,7 +658,9 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     std::strftime(clockText, sizeof(clockText), "%Y-%m-%d %H:%M:%S", &utc);
     const std::string clockLabel = std::string(clockText)
         + (callSign.empty() ? "" : " - " + callSign);
-    const int clockColumn = (columns - static_cast<int>(clockLabel.size())) / 2;
+    const int clockColumn = std::max(
+        (columns - static_cast<int>(clockLabel.size())) / 2,
+        4 + static_cast<int>(title.size()));
     if (clockColumn >= 2 && clockColumn + static_cast<int>(clockLabel.size()) < columns - 2) {
         attron(style(kPairInfo, A_BOLD));
         mvaddnstr(0, clockColumn, clockLabel.c_str(), static_cast<int>(clockLabel.size()));
@@ -710,7 +721,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "INPUT");
-    mvaddstr(3, 2, "MODE");
+    mvaddstr(3, 2, "VFO CFG");
+    mvaddstr(4, 2, "MODE");
     const bool bandwidthMode = modem.family == rtty::ModemFamily::Psk
         || modem.family == rtty::ModemFamily::DominoEx
         || modem.family == rtty::ModemFamily::Thor
@@ -718,9 +730,9 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         || modem.family == rtty::ModemFamily::Contestia
         || modem.family == rtty::ModemFamily::Mt63
         || isSlotMonitor(modem.family);
-    mvaddstr(4, 2, bandwidthMode ? "RANGE" : "TONES");
-    mvaddstr(5, 2, "SIGNAL");
-    mvaddstr(6, 2, "DETECTOR");
+    mvaddstr(5, 2, bandwidthMode ? "RANGE" : "TONES");
+    mvaddstr(6, 2, "SIGNAL");
+    mvaddstr(7, 2, "DETECTOR");
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairActive, A_BOLD));
     const auto wavPath = capture.wavPath();
@@ -728,28 +740,33 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         ? deviceLabel(selectedDevice) : "WAV: " + wavPath;
     mvaddnstr(2, 11, inputLabel.c_str(),
               std::max(0, columns - 13));
+    if (dialHz == 0) {
+        mvaddstr(3, 11, "N/A");
+    } else {
+        mvprintw(3, 11, "%.6f MHz", static_cast<double>(dialHz) / 1000000.0);
+    }
     attroff(style(kPairActive, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
-    mvaddstr(3, 11, "Baud");
-    mvaddstr(3, 23, "Center");
+    mvaddstr(4, 11, "Baud");
+    mvaddstr(4, 23, "Center");
     const bool rttyMode = modem.family == rtty::ModemFamily::Rtty;
-    mvaddnstr(3, 36, modem.rangeLabel.data(), 8);
-    mvaddstr(3, 48, "Rev");
+    mvaddnstr(4, 36, modem.rangeLabel.data(), 8);
+    mvaddstr(4, 48, "Rev");
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairActive, A_BOLD));
-    mvprintw(3, 16, "%.2f", baudRate);
-    mvprintw(3, 30, "%.0f", activeCenter);
-    mvprintw(3, 42, bandwidthMode
+    mvprintw(4, 16, "%.2f", baudRate);
+    mvprintw(4, 30, "%.0f", activeCenter);
+    mvprintw(4, 42, bandwidthMode
         ? "%.1f" : "%.0f", rangeValue);
-    mvprintw(3, 52, "%s",
+    mvprintw(4, 52, "%s",
              rttyMode ? (reversePolarity ? "On" : "Off") : "N/A");
     const double halfSpan = rtty::modemHalfSpan(modem, rangeValue);
     if (modem.family == rtty::ModemFamily::Ft8) {
-        mvaddstr(4, 11, "200 - 3000 Hz");
+        mvaddstr(5, 11, "200 - 3000 Hz");
     } else if (modem.family == rtty::ModemFamily::Wspr) {
-        mvaddstr(4, 11, "1250 - 1750 Hz");
+        mvaddstr(5, 11, "1250 - 1750 Hz");
     } else {
-        mvprintw(4, 11, "%.1f - %.1f Hz",
+        mvprintw(5, 11, "%.1f - %.1f Hz",
                  activeCenter - halfSpan, activeCenter + halfSpan);
     }
     attroff(style(kPairActive, A_BOLD));
@@ -777,13 +794,13 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             || modem.family == rtty::ModemFamily::Contestia) {
         signalText = "WAITING FOR BLOCK";
     }
-    mvprintw(5, 11, "%s", signalText);
+    mvprintw(6, 11, "%s", signalText);
     attroff(style(signalPair, A_BOLD));
     if (rttyMode) {
-        mvprintw(5, 23, "Mark/space power %.6f / %.6f",
+        mvprintw(6, 23, "Mark/space power %.6f / %.6f",
                  current.signal.markPower, current.signal.spacePower);
     } else {
-        mvaddnstr(5, 23, modem.signalDescription.data(),
+        mvaddnstr(6, 23, modem.signalDescription.data(),
                   std::max(0, columns - 25));
     }
     const short tonePair =
@@ -793,7 +810,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             ? kPairInfo : kPairWarning);
     attron(style(tonePair, A_BOLD));
     const bool pskMode = modem.family == rtty::ModemFamily::Psk;
-    mvprintw(6, 11, "%s",
+    mvprintw(7, 11, "%s",
              rttyMode ? tone : pskMode ? "PSK" : modem.detectorDescription.data());
     attroff(style(tonePair, A_BOLD));
     if (rttyMode || pskMode) {
@@ -807,7 +824,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         const double correction = rttyMode
             ? current.signal.afcCorrectionHz : pskAfc.correctionHz;
         attron(style(tracking ? kPairActive : kPairInfo, A_BOLD));
-        mvprintw(6, 23, "AFC %-5s", !afcEnabled ? "OFF"
+        mvprintw(7, 23, "AFC %-5s", !afcEnabled ? "OFF"
                  : audioActive && limited ? "LIMIT"
                  : tracking ? "TRACK" : "WAIT");
         attroff(style(tracking ? kPairActive : kPairInfo, A_BOLD));
@@ -818,13 +835,13 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
                 static_cast<int>(std::lround(
                     (offset + 40.0) / 8.0)), 0, 10));
             scale[position] = '^';
-            mvprintw(6, 33, "[%s] %+5.1fHz", scale.c_str(),
+            mvprintw(7, 33, "[%s] %+5.1fHz", scale.c_str(),
                      offset);
         } else {
-            mvaddstr(6, 33, "[ no estimate ]");
+            mvaddstr(7, 33, "[ no estimate ]");
         }
         if (afcEnabled && audioActive) {
-            mvprintw(6, 57, "corr %+5.1fHz", correction);
+            mvprintw(7, 57, "corr %+5.1fHz", correction);
         }
     }
 
@@ -851,12 +868,12 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     const short sqlPair = sqlOpen ? kPairActive
         : sqlMuted ? kPairError : kPairInfo;
     attron(style(sqlPair, A_BOLD));
-    mvaddnstr(7, 2, sqlLabel.str().c_str(), std::max(0, columns - 4));
+    mvaddnstr(8, 2, sqlLabel.str().c_str(), std::max(0, columns - 4));
     attroff(style(sqlPair, A_BOLD));
 
-    int textHeader = 8;
-    if (rows >= 22 && columns >= 40) {
-        const int waterfallRows = std::min(12, rows - 19);
+    int textHeader = 9;
+    if (rows >= 23 && columns >= 40) {
+        const int waterfallRows = std::min(12, rows - 20);
         const int overviewRows = waterfallRows / 2;
         const int fineRows = waterfallRows - overviewRows;
         const int width = columns - 4;
@@ -1271,7 +1288,8 @@ int main(int argc, char** argv) {
                rtty::modemRangeValue(modem, options.shift),
                reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch,
                waterfallPalette, waterfallGuides, -15.0F - waterfallRangeDb,
-               showWaterfallPeaks, settings.callSign, recorder.active(), reporter.get());
+               showWaterfallPeaks, settings.callSign, settings.reporterDialHz,
+               recorder.active(), reporter.get());
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
             std::lock_guard<std::mutex> lock(shared.mutex);
@@ -1603,15 +1621,6 @@ int main(int argc, char** argv) {
                     }
                     capture.reset();
                     decoder.reset();
-                    cursesSession.close();
-                    if (reporter != nullptr) {
-                        const auto pending = reporter->stop();
-                        if (!reporter->error().empty()) std::cerr << reporter->error() << '\n';
-                        if (pending != 0) {
-                            std::cerr << "PSK Reporter: " << pending
-                                      << " unsent spot(s) discarded on exit\n";
-                        }
-                    }
                     selectedModem = selection;
                     decoder = rtty::createReceiveModem(
                         selected,
@@ -1663,6 +1672,15 @@ int main(int argc, char** argv) {
     centerFrequency = effectiveCenter();
     capture.reset();
     decoder.reset();
+    cursesSession.close();
+    if (reporter != nullptr) {
+        const auto pending = reporter->stop();
+        if (!reporter->error().empty()) std::cerr << reporter->error() << '\n';
+        if (pending != 0) {
+            std::cerr << "PSK Reporter: " << pending
+                      << " unsent spot(s) discarded on exit\n";
+        }
+    }
     if (std::any_of(devices.begin(), devices.end(), [selectedDevice](const InputDevice& device) {
             return device.index == selectedDevice;
         })) {

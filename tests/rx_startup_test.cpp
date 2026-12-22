@@ -36,10 +36,11 @@ public:
              const char* extraValue = nullptr,
              const char* extraOption2 = nullptr,
              const char* extraValue2 = nullptr,
-             const std::vector<std::string>& extraArguments = {}) {
+             const std::vector<std::string>& extraArguments = {},
+             unsigned short columns = 120, unsigned short rows = 40) {
         winsize size{};
-        size.ws_row = 40;
-        size.ws_col = 120;
+        size.ws_row = rows;
+        size.ws_col = columns;
         if (interactive) {
             pid_ = forkpty(&terminal_, nullptr, nullptr, &size);
         } else {
@@ -292,7 +293,8 @@ bool testCancel(const char* executable, const std::filesystem::path& home) {
 bool testExistingDefault(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directory(home);
     Receiver rx(executable, home, true);
-    if (!rx.waitFor("F9 Copy F10 Quit") || !rx.send("s")
+    if (!rx.waitFor("VFO CFG") || !rx.waitFor("N/A")
+            || !rx.waitFor("F9 Copy F10 Quit") || !rx.send("s")
             || !rx.waitFor("Squelch enabled") || !rx.send("]")
             || !rx.send("m") || !rx.waitFor("BAND") || !rx.send("]")
             || !rx.send("m") || !rx.waitFor("REL") || !rx.send("]]")
@@ -719,6 +721,21 @@ bool createWav(const std::filesystem::path& path) {
 bool testReporting(const char* executable, const std::filesystem::path& directory) {
     std::filesystem::create_directories(directory);
     {
+        const auto narrowHome = directory / "narrow";
+        std::filesystem::create_directory(narrowHome);
+        Receiver narrow(executable, narrowHome, true, false, true, false, "xterm",
+                        nullptr, nullptr, nullptr, nullptr, nullptr,
+                        {"--call-sign", "N1DQ", "--grid", "FN42", "--dial-hz",
+                         "14074000", "--pskreporter"}, 40, 23);
+        if (!narrow.waitFor("VFO CFG") || !narrow.waitFor("14.074000 MHz")
+                || !narrow.waitFor("PSKR ON") || !narrow.send("\033[24~")
+                || !narrow.waitFor("Select modem")) return false;
+        narrow.clearOutput();
+        if (!narrow.send("\033OA\n") || !narrow.waitFor("WSPR-2 RX")
+                || !narrow.waitFor("PSKR ON") || !narrow.waitFor("14.074000 MHz")
+                || !narrow.send("\033[21~") || !narrow.exitsWith(0)) return false;
+    }
+    {
         Receiver invalid(executable, directory, true, false, false, false,
                          "xterm", nullptr, "--pskreporter");
         if (!invalid.waitFor("PSK Reporter requires a valid receiver callsign")
@@ -729,8 +746,17 @@ bool testReporting(const char* executable, const std::filesystem::path& director
                          nullptr, nullptr, nullptr, nullptr, nullptr,
                          {"--call-sign", "N1DQ", "--grid", "FN42", "--dial-hz",
                           "14074000", "--pskreporter"});
-        if (!enabled.waitFor("PSKR ON") || !enabled.send("\033[21~")
-                || !enabled.exitsWith(0)) return false;
+        if (!enabled.waitFor("PSKR ON") || !enabled.waitFor("VFO CFG")
+                || !enabled.waitFor("14.074000 MHz")
+                || !enabled.send("\033[24~") || !enabled.waitFor("Select modem")) return false;
+        enabled.clearOutput();
+        if (!enabled.send("\033OA\n") || !enabled.waitFor("WSPR-2 RX")
+                || !enabled.waitFor("PSKR ON") || !enabled.waitFor("14.074000 MHz")
+                || !enabled.send("\033[24~") || !enabled.waitFor("Select modem")) return false;
+        enabled.clearOutput();
+        if (!enabled.send("\033OA\n") || !enabled.waitFor("FT8 RX")
+                || !enabled.waitFor("PSKR ON") || !enabled.waitFor("14.074000 MHz")
+                || !enabled.send("\033[21~") || !enabled.exitsWith(0)) return false;
     }
     {
         std::ifstream input(directory / ".modemy" / "rx.conf");
@@ -743,6 +769,7 @@ bool testReporting(const char* executable, const std::filesystem::path& director
     Receiver disabled(executable, directory, true, false, true, false,
                       "xterm", nullptr, "--no-pskreporter");
     if (!disabled.waitFor("listening")
+            || !disabled.waitFor("14.074000 MHz")
             || !disabled.noTextFor("PSKR ON", std::chrono::milliseconds(300))
             || !disabled.send("\033[21~") || !disabled.exitsWith(0)) return false;
     std::ifstream input(directory / ".modemy" / "rx.conf");

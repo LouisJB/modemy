@@ -233,6 +233,11 @@ std::string PskReporter::error() const {
     return error_;
 }
 
+bool PskReporter::active() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return !stopping_;
+}
+
 void PskReporter::run() {
     int fd = -1;
     std::uint32_t sequence = 0;

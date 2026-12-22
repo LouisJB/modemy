@@ -175,8 +175,10 @@ RX title when enabled. The receiver reports only FT8 and WSPR-2 decodes, not
 other modes; it omits SNR rather than estimating one. FT8 free-text,
 nonstandard message types, and unresolved callsigns are not reported.
 
-The dial frequency must match the radio's actual USB dial setting; it is not
-read from the radio. Stop RX and restart with an updated `--dial-hz` whenever
+The `VFO CFG` row shows the configured dial frequency in every RX mode, or
+`N/A` when none is set, even when reporting is disabled. This is not a live
+radio readout: the dial frequency must match the radio's actual USB setting.
+Stop RX and restart with an updated `--dial-hz` whenever
 you change bands or dial frequency, or spots will be wrong. For WSPR-2 on
 20 m, for example, use `--dial-hz 14095600`.
 

@@ -46,6 +46,7 @@ public:
 
     void submit(const DecodedSpot& spot);
     std::size_t stop();
+    bool active() const;
     std::string error() const;
 
 private:
