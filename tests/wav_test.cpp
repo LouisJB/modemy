@@ -124,6 +124,49 @@ bool recorderAndTransmit(const std::filesystem::path& path) {
     return success;
 }
 
+bool clipHold(const std::filesystem::path& path) {
+    constexpr int rate = 48000;
+    std::vector<float> audio(6 * rate, 0.0F);
+    std::fill(audio.begin(), audio.begin() + rate / 10, 0.8F);
+    std::fill(audio.begin() + 3 * rate / 10, audio.begin() + 35 * rate / 100, 1.0F);
+    std::fill(audio.begin() + 3 * rate / 2, audio.begin() + 155 * rate / 100, -1.0F);
+    SF_INFO info{};
+    info.samplerate = rate;
+    info.channels = 1;
+    info.format = SF_FORMAT_WAV | SF_FORMAT_FLOAT;
+    SNDFILE* file = sf_open(path.c_str(), SFM_WRITE, &info);
+    if (file == nullptr) return false;
+    const auto written = sf_writef_float(file, audio.data(), audio.size());
+    if (sf_close(file) != 0 || written != static_cast<sf_count_t>(audio.size())) return false;
+
+    CountReceiver receiver;
+    rtty::Squelch squelch;
+    rtty::AudioCapture capture(receiver, rate, squelch);
+    std::string error;
+    if (!capture.startWav(path.string(), error)) return false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const auto waitForSamples = [&](std::size_t count) {
+        while (receiver.samples.load() < count && capture.requested()
+                && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return receiver.samples.load() >= count && capture.requested();
+    };
+    const bool success =
+        waitForSamples(15 * rate / 100) && !capture.clipped()
+        && waitForSamples(45 * rate / 100) && capture.clipped()
+        && waitForSamples(165 * rate / 100) && capture.clipped()
+        && waitForSamples(36 * rate / 10) && capture.clipped()
+        && waitForSamples(49 * rate / 10) && !capture.clipped();
+    capture.stop();
+    if (!success || !capture.error().empty()) {
+        std::cerr << "Clip hold did not trigger, extend, or clear during capture: "
+                  << capture.error() << '\n';
+        return false;
+    }
+    return true;
+}
+
 bool decodesRtty(const std::filesystem::path& path) {
     rtty::modems::rtty::RttyTransmitModem transmitter(48000, 45.45, 2210, 170);
     std::string error;
@@ -164,12 +207,14 @@ int main() {
     const auto recorded = std::filesystem::path(directory) / "rx.wav";
     const auto tx = std::filesystem::path(directory) / "tx.wav";
     const auto rtty = std::filesystem::path(directory) / "rtty.wav";
+    const auto clip = std::filesystem::path(directory) / "clip.wav";
     const bool success = readerAndCapture(source, recorded) && recorderAndTransmit(tx)
-        && decodesRtty(rtty);
+        && decodesRtty(rtty) && clipHold(clip);
     std::filesystem::remove(source);
     std::filesystem::remove(recorded);
     std::filesystem::remove(tx);
     std::filesystem::remove(rtty);
+    std::filesystem::remove(clip);
     std::filesystem::remove(directory);
     if (!success) {
         std::cerr << "WAV recording, resampling, receive, or transmit test failed\n";

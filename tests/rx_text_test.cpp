@@ -12,9 +12,13 @@ int main() {
     const Case cases[] = {
         {"[12:34:56 UTC FT8]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2]", RxMarker::Ft8},
+        {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz]", RxMarker::Ft8},
+        {"[12:34:56 UTC WSPR-2 VFO CFG 14.095600 MHz]", RxMarker::Ft8},
         {"[1234 Hz]", RxMarker::Ft8},
         {"[RSID found: MFSK16 @ 2215.4 Hz]", RxMarker::Rsid},
         {"[12:34:56 UTC FT9]", RxMarker::None},
+        {"[12:34:56 UTC FT8 VFO CFG 14.074 MHz]", RxMarker::None},
+        {"[12:34:56 UTC WSPR-2 VFO CFG 14.x95600 MHz]", RxMarker::None},
         {"[1234 kHz]", RxMarker::None},
         {"[RSID found: MFSK16\n @ 2215.4 Hz]", RxMarker::None},
         {"[other text]", RxMarker::None}
@@ -24,6 +28,35 @@ int main() {
             std::cerr << "Incorrect marker classification: " << test.text << '\n';
             return 1;
         }
+    }
+
+    std::string slotText = "[12:34:56 UTC FT8]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(slotText, 0);
+    if (slotText != "[12:34:56 UTC FT8]") {
+        std::cerr << "Unconfigured VFO changed the slot header\n";
+        return 1;
+    }
+    rtty::tui::appendConfiguredVfoToSlotHeader(slotText, 14074000);
+    rtty::tui::appendConfiguredVfoToSlotHeader(slotText, 14074000);
+    slotText += "\n[1000 Hz] CQ W1ABC FN42\n[12:36:00 UTC WSPR-2]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(slotText, 14095600);
+    if (slotText != "[12:34:56 UTC FT8 VFO CFG 14.074000 MHz]"
+                    "\n[1000 Hz] CQ W1ABC FN42"
+                    "\n[12:36:00 UTC WSPR-2 VFO CFG 14.095600 MHz]") {
+        std::cerr << "Configured VFO was not added to both slot headers\n";
+        return 1;
+    }
+    std::string otherText = "[1000 Hz]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(otherText, 14074000);
+    if (otherText != "[1000 Hz]") {
+        std::cerr << "Audio-frequency marker was changed\n";
+        return 1;
+    }
+    std::string fractional = "[00:00:00 UTC FT8]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(fractional, 1836601);
+    if (fractional != "[00:00:00 UTC FT8 VFO CFG 1.836601 MHz]") {
+        std::cerr << "Configured VFO lost frequency precision\n";
+        return 1;
     }
 
     const std::string text = "A[1234 Hz]B\n[RSID found: MFSK16 @ 2215.4 Hz]C";
@@ -53,6 +86,12 @@ int main() {
     const auto partial = rtty::tui::wrappedRxLines(text, 5, false, 20);
     if (partial[0].size() != 5 || partial[0].back().marker != RxMarker::Ft8) {
         std::cerr << "Scrollback lost the style of a partially visible marker\n";
+        return 1;
+    }
+    const auto slotLines = rtty::tui::wrappedRxLines(slotText, slotText.size(), false, 12);
+    if (slotLines.empty() || slotLines.front().front().marker != RxMarker::Ft8
+            || slotLines[3].front().marker != RxMarker::Ft8) {
+        std::cerr << "Configured slot header lost its marker while wrapping\n";
         return 1;
     }
     return 0;

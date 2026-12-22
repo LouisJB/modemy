@@ -81,11 +81,14 @@ constexpr short kPairControls = 7;
 constexpr short kFirstWaterfallPair = 8;
 constexpr short kFirstWaterfallGlyphPair =
     kFirstWaterfallPair + rtty::tui::kWaterfallPalette256.size();
+constexpr short kPairSlotMarker =
+    kFirstWaterfallGlyphPair + rtty::tui::kWaterfallPalette256.size();
 
 struct WaterfallPalette {
     bool filled = false;
     bool glyphColors = false;
     short bluePair = kPairInfo;
+    short slotMarkerPair = kPairWarning;
 };
 
 struct Options {
@@ -138,8 +141,8 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
                            SharedState& shared,
                            const rtty::ModemDescriptor& descriptor,
                            bool afcEnabled, rtty::Squelch& squelch,
-                           rtty::PskReporter* reporter) {
-    modem.setTextCallback([&shared, &squelch, &descriptor](char character) {
+                           rtty::PskReporter* reporter, std::uint64_t dialHz) {
+    modem.setTextCallback([&shared, &squelch, &descriptor, dialHz](char character) {
         if (!isSlotMonitor(descriptor.family)
                 && !squelch.allowsText()) {
             return;
@@ -158,6 +161,9 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
             return;
         }
         shared.decodedText.push_back(character);
+        if (character == ']' && isSlotMonitor(descriptor.family)) {
+            rtty::tui::appendConfiguredVfoToSlotHeader(shared.decodedText, dialHz);
+        }
         if (shared.decodedText.size() > kMaximumTextLength) {
             const std::size_t removed =
                 shared.decodedText.size() - kMaximumTextLength;
@@ -208,6 +214,11 @@ WaterfallPalette initializeWaterfallPalette(bool colorsEnabled) {
     WaterfallPalette palette;
     if (!colorsEnabled) {
         return palette;
+    }
+    if (COLOR_PAIRS > kPairSlotMarker
+            && (init_pair(kPairSlotMarker, COLOR_MAGENTA, -1) == OK
+                || init_pair(kPairSlotMarker, COLOR_MAGENTA, COLOR_BLACK) == OK)) {
+        palette.slotMarkerPair = kPairSlotMarker;
     }
     if (COLORS >= 256
             && COLOR_PAIRS >= kFirstWaterfallPair
@@ -1020,7 +1031,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         }
         for (std::size_t column = 0; column < lines[i].size();) {
             const auto marker = lines[i][column].marker;
-            const short pair = marker == rtty::tui::RxMarker::Ft8 ? kPairInfo
+            const short pair = marker == rtty::tui::RxMarker::Ft8 ? palette.slotMarkerPair
                 : marker == rtty::tui::RxMarker::Rsid ? kPairWarning : kPairRx;
             const std::size_t start = column;
             std::string text;
@@ -1212,7 +1223,8 @@ int main(int argc, char** argv) {
     auto decoder = rtty::createReceiveModem(
         initialModem, {kSampleRate, rttyBaudRate, options.centerFrequency,
                     options.shift, reversePolarity});
-    configureReceiveModem(*decoder, shared, initialModem, afcEnabled, squelch, reporter.get());
+    configureReceiveModem(*decoder, shared, initialModem, afcEnabled, squelch,
+                          reporter.get(), settings.reporterDialHz);
     rtty::WavRecorder recorder;
     if (!options.recordPath.empty()) {
         std::string wavError;
@@ -1705,7 +1717,7 @@ int main(int argc, char** argv) {
                         {kSampleRate, rttyBaudRate, centerFrequency,
                          options.shift, reversePolarity});
                     configureReceiveModem(*decoder, shared, selected, afcEnabled, squelch,
-                                          reporter.get());
+                                          reporter.get(), settings.reporterDialHz);
                     capture = std::make_unique<rtty::AudioCapture>(
                         *decoder, kSampleRate, squelch);
                     capture->setRecorder(&recorder);

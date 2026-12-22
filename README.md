@@ -32,7 +32,10 @@ See the mode notes below for implementation and interoperability limitations.
 FT8 monitoring decodes each 15-second receive slot after it ends. It does not
 transmit, tune to individual signals, or control a radio. The bundled MIT
 licensed decoder supports common standard and free-text messages; callsigns
-that require prior hash lookup may appear as `<...>`.
+that require prior hash lookup may appear as `<...>`. FT8 and WSPR slot
+headers include the configured dial frequency when available, labeled
+`VFO CFG`; this is not a live radio readout. Their bracketed markers appear
+in magenta on supported color terminals.
 
 WSPR-2 Monitor scans for signals whose lowest tone is between 1250 and
 1750 Hz and shows decoded messages after each even-minute UTC slot ends.
@@ -202,7 +205,9 @@ The interface remains readable in monochrome terminals.
 Tuning values are highlighted in green; TX output level changes to amber near
 full scale and red at 100%.
 The 10-segment RMS meter spans -40 to 0 dBFS; upper segments turn amber near
-full scale, and a red `CLIP` indicator latches until capture is restarted.
+full scale. A red `CLIP` indicator appears when an input sample reaches 99.9%
+of full scale and clears three seconds after the last such sample. This flags
+near-full-scale peaks, not necessarily confirmed distortion.
 
 - `F1`: Toggle AFC for RTTY, RTTY WX, BPSK31, and BPSK63
 - `F2`: Start or stop audio capture

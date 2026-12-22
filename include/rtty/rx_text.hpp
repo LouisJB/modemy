@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -25,18 +27,55 @@ inline RxMarker rxMarker(std::string_view text) {
         return RxMarker::Rsid;
     }
     const auto digit = [](char ch) { return ch >= '0' && ch <= '9'; };
-    if (((text.size() == 18 && text.substr(9) == " UTC FT8]")
-            || (text.size() == 21 && text.substr(9) == " UTC WSPR-2]"))
-            && digit(text[1]) && digit(text[2]) && text[3] == ':'
+    if (text.size() >= 18 && digit(text[1]) && digit(text[2]) && text[3] == ':'
             && digit(text[4]) && digit(text[5]) && text[6] == ':'
             && digit(text[7]) && digit(text[8])) {
-        return RxMarker::Ft8;
+        const auto suffix = text.substr(9);
+        std::size_t modeLength = 0;
+        if (suffix.substr(0, 8) == " UTC FT8") {
+            modeLength = 8;
+        } else if (suffix.substr(0, 11) == " UTC WSPR-2") {
+            modeLength = 11;
+        }
+        if (modeLength != 0) {
+            const auto rest = suffix.substr(modeLength);
+            if (rest == "]") return RxMarker::Ft8;
+            constexpr std::string_view prefix = " VFO CFG ";
+            constexpr std::string_view ending = " MHz]";
+            if (rest.substr(0, prefix.size()) == prefix
+                    && rest.size() > prefix.size() + 1 + 6 + ending.size()
+                    && rest.substr(rest.size() - ending.size()) == ending) {
+                const auto frequency = rest.substr(
+                    prefix.size(), rest.size() - prefix.size() - ending.size());
+                const auto decimal = frequency.find('.');
+                if (decimal != std::string_view::npos && decimal > 0
+                        && frequency.size() - decimal - 1 == 6
+                        && std::all_of(frequency.begin(), frequency.begin() + decimal, digit)
+                        && std::all_of(frequency.begin() + decimal + 1, frequency.end(), digit)) {
+                    return RxMarker::Ft8;
+                }
+            }
+        }
     }
     if (text.size() > 5 && text.substr(text.size() - 4) == " Hz]"
             && std::all_of(text.begin() + 1, text.end() - 4, digit)) {
         return RxMarker::Ft8;
     }
     return RxMarker::None;
+}
+
+inline void appendConfiguredVfoToSlotHeader(std::string& text, std::uint64_t dialHz) {
+    if (dialHz == 0 || text.empty() || text.back() != ']') return;
+    const auto start = text.rfind('[');
+    if (start == std::string::npos || (start != 0 && text[start - 1] != '\n')) return;
+    const std::string_view header(text.data() + start, text.size() - start);
+    if (header.size() < 10 || (header.substr(9) != " UTC FT8]"
+            && header.substr(9) != " UTC WSPR-2]")
+            || rxMarker(header) != RxMarker::Ft8) return;
+    const auto fractional = std::to_string(dialHz % 1000000);
+    const std::string label = " VFO CFG " + std::to_string(dialHz / 1000000)
+        + "." + std::string(6 - fractional.size(), '0') + fractional + " MHz";
+    text.insert(text.size() - 1, label);
 }
 
 inline std::vector<std::vector<RxTextCell>> wrappedRxLines(

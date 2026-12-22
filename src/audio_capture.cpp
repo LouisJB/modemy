@@ -14,6 +14,10 @@
 
 namespace rtty {
 
+namespace {
+constexpr auto kClipHold = std::chrono::seconds(3);
+}
+
 AudioCapture::AudioCapture(ReceiveModem& modem, double sampleRate, Squelch& squelch)
     : modem_(modem), sampleRate_(sampleRate), squelch_(squelch), spectrum_(sampleRate) {}
 
@@ -38,7 +42,7 @@ void AudioCapture::prepareStart() {
     if (thread_.joinable()) thread_.join();
     setError("");
     rmsAmplitude_.store(0.0);
-    clipped_.store(false);
+    clipUntil_.store(std::chrono::steady_clock::time_point::min().time_since_epoch().count());
     squelch_.reset();
     spectrum_.reset();
 }
@@ -84,7 +88,7 @@ double AudioCapture::rmsAmplitude() const {
 }
 
 bool AudioCapture::clipped() const {
-    return clipped_.load();
+    return std::chrono::steady_clock::now().time_since_epoch().count() < clipUntil_.load();
 }
 
 AudioSpectrum::History AudioCapture::spectrum() const {
@@ -209,7 +213,10 @@ void AudioCapture::processSamples(const float* samples, std::size_t count,
     const double rms = std::sqrt(sumSquares / count);
     rmsAmplitude_.store(rms);
     squelch_.process(rms, count, sampleRate_);
-    if (peak >= 0.999) clipped_.store(true);
+    if (peak >= 0.999) {
+        clipUntil_.store((std::chrono::steady_clock::now() + kClipHold)
+                             .time_since_epoch().count());
+    }
     if (squelch_.status().mode == SquelchMode::Wideband) {
         spectrum_.process(samples, count);
     } else {

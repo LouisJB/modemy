@@ -6,6 +6,7 @@
 #include "rtty/rsid.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -60,7 +61,8 @@ private:
     std::atomic<bool> requested_{false};
     std::atomic<bool> active_{false};
     std::atomic<double> rmsAmplitude_{0.0};
-    std::atomic<bool> clipped_{false};
+    std::atomic<std::chrono::steady_clock::duration::rep> clipUntil_{
+        std::chrono::steady_clock::time_point::min().time_since_epoch().count()};
     std::thread thread_;
     WavRecorder* recorder_ = nullptr;
     mutable std::mutex errorMutex_;
