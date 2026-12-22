@@ -1,0 +1,11 @@
+modemy-common 1
+
+# Uncomment and edit any shared settings. RX/TX-specific settings take priority.
+# call_sign="K1ABC"
+# reporter_locator="FN42"
+# reporter_dial_hz=14074000
+# modem="RTTY"
+# baud_rate=45.45
+# center_frequency=2210
+# shift=170
+# reverse_polarity=0

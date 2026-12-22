@@ -4,10 +4,23 @@
 
 #include <filesystem>
 #include <cstdint>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace rtty {
+
+struct CommonSettings {
+    std::optional<std::string> callSign;
+    std::optional<std::string> reporterLocator;
+    std::optional<std::uint64_t> reporterDialHz;
+    std::optional<std::string> modem;
+    std::optional<double> baudRate;
+    std::optional<double> centerFrequency;
+    std::optional<double> shift;
+    std::optional<bool> reversePolarity;
+};
 
 struct AppSettings {
     int deviceIndex = -1;
@@ -31,6 +44,9 @@ struct AppSettings {
     bool pskReporterEnabled = false;
     double outputLevelPercent = 35.0;
     std::string pttPort;
+    bool layered = false;
+    CommonSettings common;
+    std::set<std::string> overrides;
 };
 
 struct SettingsDevice {
@@ -41,6 +57,9 @@ struct SettingsDevice {
 bool settingsDirectory(std::filesystem::path& directory, std::string& error);
 bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
                   bool& found, std::string& error);
+bool loadLayeredSettings(const std::filesystem::path& commonPath,
+                         const std::filesystem::path& specificPath,
+                         AppSettings& settings, bool& found, std::string& error);
 bool saveSettings(const std::filesystem::path& path, const AppSettings& settings,
                   std::string& error);
 bool resolveSavedDevice(const AppSettings& settings,

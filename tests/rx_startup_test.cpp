@@ -778,6 +778,61 @@ bool testReporting(const char* executable, const std::filesystem::path& director
     return contents.find("psk_reporter_enabled=0") != std::string::npos;
 }
 
+bool testCommonConfig(const char* rxExecutable, const char* txExecutable,
+                      const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    const auto writeCommon = [&](const char* call, const char* modem, int baud, int dial) {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"" << call << "\"\n"
+               << "reporter_locator=\"FN42\"\nreporter_dial_hz=" << dial
+               << "\nmodem=\"" << modem << "\"\nbaud_rate=" << baud
+               << "\ncenter_frequency=1800\nshift=170\nreverse_polarity=0\n";
+        return static_cast<bool>(common);
+    };
+    if (!writeCommon("N1DQ", "RTTY WX", 50, 14074000)) return false;
+    {
+        Receiver rx(rxExecutable, home, true, false, true, false,
+                    "xterm", nullptr, "--baud", "50");
+        if (!rx.waitFor("RTTY WX RX") || !rx.waitFor("N1DQ")
+                || !rx.waitFor("14.074000 MHz")
+                || !rx.send("\033[21~") || !rx.exitsWith(0)) return false;
+    }
+    {
+        Receiver tx(txExecutable, home, true);
+        if (!tx.waitFor("RTTY WX TX") || !tx.waitFor("N1DQ")
+                || !tx.send("\033[21~") || !tx.exitsWith(0)) return false;
+    }
+    const auto rxPath = home / ".modemy" / "rx.conf";
+    const auto txPath = home / ".modemy" / "tx.conf";
+    const std::string rxSaved = readFile(rxPath);
+    const std::string txSaved = readFile(txPath);
+    if (rxSaved.find("baud_rate=50\n") == std::string::npos
+            || rxSaved.find("call_sign=") != std::string::npos
+            || rxSaved.find("modem=") != std::string::npos
+            || txSaved.find("call_sign=") != std::string::npos
+            || txSaved.find("baud_rate=") != std::string::npos
+            || txSaved.find("modem=") != std::string::npos) return false;
+    if (!writeCommon("K1ABC", "RTTY", 75, 7100000)) return false;
+    {
+        Receiver rx(rxExecutable, home, true);
+        if (!rx.waitFor("RTTY RX") || !rx.waitFor("K1ABC")
+                || !rx.waitFor("7.100000 MHz")
+                || !rx.send("\033[21~") || !rx.exitsWith(0)) return false;
+    }
+    {
+        Receiver tx(txExecutable, home, true);
+        if (!tx.waitFor("RTTY TX") || !tx.waitFor("K1ABC")
+                || !tx.send("\033[21~") || !tx.exitsWith(0)) return false;
+    }
+    if (readFile(rxPath).find("baud_rate=50\n") == std::string::npos
+            || readFile(txPath).find("baud_rate=") != std::string::npos
+            || !writeCommon("K1ABC", "WSPR-2 Monitor", 75, 7100000)) return false;
+    Receiver receiveOnly(txExecutable, home, true);
+    return receiveOnly.waitFor("WSPR-2 Monitor is RX-only; TX uses RTTY")
+        && receiveOnly.send("\033[21~") && receiveOnly.exitsWith(0)
+        && readFile(txPath).find("modem=\"RTTY\"\n") != std::string::npos;
+}
+
 bool testWavUi(const char* executable, const std::filesystem::path& directory, bool tx) {
     std::filesystem::create_directories(directory);
     const auto source = directory / "source.wav";
@@ -876,13 +931,14 @@ bool testWavUi(const char* executable, const std::filesystem::path& directory, b
 }  // namespace
 
 int main(int argc, char** argv) {
+    const bool testCommon = argc == 4 && std::string(argv[1]) == "--common-config";
     const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
     const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
     if (argc != 2 && !testTx && !testDisplay && !testTxWav && !testRxWav
-            && !testRxReporting) {
+            && !testRxReporting && !testCommon) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
         return 1;
     }
@@ -893,7 +949,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     const std::filesystem::path directory(pattern);
-    const bool success = testTx ? testTxTuning(argv[2], directory / "tx")
+    const bool success = testCommon ? testCommonConfig(argv[2], argv[3], directory / "common")
+        : testTx ? testTxTuning(argv[2], directory / "tx")
         : testRxReporting ? testReporting(argv[2], directory / "reporting")
         : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)
         : testDisplay ? testRxDisplay(argv[2], directory / "display")

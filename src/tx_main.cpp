@@ -153,7 +153,7 @@ void printUsage(const char* executable) {
         << "  --help               Show this help\n";
 }
 
-bool parseOptions(int argc, char** argv, Options& options) {
+bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& settings) {
     try {
         for (int i = 1; i < argc; ++i) {
             const std::string argument = argv[i];
@@ -166,17 +166,22 @@ bool parseOptions(int argc, char** argv, Options& options) {
                 options.listDevices = true;
             } else if (argument == "--reverse") {
                 options.reversePolarity = true;
+                settings.overrides.insert("reverse_polarity");
             } else if (argument == "--normal") {
                 options.reversePolarity = false;
+                settings.overrides.insert("reverse_polarity");
             } else if (argument == "--device" && i + 1 < argc) {
                 options.deviceIndex = std::stoi(argv[++i]);
                 options.deviceSpecified = true;
             } else if (argument == "--baud" && i + 1 < argc) {
                 options.baudRate = std::stod(argv[++i]);
+                settings.overrides.insert("baud_rate");
             } else if (argument == "--center" && i + 1 < argc) {
                 options.centerFrequency = std::stod(argv[++i]);
+                settings.overrides.insert("center_frequency");
             } else if (argument == "--shift" && i + 1 < argc) {
                 options.shift = std::stod(argv[++i]);
+                settings.overrides.insert("shift");
             } else if (argument == "--output-level" && i + 1 < argc) {
                 options.outputLevelPercent = std::stod(argv[++i]);
             } else if (argument == "--tot-minutes" && i + 1 < argc) {
@@ -582,21 +587,19 @@ int main(int argc, char** argv) {
         });
     if (!informational) {
         if (!rtty::settingsDirectory(directory, settingsError)
-                || !rtty::loadSettings(directory / "tx.conf", settings,
-                                       settingsFound, settingsError)) {
+                || !rtty::loadLayeredSettings(directory / "common.conf", directory / "tx.conf",
+                                              settings, settingsFound, settingsError)) {
             std::cerr << settingsError << '\n';
             return 1;
         }
-        if (settingsFound) {
-            options.deviceIndex = settings.deviceIndex;
-            options.baudRate = settings.baudRate;
-            options.centerFrequency = settings.centerFrequency;
-            options.shift = settings.shift;
-            options.reversePolarity = settings.reversePolarity;
-            options.outputLevelPercent = settings.outputLevelPercent;
-        }
+        options.deviceIndex = settings.deviceIndex;
+        options.baudRate = settings.baudRate;
+        options.centerFrequency = settings.centerFrequency;
+        options.shift = settings.shift;
+        options.reversePolarity = settings.reversePolarity;
+        options.outputLevelPercent = settings.outputLevelPercent;
     }
-    if (!parseOptions(argc, argv, options)) {
+    if (!parseOptions(argc, argv, options, settings)) {
         return 2;
     }
     if (options.help) {
@@ -685,7 +688,7 @@ int main(int argc, char** argv) {
                   : "Type a message; F12 selects a modem";
     const auto& modems = rtty::modemCatalog();
     int selectedModem = 0;
-    if (settingsFound) {
+    if (settingsFound || settings.common.modem.has_value()) {
         const auto found = std::find_if(modems.begin(), modems.end(),
             [&settings](const rtty::ModemDescriptor& modem) {
                 return modem.name == settings.modem;
@@ -695,7 +698,10 @@ int main(int argc, char** argv) {
             return 1;
         }
         selectedModem = static_cast<int>(found - modems.begin());
-        if (!found->transmitSupported) selectedModem = 0;
+        if (!found->transmitSupported) {
+            selectedModem = 0;
+            message = std::string(found->name) + " is RX-only; TX uses RTTY";
+        }
     }
     const double initialHalfSpan = rtty::modemHalfSpan(
         modems[static_cast<std::size_t>(selectedModem)], options.shift);

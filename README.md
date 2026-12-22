@@ -174,6 +174,8 @@ These settings and the enabled state are saved on normal exit. Use
 RX title when enabled. The receiver reports only FT8 and WSPR-2 decodes, not
 other modes; it omits SNR rather than estimating one. FT8 free-text,
 nonstandard message types, and unresolved callsigns are not reported.
+The callsign, locator and dial frequency can instead be inherited from the
+shared configuration described below; command-line values become RX overrides.
 
 The `VFO CFG` row shows the configured dial frequency in every RX mode, or
 `N/A` when none is set, even when reporting is disabled. This is not a live
@@ -528,7 +530,7 @@ and left unchanged.
 Settings files use named properties. For example, a TX configuration might be:
 
 ```text
-modemy 11
+modemy 12
 device_index=3
 device_label="USB Audio (ALSA)"
 modem="RTTY"
@@ -557,14 +559,47 @@ psk_reporter_enabled=0
 spaces should be quoted.
 `squelch_mode` is `wideband`, `band`, or `relative`.
 Properties may be reordered, and `#` starts a comment. All properties are
-required; invalid, missing, duplicate, or unknown properties are reported
-instead of being silently ignored. Edit the file while the application is
-closed: a normal exit replaces it with the current settings, so custom comments
-and property ordering are not preserved.
+required except the shared properties listed below; invalid, missing required,
+duplicate, or unknown properties are reported instead of being silently
+ignored. Edit the file while the application is closed: a normal exit replaces
+it with the current settings, so custom comments and property ordering are not
+preserved.
+
+### Shared RX/TX settings
+
+Optionally copy [common.conf.example](common.conf.example) to
+`~/.modemy/common.conf`, then uncomment and edit the desired properties:
+
+```text
+modemy-common 1
+call_sign="K1ABC"
+reporter_locator="FN42"
+reporter_dial_hz=14074000
+modem="RTTY"
+baud_rate=45.45
+center_frequency=2210
+shift=170
+reverse_polarity=0
+```
+
+Only these eight properties are shared. Input/output devices, PTT, squelch,
+TX level, RSID and PSK Reporter enablement remain RX/TX-specific. Reporting is
+still disabled by default.
+
+Precedence is command line, then `rx.conf` or `tx.conf`, then `common.conf`,
+then built-in defaults. An explicitly empty value or zero is still an override.
+Existing settings files may contain all eight properties, including empty
+values: remove the relevant lines from each app's file while it is closed to
+inherit them from `common.conf`. Do not remove the other required properties.
+Inherited values are not copied into the app-specific files on exit, so later
+common changes take effect on restart. A command-line or interactive change
+is saved as an app-specific override. Modemy never rewrites `common.conf`.
+If the shared modem is receive-only, TX falls back to RTTY and displays a
+notice.
 
 Existing version 1-5 settings continue to load with squelch off; version 6
 retains its wideband squelch setting and threshold. Older settings default PSK
-Reporter to off and are rewritten as version 11 on the next normal exit.
+Reporter to off and are rewritten as version 12 on the next normal exit.
 Older Modemy builds cannot read
 the new format, so keep a backup if you need to use them.
 

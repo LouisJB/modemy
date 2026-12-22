@@ -69,10 +69,130 @@ bool writeFile(int fd, const std::string& contents, std::string& error) {
     return true;
 }
 
+bool readPropertyKey(std::istream& input, bool equals, std::string& key,
+                     std::string& error) {
+    if (!equals) {
+        if (!(input >> key)) {
+            error = "Could not read settings property";
+            return false;
+        }
+        return true;
+    }
+    while (input.peek() != std::char_traits<char>::eof()) {
+        const auto character = static_cast<unsigned char>(input.peek());
+        if (!std::isalnum(character) && character != '_') break;
+        key.push_back(static_cast<char>(input.get()));
+    }
+    input >> std::ws;
+    if (key.empty() || input.get() != '=') {
+        error = "Expected '=' after settings property: " + key;
+        return false;
+    }
+    return true;
+}
+
+bool readCommonSettings(const std::filesystem::path& path, CommonSettings& common,
+                        std::string& error) {
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        error = "Cannot inspect " + path.string() + ": " + ec.message();
+        return false;
+    }
+    if (!exists) return true;
+    std::ifstream input(path);
+    if (!input) {
+        error = "Cannot open settings file " + path.string();
+        return false;
+    }
+    std::string header;
+    int version = 0;
+    if (!(input >> header >> version) || header != "modemy-common" || version != 1) {
+        error = "Invalid common settings header in " + path.string();
+        return false;
+    }
+    std::set<std::string> seen;
+    for (;;) {
+        input >> std::ws;
+        if (input.peek() == std::char_traits<char>::eof()) {
+            if (input.bad()) {
+                error = "Could not read " + path.string();
+                return false;
+            }
+            break;
+        }
+        if (input.peek() == '#') {
+            std::string comment;
+            std::getline(input, comment);
+            continue;
+        }
+        std::string key;
+        std::string detail;
+        if (!readPropertyKey(input, true, key, detail)) {
+            error = "Invalid common settings file " + path.string() + ": " + detail;
+            return false;
+        }
+        if (!seen.insert(key).second) {
+            error = "Duplicate common settings property: " + key;
+            return false;
+        }
+        if (key == "call_sign") {
+            std::string value;
+            input >> std::quoted(value);
+            common.callSign = value;
+        } else if (key == "reporter_locator") {
+            std::string value;
+            input >> std::quoted(value);
+            common.reporterLocator = value;
+        } else if (key == "reporter_dial_hz") {
+            std::uint64_t value = 0;
+            input >> value;
+            common.reporterDialHz = value;
+        } else if (key == "modem") {
+            std::string value;
+            input >> std::quoted(value);
+            common.modem = value;
+        } else if (key == "baud_rate" || key == "center_frequency" || key == "shift") {
+            double value = 0;
+            input >> value;
+            if (key == "baud_rate") common.baudRate = value;
+            else if (key == "center_frequency") common.centerFrequency = value;
+            else common.shift = value;
+        } else if (key == "reverse_polarity") {
+            int value = -1;
+            input >> value;
+            if (value != 0 && value != 1) {
+                error = "Invalid common reverse_polarity";
+                return false;
+            }
+            common.reversePolarity = value == 1;
+        } else {
+            error = "Unknown common settings property: " + key;
+            return false;
+        }
+        if (!input) {
+            error = "Invalid common settings property: " + key;
+            return false;
+        }
+    }
+    if ((common.callSign && (common.callSign->size() > 12
+            || common.callSign->find_first_of("\n\r\t") != std::string::npos))
+            || (common.reporterLocator && (common.reporterLocator->size() > 6
+                || common.reporterLocator->find_first_of("\n\r\t") != std::string::npos))
+            || (common.reporterDialHz && *common.reporterDialHz > UINT32_MAX - 3000U)
+            || (common.modem && common.modem->empty())
+            || (common.baudRate && (!std::isfinite(*common.baudRate) || *common.baudRate <= 0))
+            || (common.centerFrequency && !std::isfinite(*common.centerFrequency))
+            || (common.shift && (!std::isfinite(*common.shift) || *common.shift <= 0))) {
+        error = "Invalid common settings values in " + path.string();
+        return false;
+    }
+    return true;
+}
+
 bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
                        int& reverse, int& afc, int& squelch, int& txRsid,
-                       int& pskReporter, std::string& error) {
-    std::set<std::string> seen;
+                       int& pskReporter, std::set<std::string>& seen, std::string& error) {
     for (;;) {
         input >> std::ws;
         if (input.peek() == std::char_traits<char>::eof()) {
@@ -88,25 +208,7 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             continue;
         }
         std::string key;
-        if (version == 4) {
-            if (!(input >> key)) {
-                error = "Could not read settings property";
-                return false;
-            }
-        } else {
-            while (input.peek() != std::char_traits<char>::eof()) {
-                const auto character = static_cast<unsigned char>(input.peek());
-                if (!std::isalnum(character) && character != '_') {
-                    break;
-                }
-                key.push_back(static_cast<char>(input.get()));
-            }
-            input >> std::ws;
-            if (key.empty() || input.get() != '=') {
-                error = "Expected '=' after settings property: " + key;
-                return false;
-            }
-        }
+        if (!readPropertyKey(input, version != 4, key, error)) return false;
         if (!seen.insert(key).second) {
             error = "Duplicate settings property: " + key;
             return false;
@@ -178,9 +280,8 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             return false;
         }
     }
-    constexpr std::array<const char*, 10> required = {
-        "device_index", "device_label", "modem", "baud_rate", "center_frequency",
-        "shift", "reverse_polarity", "output_level_percent", "afc_enabled", "ptt_port"
+    constexpr std::array<const char*, 5> required = {
+        "device_index", "device_label", "output_level_percent", "afc_enabled", "ptt_port"
     };
     for (const char* key : required) {
         if (seen.count(key) == 0) {
@@ -195,10 +296,7 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
                 || seen.count("squelch_relative_threshold_db") == 0))
             || (version >= 8 && seen.count("waterfall_range_db") == 0)
             || (version >= 9 && seen.count("tx_rsid_enabled") == 0)
-            || (version >= 10 && seen.count("call_sign") == 0)
-            || (version >= 11 && (seen.count("reporter_locator") == 0
-                || seen.count("reporter_dial_hz") == 0
-                || seen.count("psk_reporter_enabled") == 0))) {
+            || (version >= 11 && seen.count("psk_reporter_enabled") == 0)) {
         error = "Missing required settings properties";
         return false;
     }
@@ -217,9 +315,23 @@ bool settingsDirectory(std::filesystem::path& directory, std::string& error) {
     return true;
 }
 
-bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
-                  bool& found, std::string& error) {
+static bool loadSettingsImpl(const std::filesystem::path& path, AppSettings& settings,
+                             bool& found, std::string& error,
+                             const CommonSettings* common) {
     found = false;
+    AppSettings loaded;
+    if (common != nullptr) {
+        loaded.layered = true;
+        loaded.common = *common;
+        if (common->callSign) loaded.callSign = *common->callSign;
+        if (common->reporterLocator) loaded.reporterLocator = *common->reporterLocator;
+        if (common->reporterDialHz) loaded.reporterDialHz = *common->reporterDialHz;
+        if (common->modem) loaded.modem = *common->modem;
+        if (common->baudRate) loaded.baudRate = *common->baudRate;
+        if (common->centerFrequency) loaded.centerFrequency = *common->centerFrequency;
+        if (common->shift) loaded.shift = *common->shift;
+        if (common->reversePolarity) loaded.reversePolarity = *common->reversePolarity;
+    }
     std::error_code ec;
     const bool exists = std::filesystem::exists(path, ec);
     if (ec) {
@@ -227,6 +339,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
         return false;
     }
     if (!exists) {
+        if (common != nullptr) settings = std::move(loaded);
         return true;
     }
     std::ifstream input(path);
@@ -234,10 +347,9 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
         error = "Cannot open settings file " + path.string();
         return false;
     }
-    AppSettings loaded;
     std::string header;
     int version = 0;
-    int reverse = -1;
+    int reverse = loaded.reversePolarity ? 1 : 0;
     int afc = 0;
     int squelch = 0;
     int txRsid = 0;
@@ -245,14 +357,15 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     if (!(input >> header >> version) || header != "modemy"
             || (version != 1 && version != 2 && version != 3 && version != 4
                 && version != 5 && version != 6 && version != 7 && version != 8
-                && version != 9 && version != 10 && version != 11)) {
+                && version != 9 && version != 10 && version != 11 && version != 12)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
+    std::set<std::string> seen;
     if (version >= 4) {
         std::string detail;
         if (!readNamedSettings(input, version, loaded, reverse, afc, squelch,
-                               txRsid, pskReporter, detail)) {
+                               txRsid, pskReporter, seen, detail)) {
             error = "Invalid settings file " + path.string() + ": " + detail;
             return false;
         }
@@ -271,6 +384,7 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
             error = "Invalid settings file " + path.string();
             return false;
         }
+        seen = {"modem", "baud_rate", "center_frequency", "shift", "reverse_polarity"};
     }
     if (loaded.deviceIndex < 0 || loaded.deviceLabel.empty()
             || loaded.modem.empty() || (reverse != 0 && reverse != 1)
@@ -305,9 +419,23 @@ bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
     loaded.squelchEnabled = squelch == 1;
     loaded.txRsidEnabled = txRsid == 1;
     loaded.pskReporterEnabled = pskReporter == 1;
+    if (loaded.layered) loaded.overrides = std::move(seen);
     settings = std::move(loaded);
     found = true;
     return true;
+}
+
+bool loadSettings(const std::filesystem::path& path, AppSettings& settings,
+                  bool& found, std::string& error) {
+    return loadSettingsImpl(path, settings, found, error, nullptr);
+}
+
+bool loadLayeredSettings(const std::filesystem::path& commonPath,
+                         const std::filesystem::path& specificPath,
+                         AppSettings& settings, bool& found, std::string& error) {
+    CommonSettings common;
+    if (!readCommonSettings(commonPath, common, error)) return false;
+    return loadSettingsImpl(specificPath, settings, found, error, &common);
 }
 
 bool saveSettings(const std::filesystem::path& path, const AppSettings& settings,
@@ -357,16 +485,27 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
     if (!ensureDirectory(path.parent_path(), error)) {
         return false;
     }
+    const AppSettings defaults;
+    const auto writeShared = [&settings](const char* key, bool changed) {
+        return !settings.layered || settings.overrides.count(key) != 0 || changed;
+    };
     std::ostringstream output;
-    output << "modemy 11\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 12\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << "device_index=" << settings.deviceIndex << '\n'
-           << "device_label=" << std::quoted(settings.deviceLabel) << '\n'
-           << "modem=" << std::quoted(settings.modem) << '\n'
-           << "baud_rate=" << settings.baudRate << '\n'
-           << "center_frequency=" << settings.centerFrequency << '\n'
-           << "shift=" << settings.shift << '\n'
-           << "reverse_polarity=" << (settings.reversePolarity ? 1 : 0) << '\n'
-           << "output_level_percent=" << settings.outputLevelPercent << '\n'
+           << "device_label=" << std::quoted(settings.deviceLabel) << '\n';
+    if (writeShared("modem", settings.modem != settings.common.modem.value_or(defaults.modem)))
+        output << "modem=" << std::quoted(settings.modem) << '\n';
+    if (writeShared("baud_rate", settings.baudRate != settings.common.baudRate.value_or(defaults.baudRate)))
+        output << "baud_rate=" << settings.baudRate << '\n';
+    if (writeShared("center_frequency", settings.centerFrequency
+            != settings.common.centerFrequency.value_or(defaults.centerFrequency)))
+        output << "center_frequency=" << settings.centerFrequency << '\n';
+    if (writeShared("shift", settings.shift != settings.common.shift.value_or(defaults.shift)))
+        output << "shift=" << settings.shift << '\n';
+    if (writeShared("reverse_polarity", settings.reversePolarity
+            != settings.common.reversePolarity.value_or(defaults.reversePolarity)))
+        output << "reverse_polarity=" << (settings.reversePolarity ? 1 : 0) << '\n';
+    output << "output_level_percent=" << settings.outputLevelPercent << '\n'
            << "afc_enabled=" << (settings.afcEnabled ? 1 : 0) << '\n'
            << "ptt_port=" << std::quoted(settings.pttPort) << '\n'
            << "squelch_enabled=" << (settings.squelchEnabled ? 1 : 0) << '\n'
@@ -375,11 +514,17 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
            << "squelch_band_threshold_dbfs=" << settings.squelchBandThresholdDbfs << '\n'
            << "squelch_relative_threshold_db=" << settings.squelchRelativeThresholdDb << '\n'
            << "waterfall_range_db=" << settings.waterfallRangeDb << '\n'
-           << "tx_rsid_enabled=" << (settings.txRsidEnabled ? 1 : 0) << '\n'
-           << "call_sign=" << std::quoted(settings.callSign) << '\n'
-           << "reporter_locator=" << std::quoted(settings.reporterLocator) << '\n'
-           << "reporter_dial_hz=" << settings.reporterDialHz << '\n'
-           << "psk_reporter_enabled=" << (settings.pskReporterEnabled ? 1 : 0) << '\n';
+           << "tx_rsid_enabled=" << (settings.txRsidEnabled ? 1 : 0) << '\n';
+    if (writeShared("call_sign", settings.callSign
+            != settings.common.callSign.value_or(defaults.callSign)))
+        output << "call_sign=" << std::quoted(settings.callSign) << '\n';
+    if (writeShared("reporter_locator", settings.reporterLocator
+            != settings.common.reporterLocator.value_or(defaults.reporterLocator)))
+        output << "reporter_locator=" << std::quoted(settings.reporterLocator) << '\n';
+    if (writeShared("reporter_dial_hz", settings.reporterDialHz
+            != settings.common.reporterDialHz.value_or(defaults.reporterDialHz)))
+        output << "reporter_dial_hz=" << settings.reporterDialHz << '\n';
+    output << "psk_reporter_enabled=" << (settings.pskReporterEnabled ? 1 : 0) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());
     if (fd < 0) {

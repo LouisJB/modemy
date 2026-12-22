@@ -312,6 +312,10 @@ target_link_libraries(tx_tuning_fixture PRIVATE
 add_test(NAME tx_tuning_test
     COMMAND rx_startup_test --tx-tuning $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_tuning_test PROPERTIES TIMEOUT 30)
+add_test(NAME common_settings_ui_test
+    COMMAND rx_startup_test --common-config
+        $<TARGET_FILE:rx_startup_fixture> $<TARGET_FILE:tx_tuning_fixture>)
+set_tests_properties(common_settings_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_wav_ui_test
     COMMAND rx_startup_test --tx-wav $<TARGET_FILE:tx_tuning_fixture>)
 add_test(NAME rx_wav_ui_test

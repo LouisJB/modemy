@@ -258,8 +258,10 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
                 options.listDevices = true;
             } else if (argument == "--reverse") {
                 options.reversePolarity = true;
+                settings.overrides.insert("reverse_polarity");
             } else if (argument == "--normal") {
                 options.reversePolarity = false;
+                settings.overrides.insert("reverse_polarity");
             } else if (argument == "--device" && i + 1 < argc) {
                 options.deviceIndex = std::stoi(argv[++i]);
                 options.deviceSpecified = true;
@@ -269,8 +271,10 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
                 options.recordPath = argv[++i];
             } else if (argument == "--call-sign" && i + 1 < argc) {
                 settings.callSign = argv[++i];
+                settings.overrides.insert("call_sign");
             } else if (argument == "--grid" && i + 1 < argc) {
                 settings.reporterLocator = argv[++i];
+                settings.overrides.insert("reporter_locator");
             } else if (argument == "--dial-hz" && i + 1 < argc) {
                 const std::string value = argv[++i];
                 std::size_t end = 0;
@@ -279,20 +283,25 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
                 settings.reporterDialHz = std::stoull(value, &end);
                 if (end != value.size() || settings.reporterDialHz > UINT32_MAX - 3000U)
                     throw std::out_of_range("dial frequency out of range");
+                settings.overrides.insert("reporter_dial_hz");
             } else if (argument == "--pskreporter") {
                 settings.pskReporterEnabled = true;
             } else if (argument == "--no-pskreporter") {
                 settings.pskReporterEnabled = false;
             } else if (argument == "--baud" && i + 1 < argc) {
                 options.baudRate = std::stod(argv[++i]);
+                settings.overrides.insert("baud_rate");
             } else if (argument == "--center" && i + 1 < argc) {
                 options.centerFrequency = std::stod(argv[++i]);
                 options.centerSpecified = true;
+                settings.overrides.insert("center_frequency");
             } else if (argument == "--mark" && i + 1 < argc) {
                 options.legacyMarkFrequency = std::stod(argv[++i]);
                 options.markSpecified = true;
+                settings.overrides.insert("center_frequency");
             } else if (argument == "--shift" && i + 1 < argc) {
                 options.shift = std::stod(argv[++i]);
+                settings.overrides.insert("shift");
             } else {
                 std::cerr << "Unknown or incomplete option: " << argument << '\n';
                 printUsage(argv[0]);
@@ -1011,18 +1020,16 @@ int main(int argc, char** argv) {
         });
     if (!informational) {
         if (!rtty::settingsDirectory(directory, settingsError)
-                || !rtty::loadSettings(directory / "rx.conf", settings,
-                                       settingsFound, settingsError)) {
+                || !rtty::loadLayeredSettings(directory / "common.conf", directory / "rx.conf",
+                                              settings, settingsFound, settingsError)) {
             std::cerr << settingsError << '\n';
             return 1;
         }
-        if (settingsFound) {
-            options.deviceIndex = settings.deviceIndex;
-            options.baudRate = settings.baudRate;
-            options.centerFrequency = settings.centerFrequency;
-            options.shift = settings.shift;
-            options.reversePolarity = settings.reversePolarity;
-        }
+        options.deviceIndex = settings.deviceIndex;
+        options.baudRate = settings.baudRate;
+        options.centerFrequency = settings.centerFrequency;
+        options.shift = settings.shift;
+        options.reversePolarity = settings.reversePolarity;
     }
     if (!parseOptions(argc, argv, options, settings)) {
         return 2;
@@ -1117,7 +1124,7 @@ int main(int argc, char** argv) {
                           settings.squelchRelativeThresholdDb);
     double rttyBaudRate = options.baudRate;
     const auto& modems = rtty::modemCatalog();
-    if (settingsFound) {
+    if (settingsFound || settings.common.modem.has_value()) {
         const auto found = std::find_if(modems.begin(), modems.end(),
             [&settings](const rtty::ModemDescriptor& modem) {
                 return modem.name == settings.modem;

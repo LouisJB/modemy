@@ -80,7 +80,7 @@ bool testSettings(const std::filesystem::path& directory) {
         std::ifstream input(path);
         const std::string contents{std::istreambuf_iterator<char>(input),
                                    std::istreambuf_iterator<char>()};
-        if (!check(contents.find("modemy 11\n") == 0
+        if (!check(contents.find("modemy 12\n") == 0
                    && contents.find("device_index=3\n") != std::string::npos
                    && contents.find("squelch_enabled=1\n") != std::string::npos
                    && contents.find("squelch_threshold_dbfs=-52\n") != std::string::npos
@@ -289,7 +289,7 @@ bool testSettings(const std::filesystem::path& directory) {
                                     std::istreambuf_iterator<char>()};
     {
         std::string version10 = validSettings;
-        version10.replace(0, std::string("modemy 11").size(), "modemy 10");
+        version10.replace(0, std::string("modemy 12").size(), "modemy 10");
         const auto position = version10.find("reporter_locator=");
         if (!check(position != std::string::npos, "Missing reporter settings")) return false;
         version10.erase(position);
@@ -364,6 +364,101 @@ bool testSettings(const std::filesystem::path& directory) {
                  && !error.empty(), "Settings save failure was not reported");
 }
 
+bool testCommonSettings(const std::filesystem::path& directory) {
+    std::filesystem::create_directories(directory);
+    const auto commonPath = directory / "common.conf";
+    const auto specificPath = directory / "rx.conf";
+    const auto writeCommon = [&](const std::string& call, int baud) {
+        std::ofstream common(commonPath);
+        common << "modemy-common 1\n# Shared station and tuning settings\n"
+               << "call_sign=\"" << call << "\"\nreporter_locator=\"FN42\"\n"
+               << "reporter_dial_hz=14074000\nmodem=\"RTTY WX\"\n"
+               << "baud_rate=" << baud << "\ncenter_frequency=1800\n"
+               << "shift=200\nreverse_polarity=1\n";
+        return static_cast<bool>(common);
+    };
+    if (!writeCommon("N1DQ", 50)) return false;
+    rtty::AppSettings settings;
+    bool found = true;
+    std::string error;
+    if (!check(rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
+            && !found && settings.callSign == "N1DQ"
+            && settings.reporterLocator == "FN42" && settings.reporterDialHz == 14074000
+            && settings.modem == "RTTY WX" && settings.baudRate == 50
+            && settings.centerFrequency == 1800 && settings.shift == 200
+            && settings.reversePolarity, "Common settings were not inherited")) return false;
+    settings.deviceIndex = 0;
+    settings.deviceLabel = "Device";
+    if (!check(rtty::saveSettings(specificPath, settings, error),
+               "Could not save inherited settings")) return false;
+    const auto contents = [&] {
+        std::ifstream input(specificPath);
+        return std::string{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    };
+    for (const std::string key : {"call_sign=", "reporter_locator=", "reporter_dial_hz=",
+                                   "modem=", "baud_rate=", "center_frequency=", "shift=",
+                                   "reverse_polarity="}) {
+        if (!check(contents().find(key) == std::string::npos,
+                   "Inherited setting was copied into the specific file")) return false;
+    }
+    {
+        std::string legacy = contents();
+        legacy.replace(0, std::string("modemy 12").size(), "modemy 11");
+        std::ofstream specific(specificPath);
+        specific << legacy;
+        specific.close();
+        if (!check(rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
+                   && settings.callSign == "N1DQ" && settings.modem == "RTTY WX"
+                   && rtty::saveSettings(specificPath, settings, error),
+                   "Version 11 could not inherit removed shared properties")) return false;
+    }
+    if (!writeCommon("K1ABC", 75)
+            || !check(rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
+                      && found && settings.callSign == "K1ABC" && settings.baudRate == 75,
+                      "Changes to common settings did not propagate")) return false;
+    {
+        std::ofstream specific(specificPath, std::ios::app);
+        specific << "call_sign=\"\"\nreporter_dial_hz=0\n"
+                    "reverse_polarity=0\nshift=200\n";
+    }
+    if (!check(rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
+               && settings.callSign.empty() && settings.reporterDialHz == 0
+               && !settings.reversePolarity && settings.shift == 200,
+               "Explicit empty, zero, false, or equal override was not respected")) return false;
+    settings.baudRate = 60;
+    if (!check(rtty::saveSettings(specificPath, settings, error)
+               && contents().find("call_sign=\"\"\n") != std::string::npos
+               && contents().find("reporter_dial_hz=0\n") != std::string::npos
+               && contents().find("reverse_polarity=0\n") != std::string::npos
+               && contents().find("shift=200\n") != std::string::npos
+               && contents().find("baud_rate=60\n") != std::string::npos,
+               "Explicit or changed settings were not saved as overrides")) return false;
+    if (!writeCommon("W1XYZ", 50)
+            || !check(rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
+                      && settings.callSign.empty() && settings.reporterDialHz == 0
+                      && !settings.reversePolarity && settings.baudRate == 60
+                      && settings.shift == 200,
+                      "Specific overrides did not survive common changes")) return false;
+    {
+        std::ofstream common(commonPath);
+        common << "modemy-common 1\ncall_sign=\"N1DQ\"\ncall_sign=\"W1XYZ\"\n";
+    }
+    if (!check(!rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
+               && !error.empty(), "Duplicate common settings were accepted")) return false;
+    {
+        std::ofstream common(commonPath);
+        common << "modemy-common 1\npsk_reporter_enabled=1\n";
+    }
+    if (!check(!rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
+               && !error.empty(), "RX-only setting was accepted in common config")) return false;
+    {
+        std::ofstream common(commonPath);
+        common << "modemy-common 1\nreverse_polarity=2\n";
+    }
+    return check(!rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
+                 && !error.empty(), "Invalid common setting was accepted");
+}
+
 bool testDeviceResolution() {
     rtty::AppSettings settings;
     settings.deviceIndex = 3;
@@ -423,6 +518,7 @@ int main() {
     }
     const std::filesystem::path directory(pattern);
     const bool success = testSettings(directory)
+        && testCommonSettings(directory / "common")
         && testDeviceResolution() && testTextSaving(directory);
     std::error_code error;
     std::filesystem::remove_all(directory, error);
