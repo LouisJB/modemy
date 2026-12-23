@@ -13,11 +13,16 @@ int main() {
         {"[12:34:56 UTC FT8]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz]", RxMarker::Ft8},
+        {"[12:34:56 UTC FT8 (last decodes: 0)]", RxMarker::Ft8},
+        {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz (last decodes: 12)]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2 VFO CFG 14.095600 MHz]", RxMarker::Ft8},
         {"[1234 Hz]", RxMarker::Ft8},
         {"[RSID found: MFSK16 @ 2215.4 Hz]", RxMarker::Rsid},
         {"[12:34:56 UTC FT9]", RxMarker::None},
         {"[12:34:56 UTC FT8 VFO CFG 14.074 MHz]", RxMarker::None},
+        {"[12:34:56 UTC FT8 (last decodes: -1)]", RxMarker::None},
+        {"[12:34:56 UTC FT8 (last decodes: )]", RxMarker::None},
+        {"[12:34:56 UTC WSPR-2 (last decodes: 1)]", RxMarker::None},
         {"[12:34:56 UTC WSPR-2 VFO CFG 14.x95600 MHz]", RxMarker::None},
         {"[1234 kHz]", RxMarker::None},
         {"[RSID found: MFSK16\n @ 2215.4 Hz]", RxMarker::None},
@@ -57,6 +62,22 @@ int main() {
     if (fractional != "[00:00:00 UTC FT8 VFO CFG 1.836601 MHz]") {
         std::cerr << "Configured VFO lost frequency precision\n";
         return 1;
+    }
+    std::string counted = "[00:00:15 UTC FT8 (last decodes: 12)]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(counted, 14074000);
+    rtty::tui::appendConfiguredVfoToSlotHeader(counted, 14074000);
+    if (counted != "[00:00:15 UTC FT8 VFO CFG 14.074000 MHz (last decodes: 12)]") {
+        std::cerr << "Configured VFO was not added to the counted header\n";
+        return 1;
+    }
+    const auto countedLines = rtty::tui::wrappedRxLines(counted, counted.size(), false, 12);
+    for (const auto& line : countedLines) {
+        for (const auto& cell : line) {
+            if (cell.marker != RxMarker::Ft8) {
+                std::cerr << "Counted slot header lost its marker style\n";
+                return 1;
+            }
+        }
     }
 
     const std::string text = "A[1234 Hz]B\n[RSID found: MFSK16 @ 2215.4 Hz]C";

@@ -38,6 +38,9 @@ that require prior hash lookup may appear as `<...>`. Each decoded FT8 line
 shows an approximate signal-to-noise ratio in dB relative to a 2500 Hz noise
 bandwidth, alongside its audio frequency. The estimate can differ from WSJT-X,
 especially with nearby signals or non-flat noise; `--` means unavailable.
+Each completed slot has a header, even with no decodes. Its `last decodes`
+count is the number of decoded lines in the preceding slot; the count is omitted
+if that slot was not observed.
 FT8 and WSPR slot
 headers include the configured dial frequency when available, labeled
 `VFO CFG`; this is not a live radio readout. Their bracketed markers appear

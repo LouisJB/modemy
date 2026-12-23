@@ -18,7 +18,19 @@
 namespace rtty::modems::ft8 {
 
 std::string formatSlotOutput(
-    std::int64_t slot, const std::vector<std::string>& decodedLines);
+    std::int64_t slot, const std::vector<std::string>& decodedLines,
+    std::optional<std::size_t> previousCount = std::nullopt);
+
+class SlotOutput {
+public:
+    std::string format(std::int64_t slot, const std::vector<std::string>& decodedLines);
+    void reset();
+
+private:
+    std::optional<std::int64_t> previousSlot_;
+    std::size_t previousCount_ = 0;
+};
+
 double candidateFrequencyHz(const monitor_t& monitor, const ftx_candidate_t& candidate);
 std::optional<double> estimateSnrDb(const monitor_t& monitor,
                                     const ftx_candidate_t& candidate,
@@ -41,10 +53,12 @@ public:
 
 private:
     void decodeLoop();
-    void decodeSlot(std::int64_t slot, const std::vector<float>& samples);
+    void decodeSlot(std::int64_t slot, std::uint64_t generation,
+                    const std::vector<float>& samples, SlotOutput& output);
 
     struct SlotSamples {
         std::int64_t slot;
+        std::uint64_t generation;
         std::vector<float> samples;
     };
 
@@ -57,6 +71,7 @@ private:
     std::mutex mutex_;
     std::condition_variable ready_;
     std::deque<SlotSamples> slots_;
+    std::uint64_t generation_ = 0;
     bool stopping_ = false;
     std::thread worker_;
     monitor_t monitor_{};

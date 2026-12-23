@@ -152,6 +152,23 @@ int main() {
         std::cerr << "FT8 slot output spacing or stamp was incorrect\n";
         return 1;
     }
+    rtty::modems::ft8::SlotOutput slotOutput;
+    if (slotOutput.format(120000, {"one", "two"})
+            != "[20:00:00 UTC FT8]\none\ntwo"
+            || slotOutput.format(120001, {})
+                != "[20:00:15 UTC FT8 (last decodes: 2)]"
+            || slotOutput.format(120002, {"three"})
+                != "[20:00:30 UTC FT8 (last decodes: 0)]\nthree"
+            || slotOutput.format(120004, {"four"})
+                != "[20:01:00 UTC FT8]\nfour") {
+        std::cerr << "FT8 previous-slot decode count was incorrect\n";
+        return 1;
+    }
+    slotOutput.reset();
+    if (slotOutput.format(120005, {}) != "[20:01:15 UTC FT8]") {
+        std::cerr << "FT8 decode count was not cleared on reset\n";
+        return 1;
+    }
     if (rtty::modems::ft8::formatDecodedLine(1000, -21.2, "CQ W1ABC FN42")
             != "[-21 dB] [1000 Hz] CQ W1ABC FN42"
             || rtty::modems::ft8::formatDecodedLine(1200, 3.4, "TEST")

@@ -28,19 +28,35 @@ std::int64_t currentSlot() {
 }
 
 std::string formatSlotOutput(
-        std::int64_t slot, const std::vector<std::string>& decodedLines) {
-    if (decodedLines.empty()) return {};
+        std::int64_t slot, const std::vector<std::string>& decodedLines,
+        std::optional<std::size_t> previousCount) {
     const std::time_t slotTime = static_cast<std::time_t>(slot * 15);
     std::tm utc{};
     gmtime_r(&slotTime, &utc);
     char stamp[32]{};
     std::strftime(stamp, sizeof(stamp), "%H:%M:%S UTC FT8", &utc);
-    std::string block = "[" + std::string(stamp) + "]";
+    std::string block = "[" + std::string(stamp);
+    if (previousCount) block += " (last decodes: " + std::to_string(*previousCount) + ")";
+    block += "]";
     for (const auto& line : decodedLines) {
         block.push_back('\n');
         block += line;
     }
     return block;
+}
+
+std::string SlotOutput::format(
+        std::int64_t slot, const std::vector<std::string>& decodedLines) {
+    const auto previousCount = previousSlot_ && slot - 1 == *previousSlot_
+        ? std::optional<std::size_t>(previousCount_) : std::nullopt;
+    previousSlot_ = slot;
+    previousCount_ = decodedLines.size();
+    return formatSlotOutput(slot, decodedLines, previousCount);
+}
+
+void SlotOutput::reset() {
+    previousSlot_.reset();
+    previousCount_ = 0;
 }
 
 double candidateFrequencyHz(const monitor_t& monitor, const ftx_candidate_t& candidate) {
@@ -168,7 +184,7 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
         if (currentSamples_.size() >= static_cast<std::size_t>(sampleRate_ * 8.0)) {
             std::lock_guard<std::mutex> lock(mutex_);
             if (slots_.size() == 2) slots_.pop_front();
-            slots_.push_back({currentSlot_, std::move(currentSamples_)});
+            slots_.push_back({currentSlot_, generation_, std::move(currentSamples_)});
             ready_.notify_one();
         }
         currentSamples_.clear();
@@ -184,6 +200,7 @@ void ReceiveModem::reset() {
     currentSamples_.clear();
     haveSlot_ = false;
     std::lock_guard<std::mutex> lock(mutex_);
+    ++generation_;
     slots_.clear();
 }
 
@@ -202,6 +219,8 @@ void ReceiveModem::setSpotCallback(std::function<void(const DecodedSpot&)> callb
 }
 
 void ReceiveModem::decodeLoop() {
+    SlotOutput output;
+    std::uint64_t outputGeneration = 0;
     for (;;) {
         SlotSamples samples{};
         {
@@ -211,12 +230,17 @@ void ReceiveModem::decodeLoop() {
             samples = std::move(slots_.front());
             slots_.pop_front();
         }
-        decodeSlot(samples.slot, samples.samples);
+        if (samples.generation != outputGeneration) {
+            output.reset();
+            outputGeneration = samples.generation;
+        }
+        decodeSlot(samples.slot, samples.generation, samples.samples, output);
     }
 }
 
 void ReceiveModem::decodeSlot(
-        std::int64_t slot, const std::vector<float>& samples) {
+        std::int64_t slot, std::uint64_t generation,
+        const std::vector<float>& samples, SlotOutput& output) {
     monitor_reset(&monitor_);
     const std::size_t frameSize = static_cast<std::size_t>(monitor_.block_size);
     for (std::size_t offset = 0; offset + frameSize <= samples.size(); offset += frameSize)
@@ -251,12 +275,13 @@ void ReceiveModem::decodeSlot(
         if (auto spot = decodedSpot(message, frequency, slot))
             spots.push_back(std::move(*spot));
     }
-    const std::string block = "\n" + formatSlotOutput(slot, decodedLines);
-
+    std::string block;
     TextCallback callback;
     std::function<void(const DecodedSpot&)> spotCallback;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (stopping_ || generation != generation_) return;
+        block = "\n" + output.format(slot, decodedLines);
         callback = callback_;
         spotCallback = spotCallback_;
     }
