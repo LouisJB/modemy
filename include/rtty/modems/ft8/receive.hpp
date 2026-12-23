@@ -20,6 +20,11 @@ namespace rtty::modems::ft8 {
 std::string formatSlotOutput(
     std::int64_t slot, const std::vector<std::string>& decodedLines);
 double candidateFrequencyHz(const monitor_t& monitor, const ftx_candidate_t& candidate);
+std::optional<double> estimateSnrDb(const monitor_t& monitor,
+                                    const ftx_candidate_t& candidate,
+                                    const ftx_message_t& message);
+std::string formatDecodedLine(double frequencyHz, std::optional<double> snrDb,
+                              const std::string& text);
 std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
                                        double frequencyHz, std::int64_t slot);
 

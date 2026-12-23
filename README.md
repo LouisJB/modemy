@@ -34,7 +34,11 @@ See the mode notes below for implementation and interoperability limitations.
 FT8 monitoring decodes each 15-second receive slot after it ends. It does not
 transmit, tune to individual signals, or control a radio. The bundled MIT
 licensed decoder supports common standard and free-text messages; callsigns
-that require prior hash lookup may appear as `<...>`. FT8 and WSPR slot
+that require prior hash lookup may appear as `<...>`. Each decoded FT8 line
+shows an approximate signal-to-noise ratio in dB relative to a 2500 Hz noise
+bandwidth, alongside its audio frequency. The estimate can differ from WSJT-X,
+especially with nearby signals or non-flat noise; `--` means unavailable.
+FT8 and WSPR slot
 headers include the configured dial frequency when available, labeled
 `VFO CFG`; this is not a live radio readout. Their bracketed markers appear
 in magenta on supported color terminals.

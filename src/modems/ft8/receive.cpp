@@ -1,6 +1,7 @@
 #include "rtty/modems/ft8/receive.hpp"
 
 #include <ft8/decode.h>
+#include <ft8/encode.h>
 #include <ft8/message.h>
 
 #include <algorithm>
@@ -46,6 +47,73 @@ double candidateFrequencyHz(const monitor_t& monitor, const ftx_candidate_t& can
     return (monitor.min_bin + candidate.freq_offset
             + static_cast<double>(candidate.freq_sub) / monitor.wf.freq_osr)
         / monitor.symbol_period;
+}
+
+std::optional<double> estimateSnrDb(const monitor_t& monitor,
+                                    const ftx_candidate_t& candidate,
+                                    const ftx_message_t& message) {
+    const auto& wf = monitor.wf;
+    if (wf.mag == nullptr || wf.time_osr <= 0 || wf.freq_osr <= 0
+            || candidate.time_sub >= wf.time_osr || candidate.freq_sub >= wf.freq_osr
+            || candidate.freq_offset < 0 || candidate.freq_offset + 7 >= wf.num_bins) {
+        return std::nullopt;
+    }
+
+    std::array<std::uint8_t, FT8_NN> tones{};
+    ft8_encode(message.payload, tones.data());
+    const auto power = [&wf, &candidate](int block, int bin) {
+        const auto offset = static_cast<std::size_t>(block) * wf.block_stride
+            + (candidate.time_sub * wf.freq_osr + candidate.freq_sub) * wf.num_bins
+            + bin;
+        return std::pow(10.0, WF_ELEM_MAG(wf.mag[offset]) / 10.0);
+    };
+
+    double signalPower = 0.0;
+    int symbolCount = 0;
+    std::vector<double> noisePowers;
+    for (int relativeBin = -15; relativeBin <= 22; ++relativeBin) {
+        if (relativeBin > -4 && relativeBin < 11) continue;
+        const int bin = candidate.freq_offset + relativeBin;
+        if (bin < 0 || bin >= wf.num_bins) continue;
+        double sum = 0.0;
+        int count = 0;
+        for (int symbol = 0; symbol < FT8_NN; ++symbol) {
+            const int block = candidate.time_offset + symbol;
+            if (block < 0 || block >= wf.num_blocks) continue;
+            sum += power(block, bin);
+            ++count;
+        }
+        if (count > 0) noisePowers.push_back(sum / count);
+    }
+    for (int symbol = 0; symbol < FT8_NN; ++symbol) {
+        const int block = candidate.time_offset + symbol;
+        if (block < 0 || block >= wf.num_blocks) continue;
+        signalPower += power(block, candidate.freq_offset + tones[symbol]);
+        ++symbolCount;
+    }
+    if (symbolCount == 0 || noisePowers.size() < 4) return std::nullopt;
+    const auto middle = noisePowers.begin() + noisePowers.size() / 2;
+    std::nth_element(noisePowers.begin(), middle, noisePowers.end());
+    const double noisePower = *middle;
+    const double excessPower = signalPower / symbolCount - noisePower;
+    if (noisePower <= 1.0e-12 || excessPower <= 0.0) return std::nullopt;
+
+    // Approximate tone gain for FT8 symbol transitions in the two-symbol Hann window.
+    // The factor of two converts its complex FFT bin power to real-signal power.
+    constexpr double tonePowerGain = 0.335;
+    constexpr double noiseBinHz = 1.5 / (2.0 * FT8_SYMBOL_PERIOD);
+    return 10.0 * std::log10(excessPower / noisePower
+                              * noiseBinHz / (2.0 * 2500.0 * tonePowerGain));
+}
+
+std::string formatDecodedLine(double frequencyHz, std::optional<double> snrDb,
+                              const std::string& text) {
+    char snrText[24]{};
+    if (snrDb) std::snprintf(snrText, sizeof(snrText), "%+3ld", std::lround(*snrDb));
+    else std::snprintf(snrText, sizeof(snrText), " --");
+    char prefix[64]{};
+    std::snprintf(prefix, sizeof(prefix), "[%s dB] [%.0f Hz] ", snrText, frequencyHz);
+    return std::string(prefix) + text;
 }
 
 std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
@@ -178,9 +246,8 @@ void ReceiveModem::decodeSlot(
         if (ftx_message_decode(&message, nullptr, text, &offsets) != FTX_MESSAGE_RC_OK)
             continue;
         const double frequency = candidateFrequencyHz(monitor_, candidates[index]);
-        char line[FTX_MAX_MESSAGE_LENGTH + 32]{};
-        std::snprintf(line, sizeof(line), "[%.0f Hz] %s", frequency, text);
-        decodedLines.emplace_back(line);
+        const auto snr = estimateSnrDb(monitor_, candidates[index], message);
+        decodedLines.push_back(formatDecodedLine(frequency, snr, text));
         if (auto spot = decodedSpot(message, frequency, slot))
             spots.push_back(std::move(*spot));
     }

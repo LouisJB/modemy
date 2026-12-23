@@ -9,14 +9,28 @@
 #include <array>
 #include <iostream>
 #include <cmath>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
-bool decodesSyntheticMessage() {
-    constexpr int sampleRate = 12000;
-    constexpr int symbolSamples = static_cast<int>(sampleRate * FT8_SYMBOL_PERIOD);
+bool rejectsUnmeasurableSnr() {
+    monitor_t monitor{};
+    const monitor_config_t config{200.0F, 3000.0F, 12000, 2, 2, FTX_PROTOCOL_FT8};
+    monitor_init(&monitor, &config);
+    std::vector<float> silence(static_cast<std::size_t>(monitor.block_size));
+    monitor_process(&monitor, silence.data());
+    const ftx_candidate_t candidate{0, 0, 128, 0, 0};
+    ftx_message_t message{};
+    const auto snr = rtty::modems::ft8::estimateSnrDb(monitor, candidate, message);
+    monitor_free(&monitor);
+    return !snr;
+}
+
+bool checksSyntheticSignal(int sampleRate, double expectedSnr, double noiseAmplitude,
+                           double frequency = 1000.0, bool requireDecode = true) {
+    const int symbolSamples = static_cast<int>(sampleRate * FT8_SYMBOL_PERIOD);
     constexpr double pi = 3.14159265358979323846;
     ftx_message_t encoded{};
     if (ftx_message_encode(&encoded, nullptr, "CQ TA6CQ KN70") != FTX_MESSAGE_RC_OK)
@@ -25,14 +39,22 @@ bool decodesSyntheticMessage() {
     ft8_encode(encoded.payload, tones.data());
 
     std::vector<float> audio(static_cast<std::size_t>(sampleRate * 15));
+    std::mt19937 generator(1582);
+    std::normal_distribution<double> noise(0.0, noiseAmplitude);
+    const double amplitude = noiseAmplitude * std::sqrt(
+        2.0 * 2500.0 / (sampleRate / 2.0) * std::pow(10.0, expectedSnr / 10.0));
     double phase = 0.0;
     for (std::size_t index = 0; index < audio.size(); ++index) {
-        const auto symbol = std::min<std::size_t>(index / symbolSamples,
-                                                  tones.size() - 1);
-        const double frequency = 1000.0 + tones[symbol] * 6.25;
-        phase += 2.0 * pi * frequency / sampleRate;
-        if (phase > 2.0 * pi) phase -= 2.0 * pi;
-        audio[index] = static_cast<float>(std::sin(phase));
+        const auto start = static_cast<std::size_t>(sampleRate / 2);
+        const auto symbol = index >= start ? (index - start) / symbolSamples : tones.size();
+        double signal = 0.0;
+        if (symbol < tones.size()) {
+            const double tone = frequency + tones[symbol] * 6.25;
+            phase += 2.0 * pi * tone / sampleRate;
+            if (phase > 2.0 * pi) phase -= 2.0 * pi;
+            signal = amplitude * std::sin(phase);
+        }
+        audio[index] = static_cast<float>(signal + noise(generator));
     }
 
     monitor_t monitor{};
@@ -44,10 +66,12 @@ bool decodesSyntheticMessage() {
     for (std::size_t offset = 0; offset + frameSize <= audio.size(); offset += frameSize)
         monitor_process(&monitor, audio.data() + offset);
 
-    std::array<ftx_candidate_t, 140> candidates{};
-    const int count = ftx_find_candidates(&monitor.wf, 140, candidates.data(), 10);
     bool found = false;
     double detectedFrequency = 0.0;
+    std::optional<double> detectedSnr;
+    std::array<ftx_candidate_t, 140> candidates{};
+    const int count = requireDecode
+        ? ftx_find_candidates(&monitor.wf, 140, candidates.data(), 10) : 0;
     for (int index = 0; index < count && !found; ++index) {
         ftx_message_t decoded{};
         ftx_decode_status_t status{};
@@ -62,10 +86,29 @@ bool decodesSyntheticMessage() {
         if (found) {
             detectedFrequency = rtty::modems::ft8::candidateFrequencyHz(
                 monitor, candidates[index]);
+            detectedSnr = rtty::modems::ft8::estimateSnrDb(
+                monitor, candidates[index], decoded);
         }
     }
+    if (!requireDecode) {
+        const ftx_candidate_t knownCandidate{0, 4,
+            static_cast<std::int16_t>(std::lround(1000.0 * monitor.symbol_period)
+                                      - monitor.min_bin), 0, 0};
+        detectedFrequency = rtty::modems::ft8::candidateFrequencyHz(monitor, knownCandidate);
+        detectedSnr = rtty::modems::ft8::estimateSnrDb(monitor, knownCandidate, encoded);
+        found = true;
+    }
     monitor_free(&monitor);
-    return found && std::abs(detectedFrequency - 1000.0) <= 8.0;
+    if (!found || std::abs(detectedFrequency - frequency) > 8.0 || !detectedSnr
+            || std::abs(*detectedSnr - expectedSnr) > 3.0) {
+        std::cerr << "FT8 estimate at " << sampleRate << " Hz, expected "
+                  << expectedSnr << " dB, got ";
+        if (detectedSnr) std::cerr << *detectedSnr;
+        else std::cerr << "unavailable";
+        std::cerr << '\n';
+        return false;
+    }
+    return true;
 }
 }
 
@@ -98,18 +141,34 @@ int main() {
         return 1;
     }
     const std::string firstBlock = rtty::modems::ft8::formatSlotOutput(
-        120000, {"[1000 Hz] CQ TA6CQ KN70", "[1200 Hz] K1ABC W9XYZ -10"});
+        120000, {"[-21 dB] [1000 Hz] CQ TA6CQ KN70",
+                 "[ -8 dB] [1200 Hz] K1ABC W9XYZ -10"});
     const std::string secondBlock = rtty::modems::ft8::formatSlotOutput(
         120001, {"[900 Hz] CQ W1ABC FN42"});
-    if (firstBlock != "[20:00:00 UTC FT8]\n[1000 Hz] CQ TA6CQ KN70"
-            "\n[1200 Hz] K1ABC W9XYZ -10"
+    if (firstBlock != "[20:00:00 UTC FT8]\n[-21 dB] [1000 Hz] CQ TA6CQ KN70"
+            "\n[ -8 dB] [1200 Hz] K1ABC W9XYZ -10"
             || firstBlock.find("\n\n") != std::string::npos
             || secondBlock.find("\n\n") != std::string::npos) {
         std::cerr << "FT8 slot output spacing or stamp was incorrect\n";
         return 1;
     }
-    if (!decodesSyntheticMessage()) {
-        std::cerr << "FT8 decoder missed a synthetic standard message\n";
+    if (rtty::modems::ft8::formatDecodedLine(1000, -21.2, "CQ W1ABC FN42")
+            != "[-21 dB] [1000 Hz] CQ W1ABC FN42"
+            || rtty::modems::ft8::formatDecodedLine(1200, 3.4, "TEST")
+                != "[ +3 dB] [1200 Hz] TEST"
+            || rtty::modems::ft8::formatDecodedLine(1200, -0.1, "TEST")
+                != "[ +0 dB] [1200 Hz] TEST"
+            || rtty::modems::ft8::formatDecodedLine(900, std::nullopt, "TEST")
+                != "[ -- dB] [900 Hz] TEST") {
+        std::cerr << "FT8 SNR column formatting was incorrect\n";
+        return 1;
+    }
+    if (!rejectsUnmeasurableSnr()
+            || !checksSyntheticSignal(12000, -21.0, 0.05, 1000.0, false)
+            || !checksSyntheticSignal(12000, -18.0, 0.05)
+            || !checksSyntheticSignal(12000, -10.0, 0.05, 1001.5)
+            || !checksSyntheticSignal(48000, -15.0, 0.10)
+            || !checksSyntheticSignal(12000, -4.0, 0.02)) {
         return 1;
     }
     const auto& catalog = rtty::modemCatalog();
