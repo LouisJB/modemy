@@ -56,9 +56,29 @@ bool testAssignments() {
         std::cerr << "PSK125R RSID assignment mismatch\n";
         return false;
     }
+    if (rtty::rsid::codeForMode("SCAMPFSK", 100.0 / 3.0)) {
+        std::cerr << "Unexpected SCAMPFSK RSID assignment\n";
+        return false;
+    }
     const auto& modems = rtty::modemCatalog();
+    const auto scamp = std::find_if(modems.begin(), modems.end(),
+        [](const auto& modem) { return modem.name == "SCAMPFSK"; });
+    if (scamp == modems.end()) return false;
+    auto scampWithRsid = rtty::createTransmitModem(
+        *scamp, {kSampleRate, scamp->fixedBaudRate, kCenter, 0.0, false, true});
+    auto scampWithoutRsid = rtty::createTransmitModem(
+        *scamp, {kSampleRate, scamp->fixedBaudRate, kCenter, 0.0, false, false});
+    std::vector<float> withRsid(48000), withoutRsid(48000);
+    scampWithRsid->render(withRsid.data(), withRsid.size());
+    scampWithoutRsid->render(withoutRsid.data(), withoutRsid.size());
+    if (withRsid != withoutRsid
+            || std::none_of(withRsid.begin(), withRsid.end(),
+                            [](float sample) { return sample != 0.0F; })) {
+        std::cerr << "SCAMPFSK did not transmit normally without an RSID\n";
+        return false;
+    }
     for (const auto& modem : modems) {
-        if (!modem.transmitSupported) continue;
+        if (!modem.transmitSupported || modem.family == rtty::ModemFamily::Scamp) continue;
         const auto code = rtty::rsid::codeForMode(
             modem.name, modem.adjustableBaud ? 45.45 : modem.fixedBaudRate);
         if (!code || !rtty::rsid::modeForCode(*code)) {

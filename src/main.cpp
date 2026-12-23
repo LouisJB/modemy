@@ -8,6 +8,7 @@
 #include "rtty/modems/olivia/receive.hpp"
 #include "rtty/modems/psk/receive.hpp"
 #include "rtty/modems/rtty/receive.hpp"
+#include "rtty/modems/scamp/modem.hpp"
 #include "rtty/modems/thor/receive.hpp"
 #include "rtty/modems/wspr/receive.hpp"
 #include "rtty/modem_menu.hpp"
@@ -805,6 +806,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         || modem.family == rtty::ModemFamily::Olivia
         || modem.family == rtty::ModemFamily::Contestia
         || modem.family == rtty::ModemFamily::Mt63
+        || modem.family == rtty::ModemFamily::Scamp
         || isSlotMonitor(modem.family);
     mvaddstr(5, 2, bandwidthMode ? "RANGE" : "TONES");
     mvaddstr(6, 2, "SIGNAL");
@@ -1357,6 +1359,9 @@ int main(int argc, char** argv) {
                        .synchronized())
             || (modem.family == rtty::ModemFamily::Mt63
                 && static_cast<rtty::modems::mt63::ReceiveModem&>(*decoder)
+                       .synchronized())
+            || (modem.family == rtty::ModemFamily::Scamp
+                && static_cast<rtty::modems::scamp::ReceiveModem&>(*decoder)
                        .synchronized())
             || ((modem.family == rtty::ModemFamily::Olivia
                  || modem.family == rtty::ModemFamily::Contestia)

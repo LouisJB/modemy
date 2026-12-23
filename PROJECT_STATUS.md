@@ -9,7 +9,7 @@ controls, configuration, mode details, and interoperability limitations.
 
 ## Current functionality
 
-- RX and TX support for RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, experimental PSK125R,
+- RX and TX support for RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, experimental PSK125R and SCAMPFSK,
   DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, Contestia 8/250,
   Contestia 8/500, and experimental MT63-1000L.
 - RX-only FT8 monitor with full audio passband detection and decoded text output.
@@ -36,6 +36,9 @@ controls, configuration, mode details, and interoperability limitations.
 - PSK125R has loopback and fldigi-derived FEC-vector coverage, but still needs
   full fldigi keyboard-to-keyboard, noisy-channel, and radio tests. Acquisition
   and AFC need further testing.
+- SCAMPFSK has synthetic audio and reference-vector coverage but needs full
+  fldigi and radio testing. Other SCAMP variants and TX RSID are not supported;
+  the TX app reports and skips RSID for SCAMPFSK.
 - THOR16 primary ASCII RX/TX has application-loopback coverage. Its secondary
   text and image channels are not implemented, and external fldigi
   interoperability still needs testing.

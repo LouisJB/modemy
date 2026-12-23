@@ -18,6 +18,7 @@ and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
 | BPSK31 | 31.25 baud; PSK31 Varicode |
 | BPSK63 | 62.5 baud; PSK31 Varicode |
 | PSK125R | 125 baud; MFSK Varicode and interleaved FEC; experimental |
+| SCAMPFSK | 33.33 baud; 66.67 Hz shift; Golay FEC; experimental |
 | DominoEX11 | 18-tone IFK+, approximately 10.77 baud; no FEC |
 | THOR16 | 18-tone IFK+, 15.625 baud; convolutional FEC |
 | Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
@@ -313,7 +314,8 @@ The mode menu uses Up/Down and Enter; Esc cancels.
 
 Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
-lowercase letters as uppercase. MFSK16, MFSK32, BPSK31, BPSK63, PSK125R, DominoEX11,
+lowercase letters as uppercase. SCAMPFSK also sends lowercase letters as
+uppercase. MFSK16, MFSK32, BPSK31, BPSK63, PSK125R, DominoEX11,
 THOR16, Olivia, and MT63-1000L
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
@@ -322,7 +324,7 @@ line breaks, and printable characters from `!` through `Z`; other characters
 are rejected.
 
 While stopped, Backspace edits the unsent TX buffer in every mode. During
-transmission, MFSK16/32, BPSK31/63, PSK125R, DominoEX11, and THOR16 queue a backspace after any
+transmission, MFSK16/32, BPSK31/63, PSK125R, SCAMPFSK, DominoEX11, and THOR16 queue a backspace after any
 already queued text; RTTY/ITA2, Olivia, Contestia, and MT63 do not support it.
 When stopped, editing already transmitted text queues a backspace for the next
 start in the supported modes; RTTY, Olivia, Contestia, and MT63 cannot erase transmitted text.
@@ -476,6 +478,31 @@ python3 tests/analysis/python/psk125r_fldigi_vector.py /path/to/fldigi 'PSK125R 
 
 This compiles fldigi's locally supplied FEC components temporarily; it does not
 run the fldigi application or validate its audio path.
+
+### SCAMPFSK
+
+SCAMPFSK uses two tones 66.67 Hz apart at 33.33 symbols per second. It sends
+up to two common characters per Golay-protected frame, or one other ASCII
+character per frame. Lowercase is sent as uppercase. RX recognizes either
+tone order and displays `#` for an uncorrectable frame. Tune close to the
+signal center; AFC is not implemented. Idle frames keep TX active while typing,
+and normal finish sends the end-of-transmission frame. RX requires a
+synchronization sequence, so tuning in mid-transmission may require waiting for
+the next transmission or a sender's resynchronization.
+
+The implementation is experimental. It has synthetic audio and protocol-vector
+tests, but has not yet been cross-tested with the full fldigi application or
+over radio. Other SCAMP speeds, OOK, and configurable repeat/resync are not
+implemented. TX RSID is unavailable for this mode, so it is skipped with a
+visible notice; the saved RSID setting remains unchanged for supported modes.
+
+The SCAMP Golay matrix is adapted from Daniel Marks' zlib-licensed
+[RFBitBanger](https://github.com/profdc9/RFBitBanger). To regenerate reference
+frames with a local checkout and a C compiler:
+
+```sh
+python3 tests/analysis/python/scamp_reference_vectors.py /path/to/RFBitBanger 0x3c 0x8a5
+```
 
 ### DominoEX
 

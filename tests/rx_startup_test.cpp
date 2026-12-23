@@ -542,7 +542,58 @@ bool testPskAfc(const char* executable, const std::filesystem::path& home,
         && disabled.find("afc_enabled=0\n") != std::string::npos;
 }
 
+bool testScampTx(const char* executable, const std::filesystem::path& directory) {
+    for (bool rsidEnabled : {false, true}) {
+        const auto home = directory / (rsidEnabled ? "scamp-rsid" : "scamp");
+        std::filesystem::create_directories(home / ".modemy");
+        {
+            std::ofstream config(home / ".modemy" / "tx.conf");
+            config << "modemy 6\ndevice_index=0\n"
+                      "device_label=\"Output only (Fake Audio)\"\n"
+                      "modem=\"RTTY\"\nbaud_rate=45.45\n"
+                      "center_frequency=2210\nshift=170\nreverse_polarity=0\n"
+                      "output_level_percent=35\nafc_enabled=0\nptt_port=\"\"\n"
+                      "squelch_enabled=0\nsquelch_threshold_dbfs=-40\n";
+        }
+        Receiver tx(executable, home, true);
+        if (!tx.waitFor("F10 Quit")
+                || (rsidEnabled && (!tx.send("\016")
+                    || !tx.waitFor("RSID enabled for the next")))
+                || !tx.send("\033[24~") || !tx.waitFor("Select modem")) {
+            return false;
+        }
+        for (int i = 0; i < 7; ++i) {
+            if (!tx.send("\033OB")) return false;
+        }
+        if (!tx.send("\n") || !tx.waitFor("SCAMPFSK selected")
+                || (rsidEnabled && !tx.waitFor("(unavailable)"))) return false;
+        tx.clearOutput();
+        if (!tx.send("\033OQ")
+                || !tx.waitFor(rsidEnabled ? "transmitting; RSID unavailable"
+                                           : "transmitting; typed text")
+                || !tx.send("\033OQ")) {
+            return false;
+        }
+        if (!tx.send("\033[21~") || !tx.exitsWith(0)) return false;
+        const auto saved = readFile(home / ".modemy" / "tx.conf");
+        if (saved.find(rsidEnabled ? "tx_rsid_enabled=1\n" : "tx_rsid_enabled=0\n")
+                == std::string::npos) {
+            std::cerr << "SCAMP TX changed the saved RSID setting\n";
+            return false;
+        }
+        if (rsidEnabled) {
+            Receiver restored(executable, home, true);
+            if (!restored.waitFor("F10 Quit") || !restored.send("\033OQ")
+                    || !restored.waitFor("transmitting; RSID unavailable")
+                    || !restored.send("\033OQ") || !restored.send("\033[21~")
+                    || !restored.exitsWith(0)) return false;
+        }
+    }
+    return true;
+}
+
 bool testTxTuning(const char* executable, const std::filesystem::path& directory) {
+    if (!testScampTx(executable, directory)) return false;
     struct KeyCase {
         const char* name;
         const char* key;

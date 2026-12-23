@@ -102,6 +102,10 @@ add_library(modem_mt63
 target_include_directories(modem_mt63 PUBLIC include)
 target_compile_options(modem_mt63 PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_scamp src/modems/scamp/modem.cpp)
+target_include_directories(modem_scamp PUBLIC include)
+target_compile_options(modem_scamp PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(modem_ft8 src/modems/ft8/receive.cpp)
 target_include_directories(modem_ft8 PUBLIC include)
 target_compile_options(modem_ft8 PRIVATE -Wall -Wextra -Wpedantic)
@@ -119,7 +123,7 @@ add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC
-    modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia modem_mt63
+    modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia modem_mt63 modem_scamp
     modem_ft8 modem_wspr
 )
 
@@ -238,6 +242,10 @@ add_executable(psk_modem_test tests/psk_modem_test.cpp)
 target_link_libraries(psk_modem_test PRIVATE modem_catalog)
 target_compile_options(psk_modem_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME psk_modem_test COMMAND psk_modem_test)
+add_executable(scamp_modem_test tests/scamp_modem_test.cpp)
+target_link_libraries(scamp_modem_test PRIVATE modem_scamp)
+target_compile_options(scamp_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME scamp_modem_test COMMAND scamp_modem_test)
 
 add_executable(dominoex_modem_test tests/dominoex_modem_test.cpp)
 target_link_libraries(dominoex_modem_test PRIVATE modem_catalog)

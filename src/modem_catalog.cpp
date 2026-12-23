@@ -18,6 +18,7 @@
 #include "rtty/modems/psk/wire.hpp"
 #include "rtty/modems/rtty/receive.hpp"
 #include "rtty/modems/rtty/transmit.hpp"
+#include "rtty/modems/scamp/modem.hpp"
 #include "rtty/modems/thor/receive.hpp"
 #include "rtty/modems/thor/transmit.hpp"
 
@@ -84,7 +85,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 16> kModems = {{
+constexpr std::array<ModemDescriptor, 17> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -182,6 +183,20 @@ constexpr std::array<ModemDescriptor, 16> kModems = {{
         modems::psk::kPsk125rBaudRate,
         modems::psk::kPsk125rBaudRate,
         modems::psk::kPsk125rBaudRate / 2.0
+    },
+    {
+        "SCAMPFSK",
+        "SCAMPFSK RX  |  2-FSK  |  FEC",
+        "SCAMPFSK TX  |  2-FSK + FEC  |  audio only",
+        "33.33 baud; 66.67 Hz shift",
+        "SCAMP frames + Golay FEC",
+        "BW",
+        ModemFamily::Scamp,
+        false,
+        false,
+        modems::scamp::kBaudRate,
+        2.0 * modems::scamp::kShift,
+        modems::scamp::kShift
     },
     {
         "DominoEX11",
@@ -315,7 +330,7 @@ constexpr std::array<ModemDescriptor, 16> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 16>& modemCatalog() {
+const std::array<ModemDescriptor, 17>& modemCatalog() {
     return kModems;
 }
 
@@ -365,6 +380,10 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
         return std::make_unique<modems::mt63::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency);
     }
+    if (modem.family == ModemFamily::Scamp) {
+        return std::make_unique<modems::scamp::ReceiveModem>(
+            settings.sampleRate, settings.centerFrequency);
+    }
     if (modem.family == ModemFamily::Olivia || modem.family == ModemFamily::Contestia) {
         return std::make_unique<modems::olivia::ReceiveModem>(
             settings.sampleRate, settings.centerFrequency, modems::olivia::Parameters{
@@ -403,6 +422,9 @@ std::unique_ptr<TransmitModem> createTransmitModem(
             settings.sampleRate, settings.centerFrequency);
     } else if (modem.family == ModemFamily::Mt63) {
         transmitter = std::make_unique<modems::mt63::TransmitModem>(
+            settings.sampleRate, settings.centerFrequency);
+    } else if (modem.family == ModemFamily::Scamp) {
+        transmitter = std::make_unique<modems::scamp::TransmitModem>(
             settings.sampleRate, settings.centerFrequency);
     } else if (modem.family == ModemFamily::Olivia
             || modem.family == ModemFamily::Contestia) {

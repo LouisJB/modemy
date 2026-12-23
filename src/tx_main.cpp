@@ -1,5 +1,6 @@
 #include "rtty/audio_playback.hpp"
 #include "rtty/modem_catalog.hpp"
+#include "rtty/rsid.hpp"
 #include "rtty/modem_menu.hpp"
 #include "rtty/path_prompt.hpp"
 #include "rtty/rx_tuning.hpp"
@@ -411,7 +412,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             double baudRate,
             double centerFrequency, double rangeValue,
             bool reversePolarity, float outputLevel, const std::string& pttPort,
-            bool txRsidEnabled,
+            bool txRsidEnabled, bool rsidSkipped,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
             const std::string& message, bool tuneMode, double totMinutes,
@@ -494,6 +495,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
                       || modem.family == rtty::ModemFamily::Olivia
                       || modem.family == rtty::ModemFamily::Contestia
                       || modem.family == rtty::ModemFamily::Mt63
+                      || modem.family == rtty::ModemFamily::Scamp
         ? "%.1f" : "%.0f", rangeValue);
     mvprintw(3, 52, "%s", modem.adjustablePolarity
         ? (reversePolarity ? "On" : "Off") : "N/A");
@@ -507,6 +509,11 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvprintw(4, 40, "PTT %s", playback.pttFault() ? "ERROR"
              : (playback.pttKeyed() ? "KEYED" : (pttPort.empty() ? "OFF" : "RTS")));
     mvprintw(4, 66, "[Ctrl+N] RSID %s", txRsidEnabled ? "ON" : "OFF");
+    if (txRsidEnabled && !rtty::rsid::codeForMode(modem.name, baudRate)) {
+        attron(style(kPairWarning, A_BOLD));
+        addstr(" (unavailable)");
+        attroff(style(kPairWarning, A_BOLD));
+    }
 
     mvhline(5, 0, ACS_HLINE, columns);
     attron(style(kPairActive, A_BOLD));
@@ -561,7 +568,9 @@ void drawUi(const rtty::TransmitBuffer::View& view,
                 ? "Finishing queued text; TX audio will close"
                 : (active
                     ? (wavActive ? "Audio output open - transmitting WAV"
-                                 : "Audio output open - transmitting; typed text is sent live")
+                        : (rsidSkipped && !tuneMode)
+                            ? "Audio output open - transmitting; RSID unavailable"
+                        : "Audio output open - transmitting; typed text is sent live")
                     : message)));
     const short statusPair = !playbackError.empty() ? kPairError
         : (playback.underflowed() || playback.finishing() ? kPairWarning
@@ -748,6 +757,7 @@ int main(int argc, char** argv) {
     bool returnAfterQueue = false;
     bool tuneMode = false;
     bool wavActive = false;
+    bool rsidSkipped = false;
     std::unique_ptr<TuneToneModem> tuneTone;
     std::optional<rtty::TransmitTimer::Clock::time_point> totStarted;
     rtty::TransmitTimer transmitTimer;
@@ -832,7 +842,7 @@ int main(int argc, char** argv) {
             rtty::modemRangeValue(modem, options.shift);
         drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
-               playback.outputLevel(), pttPort, settings.txRsidEnabled,
+               playback.outputLevel(), pttPort, settings.txRsidEnabled, rsidSkipped,
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
@@ -986,8 +996,13 @@ int main(int argc, char** argv) {
                         serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
                     }
                     returnAfterQueue = false;
+                    rsidSkipped = settings.txRsidEnabled
+                        && !rtty::rsid::codeForMode(selected.name,
+                            selected.adjustableBaud ? baudRate : selected.fixedBaudRate);
                     playback.start(selectedDevice, *encoder, serialPtt.get());
-                    message = "Opening audio output...";
+                    message = rsidSkipped
+                        ? "Opening audio output; RSID unavailable for this mode"
+                        : "Opening audio output...";
                 }
             }
         } else if (key == KEY_F(3)) {
