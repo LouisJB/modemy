@@ -38,9 +38,9 @@ that require prior hash lookup may appear as `<...>`. Each decoded FT8 line
 shows an approximate signal-to-noise ratio in dB relative to a 2500 Hz noise
 bandwidth, alongside its audio frequency. The estimate can differ from WSJT-X,
 especially with nearby signals or non-flat noise; `--` means unavailable.
-Each completed slot has a header, even with no decodes. Its `last decodes`
-count is the number of decoded lines in the preceding slot; the count is omitted
-if that slot was not observed.
+Each sufficiently captured slot has a header, even with no decodes. Its
+`last decodes` count is the number of decoded lines in the preceding slot; the
+count is omitted if that slot was not observed.
 FT8 and WSPR slot
 headers include the configured dial frequency when available, labeled
 `VFO CFG`; this is not a live radio readout. Their bracketed markers appear
@@ -48,12 +48,15 @@ in magenta on supported color terminals.
 
 WSPR-2 Monitor scans for signals whose lowest tone is between 1250 and
 1750 Hz and shows decoded messages after each even-minute UTC slot ends.
+For example, set the radio to 14.095600 MHz USB on 20 m; a 1500 Hz audio
+signal is then at 14.097100 MHz RF. The displayed `dBm` is the power
+advertised by the transmitting station, not the received SNR or signal level.
 Keep the computer clock synchronized with NTP and start listening before the
 slot begins; a partially captured slot may not decode. The tuning cursor does
 not select individual WSPR signals. This experimental decoder has synthetic
-audio tests but has not yet been tested over the air or against a complete
-WSJT-X application. It does not report SNR, correct frequency drift, subtract
-strong signals, or resolve hashed callsigns; type 3 calls appear as `<...>`.
+audio tests; further over-the-air and WSJT-X comparisons are needed. It does
+not report SNR, correct frequency drift, subtract strong signals, or resolve
+hashed callsigns; type 3 calls appear as `<...>`.
 Sensitivity and crowded-band performance may differ substantially from WSJT-X.
 The decoder adapts MIT-licensed sdrkit code and uses a WsprSharp test vector;
 their notices are in `third_party/`.
@@ -211,7 +214,8 @@ publicly. Accurate system time is required.
 
 On color-capable terminals, received text is rendered in CRT green, with
 distinct colors for receiver state, signal detection, controls, and status.
-Bracketed FT8 and WSPR-2 timestamps and frequencies are cyan, and RSID reports are yellow.
+Bracketed FT8 and WSPR-2 timestamps and frequencies are magenta, and RSID
+reports are yellow.
 The interface remains readable in monochrome terminals.
 Tuning values are highlighted in green; TX output level changes to amber near
 full scale and red at 100%.
@@ -455,8 +459,8 @@ frequency to the middle of the 16-tone range. MFSK16 uses fldigi's
 convolutional-code polynomials and text framing, with an 18-symbol
 lowest-tone preamble for acquisition. Reception acquires symbol timing from
 this preamble. Both MFSK modes share the parameterized implementation; F5 baud
-and F6 polarity controls apply only to RTTY. MFSK32 has been verified with
-clean application loopback, but has not yet been cross-tested against fldigi.
+and F6 polarity controls apply only to RTTY. MFSK has been tested with fldigi
+in both directions and appears to work.
 
 ### BPSK
 
@@ -464,16 +468,16 @@ BPSK31 and BPSK63 use differential binary phase-shift keying at 31.25 and
 62.5 baud respectively, raised-cosine phase transitions, and PSK31 Varicode
 with two zero delimiter bits per character. Their receiver acquires timing
 from the alternating-phase preamble and detects the shaped transitions.
-Neither mode has forward-error correction. Both have application loopback and
-synthetic tuning/clock-offset coverage; external fldigi interoperability
-still needs testing.
+Neither mode has forward-error correction. BPSK has been tested with fldigi in
+both directions and appears to work; synthetic tuning/clock-offset tests also
+provide coverage.
 
 PSK125R uses 125 symbols/s, MFSK Varicode, rate-1/2 convolutional coding,
 and 40-pair interleaving. Its startup and FEC introduce several seconds of
 latency, and stopping normally adds a roughly two-second flush. Leave TX
-running while typing so idle symbols can carry delayed data. Clean loopback
-and a vector generated with fldigi's coding components are tested; full fldigi
-application, keyboard-to-keyboard, and radio interoperability remain unverified.
+running while typing so idle symbols can carry delayed data. Clean loopback,
+bidirectional fldigi operation, and a vector generated with fldigi's coding
+components have been tested. Further noisy-channel and radio tests are needed.
 PSK125R acquisition and AFC are experimental; interference and tuning offsets
 may produce spurious characters. PSK125RC5 and other RC variants are
 not implemented.
@@ -499,10 +503,10 @@ and normal finish sends the end-of-transmission frame. RX requires a
 synchronization sequence, so tuning in mid-transmission may require waiting for
 the next transmission or a sender's resynchronization.
 
-The implementation is experimental. It has synthetic audio and protocol-vector
-tests, but has not yet been cross-tested with the full fldigi application or
-over radio. Other SCAMP speeds, OOK, and configurable repeat/resync are not
-implemented. TX RSID is unavailable for this mode, so it is skipped with a
+The implementation is experimental. It has had preliminary testing and has
+synthetic audio and protocol-vector coverage; more interoperability and radio
+testing is needed. Other SCAMP speeds, OOK, and configurable repeat/resync are
+not implemented. TX RSID is unavailable for this mode, so it is skipped with a
 visible notice; the saved RSID setting remains unchanged for supported modes.
 
 The SCAMP Golay matrix is adapted from Daniel Marks' zlib-licensed
@@ -520,9 +524,9 @@ DominoEX11 uses fldigi-compatible 18-tone IFK+ frequency-step modulation at
 Varicode. The receiver automatically acquires normal or reversed tone order
 from the startup sequence, tolerates up to two clipped initial header symbols,
 and tracks symbol timing from tone transitions.
-DominoEX FEC is not implemented; leave fldigi's optional FEC setting off. It
-has synthetic and application-loopback coverage; external fldigi audio testing
-is still needed.
+DominoEX FEC is not implemented; leave fldigi's optional FEC setting off.
+Both directions have worked with fldigi after an acquisition fix; further
+reliability testing is useful.
 
 ### THOR16
 
@@ -530,8 +534,8 @@ THOR16 uses 18-tone IFK+ at 15.625 baud with the MFSK varicode, rate 1/2
 constraint-length-7 convolutional FEC, and 4x10 diagonal interleaver. TX sends
 the 16-symbol rising-tone acquisition preamble and primary text channel; RX
 locks to that preamble and decodes primary ASCII text. The secondary text and
-image channels are not implemented. The mode has application-loopback coverage;
-external fldigi audio interoperability still needs testing.
+image channels are not implemented. THOR16 has been tested with fldigi in both
+directions and appears to work.
 
 ### Olivia
 
@@ -542,8 +546,9 @@ Partial blocks are padded, so text may appear in bursts after a few seconds.
 The receiver searches for block synchronization near the selected center
 frequency; it has no AFC or clock-drift tracking and is not yet optimized for
 weak or noisy signals. Start RX before TX to avoid missing the first block.
-The block coder was checked against a public-domain Olivia 16/500 recording;
-audio interoperability for either mode with fldigi has **not** yet been verified.
+The block coder was checked against a public-domain Olivia 16/500 recording.
+Olivia has been tested with fldigi in both directions and appears to work;
+further weak-signal and radio testing is needed.
 
 ### Contestia
 
@@ -553,9 +558,10 @@ uses 31.25 baud and three characters per 2.048-second FEC block; 8/500 uses
 The receiver shares Olivia's clean-signal acquisition limitations and has no
 AFC or clock-drift tracking. Its block coding was checked against a reference
 encoder, and RX decoded audio from a reference transmitter. TX RSID assignments
-are available for both modes. A reference
-receiver recovered a TX test message but also emitted stray characters; full
-fldigi application and radio interoperability still need testing.
+are available for both modes. A reference receiver recovered a TX test message
+but also emitted stray characters. Contestia has been tested with fldigi in
+both directions and appears to work; further weak-signal and radio testing is
+needed.
 
 ### MT63-1000L
 

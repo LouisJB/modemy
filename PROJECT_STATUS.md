@@ -9,42 +9,42 @@ controls, configuration, mode details, and interoperability limitations.
 
 ## Current functionality
 
-- RX and TX support for RTTY, RTTY WX, MFSK16, MFSK32, BPSK31, BPSK63, experimental PSK125R and SCAMPFSK,
-  DominoEX11, THOR16, Olivia 8/250, Olivia 8/500, Contestia 8/250,
-  Contestia 8/500, and experimental MT63-1000L.
-- RX-only FT8 monitor with full audio passband detection and decoded text output.
+- RX and TX support for RTTY, RTTY WX, MFSK16/32, BPSK31/63, PSK125R,
+  SCAMPFSK, DominoEX11, THOR16, Olivia 8/250 and 8/500, Contestia 8/250 and
+  8/500, and MT63-1000L. Some modes remain experimental; see below.
+- RX-only FT8 monitor across 200-3000 Hz, with approximate SNR and
+  previous-slot decode counts.
 - Experimental RX-only WSPR-2 monitor with UTC-aligned slot decoding.
+- Optional PSK Reporter uploads for FT8 and WSPR-2, including approximate FT8
+  SNR when available. Live delivery has not been independently verified.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
 - RX/TX WAV recording and WAV playback, with RX file input and PTT-aware TX.
 - Optional serial RTS PTT, disabled by default; CAT control is not implemented.
 - RTTY tuning aid and optional AFC for RTTY and PSK, plus adjustable RX squelch.
-- Independent RX and TX settings, saved as named properties, and RX text export.
+- Shared settings with independent RX and TX overrides, and RX text export.
 - Optional TX RSID for supported modes, plus tuned-center RX detection and
   text-pane notifications.
 - Modular modem interfaces, centralized mode selection, and automated tests.
 
 ## Limitations and ongoing work
 
-- Olivia modes are experimental and have not yet been audio cross-tested with
-  fldigi. They are not yet optimized for weak or noisy signals.
-- Contestia 8/250 and 8/500 are experimental and need full fldigi application
-  and radio interoperability testing.
-- MFSK32, BPSK31/63, and DominoEX11 have application-loopback coverage but
-  still need external fldigi interoperability testing. DominoEX FEC is not
-  implemented.
-- PSK125R has loopback and fldigi-derived FEC-vector coverage, but still needs
-  full fldigi keyboard-to-keyboard, noisy-channel, and radio tests. Acquisition
-  and AFC need further testing.
-- SCAMPFSK has synthetic audio and reference-vector coverage but needs full
-  fldigi and radio testing. Other SCAMP variants and TX RSID are not supported;
-  the TX app reports and skips RSID for SCAMPFSK.
-- THOR16 primary ASCII RX/TX has application-loopback coverage. Its secondary
-  text and image channels are not implemented, and external fldigi
-  interoperability still needs testing.
-- MT63-1000L has clean-audio cross-tests with a fldigi-derived modem, but
-  still needs full application, noisy-signal, and radio tests. Its receiver
-  requires accurate tuning and has no AFC.
+- MFSK, BPSK, THOR16, Olivia, and Contestia have been tested with fldigi in
+  both directions and appear to work. Further weak-signal, noisy-channel, and
+  radio testing is useful; Olivia and Contestia remain experimental.
+- PSK125R has been tested with fldigi in both directions and has fldigi-derived
+  FEC-vector coverage. Acquisition, AFC, noisy-channel, and radio behavior need
+  further testing.
+- SCAMPFSK has had preliminary testing and has synthetic audio and
+  reference-vector coverage; it needs more interoperability and radio testing.
+  Other SCAMP variants and TX RSID are not supported; the TX app reports and
+  skips RSID for SCAMPFSK.
+- DominoEX11 has worked in both directions with fldigi, following an acquisition
+  fix; further reliability testing is useful. DominoEX FEC is not implemented.
+- THOR16 supports the primary ASCII channel, not secondary text or images.
+- MT63-1000L remains experimental. It has clean-audio cross-tests with a
+  fldigi-derived modem, but still needs full application, noisy-signal, and
+  radio tests; its receiver requires accurate tuning and has no AFC.
 - AFC is limited to RTTY and PSK modes; PSK AFC still needs radio and fldigi
   testing. Squelch can suppress delayed decoded text.
 - RTS PTT has worked in a user radio test, but behavior depends on the radio,
@@ -52,14 +52,37 @@ controls, configuration, mode details, and interoperability limitations.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.
 - FT8 currently decodes after each receive slot and does not provide the full
   weak-signal and compound-callsign recovery of WSJT-X.
-- WSPR-2 has synthetic audio coverage but needs WSJT-X and radio testing. It
-  scans 1250-1750 Hz and does not currently correct drift, subtract signals,
-  measure SNR, or resolve hashed callsigns.
+- WSPR-2 has synthetic audio coverage; further WSJT-X and over-the-air testing
+  is needed. It scans lowest-tone frequencies of approximately 1250-1750 Hz and
+  does not measure SNR, correct drift, subtract signals, or resolve hashed
+  callsigns. Decoded dBm is the transmitter's advertised power, not RX SNR.
 - WAV input is not supported for the FT8 and WSPR-2 slot monitors yet.
 
 Development priorities are stability, preserving existing functionality, and
 incremental improvements to modem performance and interoperability. See
 [AGENTS.md](AGENTS.md) for development guidelines.
+
+## Todo
+
+1. Add receive SNR in dB to WSPR-2 decodes.
+2. Test SCAMPFSK more extensively.
+3. Improve SCAMPFSK as needed based on that testing.
+4. Add more PSKR modes and investigate PSK125RC5 and other RC variants.
+5. Add THOR22.
+6. Add capture of a contact callsign from received text.
+7. Add QSO templates, starting with a sign-off such as
+   `btu de $callsign $callsign`.
+8. Add appendable contact logging, probably using ADIF output like fldigi.
+9. Add and display release and build version information. CMake already
+   declares a project version; user-visible version support remains to do.
+
+## Recently done
+
+- Added SCAMPFSK; preliminary testing is done, with more testing and possible
+  improvements still needed.
+- Added approximate FT8 SNR display and reporting to PSK Reporter; public
+  service delivery still needs verification.
+- Added the previous slot's decode count to FT8 cycle headers.
 
 ## Build and tests
 
