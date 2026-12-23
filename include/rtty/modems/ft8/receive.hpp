@@ -38,7 +38,8 @@ std::optional<double> estimateSnrDb(const monitor_t& monitor,
 std::string formatDecodedLine(double frequencyHz, std::optional<double> snrDb,
                               const std::string& text);
 std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
-                                       double frequencyHz, std::int64_t slot);
+                                       double frequencyHz, std::int64_t slot,
+                                       std::optional<double> snrDb = std::nullopt);
 
 class ReceiveModem final : public ::rtty::ReceiveModem {
 public:

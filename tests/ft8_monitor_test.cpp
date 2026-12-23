@@ -118,10 +118,10 @@ int main() {
         std::cerr << "Could not encode FT8 reporting fixture\n";
         return 1;
     }
-    const auto spot = rtty::modems::ft8::decodedSpot(standard, 1000, 100);
+    const auto spot = rtty::modems::ft8::decodedSpot(standard, 1000, 100, -21.2);
     if (!spot || spot->callsign != "W1ABC" || spot->locator != "FN42"
             || spot->mode != "FT8" || spot->audioFrequencyHz != 1000
-            || spot->utcSeconds != 1500) {
+            || spot->utcSeconds != 1500 || spot->snrDb != -21.2) {
         std::cerr << "FT8 spot did not identify the transmitting station\n";
         return 1;
     }
@@ -130,7 +130,8 @@ int main() {
         return 1;
     }
     const auto directed = rtty::modems::ft8::decodedSpot(standard, 1200, 100);
-    if (!directed || directed->callsign != "K1ABC" || !directed->locator.empty()) {
+    if (!directed || directed->callsign != "K1ABC" || !directed->locator.empty()
+            || directed->snrDb) {
         std::cerr << "FT8 spot confused the recipient with the sender\n";
         return 1;
     }

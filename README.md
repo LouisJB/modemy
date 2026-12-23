@@ -184,7 +184,8 @@ callsign and grid with your own:
 These settings and the enabled state are saved on normal exit. Use
 `./run-rx.sh --no-pskreporter` to disable reporting. `PSKR ON` appears in the
 RX title when enabled. The receiver reports only FT8 and WSPR-2 decodes, not
-other modes; it omits SNR rather than estimating one. FT8 free-text,
+other modes. FT8 spots include the displayed approximate SNR when available;
+WSPR-2 spots omit SNR. FT8 free-text,
 nonstandard message types, and unresolved callsigns are not reported.
 The callsign, locator and dial frequency can instead be inherited from the
 shared configuration described below; command-line values become RX overrides.
@@ -202,7 +203,8 @@ callsigns are suppressed for at least five minutes. On exit, pending spots are
 sent if the rate limit permits; otherwise RX warns that they were discarded.
 Leave RX running long enough for batches to send. Network errors
 are shown in the RX status line; UDP does not confirm delivery. Reporting
-shares your callsign, locator, decoded stations, frequencies, and times
+shares your callsign, locator, decoded stations, frequencies, times, and
+available FT8 SNR estimates
 publicly. Accurate system time is required.
 
 ## Receiver controls

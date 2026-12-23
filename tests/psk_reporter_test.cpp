@@ -1,9 +1,11 @@
 #include "rtty/psk_reporter.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <chrono>
 #include <arpa/inet.h>
 #include <iostream>
+#include <limits>
 #include <poll.h>
 #include <string>
 #include <sys/socket.h>
@@ -28,44 +30,86 @@ std::string readString(const std::vector<std::uint8_t>& packet, std::size_t& off
     return result;
 }
 
-bool testPacket() {
-    const rtty::ReporterConfig config{"n1dq", "fn42hn", 14074000};
-    const std::vector<rtty::ReporterSpot> spots{
-        {"W1ABC", "FN42", "FT8", 14075000, 1700000000},
-        {"AJ4VD", "", "WSPR", 14075600, 1700000100}
-    };
-    const auto packet = rtty::reporterPacket(config, spots, 1700000200, 7, 42);
-    if (read16(packet, 0) != 10 || read16(packet, 2) != packet.size()
-            || read32(packet, 4) != 1700000200 || read32(packet, 8) != 7
-            || read32(packet, 12) != 42) return false;
+bool verifyPacket(const std::vector<std::uint8_t>& packet,
+                  const std::vector<rtty::ReporterSpot>& spots,
+                  const std::string& receiverLocator = "FN42HN") {
+    if (packet.size() < 16 || read16(packet, 0) != 10
+            || read16(packet, 2) != packet.size()) return false;
     std::size_t offset = 16;
     if (read16(packet, offset) != 3 || read16(packet, offset + 2) != 36
             || read16(packet, offset + 4) != 0x9992) return false;
     offset += 36;
-    if (read16(packet, offset) != 2 || read16(packet, offset + 2) != 52
-            || read16(packet, offset + 4) != 0x9993) return false;
-    offset += 52;
+    const auto hasSnr = [&spots](bool present) {
+        return std::any_of(spots.begin(), spots.end(), [present](const auto& spot) {
+            return spot.snrDb.has_value() == present;
+        });
+    };
+    if (hasSnr(false)) {
+        if (read16(packet, offset) != 2 || read16(packet, offset + 2) != 52
+                || read16(packet, offset + 4) != 0x9993) return false;
+        offset += 52;
+    }
+    if (hasSnr(true)) {
+        if (read16(packet, offset) != 2 || read16(packet, offset + 2) != 60
+                || read16(packet, offset + 4) != 0x9994
+                || read16(packet, offset + 6) != 7
+                || read16(packet, offset + 24) != 0x8006
+                || read16(packet, offset + 26) != 1
+                || read32(packet, offset + 28) != 30351) return false;
+        offset += 60;
+    }
     const auto receiverSet = offset;
     if (read16(packet, offset) != 0x9992) return false;
     const auto receiverLength = read16(packet, offset + 2);
     offset += 4;
-    if (readString(packet, offset) != "N1DQ" || readString(packet, offset) != "FN42HN"
+    if (readString(packet, offset) != "N1DQ" || readString(packet, offset) != receiverLocator
             || readString(packet, offset) != "Modemy 0.1.0") return false;
     offset = receiverSet + receiverLength;
-    const auto senderSet = offset;
-    if (read16(packet, offset) != 0x9993) return false;
-    const auto senderLength = read16(packet, offset + 2);
-    offset += 4;
-    for (const auto& spot : spots) {
-        if (readString(packet, offset) != spot.callsign
-                || read32(packet, offset) != spot.frequencyHz) return false;
+    std::vector<std::string> seen;
+    while (offset < packet.size()) {
+        const auto start = offset;
+        const auto id = read16(packet, offset);
+        const auto length = read16(packet, offset + 2);
+        if ((id != 0x9993 && id != 0x9994) || length < 4 || length % 4 != 0
+                || start + length > packet.size()) return false;
+        const auto end = start + length;
         offset += 4;
-        if (readString(packet, offset) != spot.mode || packet.at(offset++) != 1
-                || readString(packet, offset) != spot.locator
-                || read32(packet, offset) != spot.utcSeconds) return false;
-        offset += 4;
+        while (offset < end && packet.at(offset) != 0) {
+            const auto callsign = readString(packet, offset);
+            const auto found = std::find_if(spots.begin(), spots.end(),
+                [&](const auto& spot) { return spot.callsign == callsign; });
+            if (found == spots.end()
+                    || std::find(seen.begin(), seen.end(), callsign) != seen.end()
+                    || found->snrDb.has_value() != (id == 0x9994)
+                    || read32(packet, offset) != found->frequencyHz) return false;
+            offset += 4;
+            if (found->snrDb && packet.at(offset++) != static_cast<std::uint8_t>(*found->snrDb))
+                return false;
+            if (readString(packet, offset) != found->mode || packet.at(offset++) != 1
+                    || readString(packet, offset) != found->locator
+                    || read32(packet, offset) != found->utcSeconds) return false;
+            offset += 4;
+            if (offset > end) return false;
+            seen.push_back(callsign);
+        }
+        if (end - offset >= 4) return false;
+        while (offset < end) if (packet.at(offset++) != 0) return false;
     }
-    return senderSet + senderLength == packet.size() && senderLength % 4 == 0;
+    return seen.size() == spots.size();
+}
+
+bool testPacket() {
+    const rtty::ReporterConfig config{"n1dq", "fn42hn", 14074000};
+    const std::vector<rtty::ReporterSpot> spots{
+        {"W1ABC", "FN42", "FT8", 14075000, 1700000000, -21},
+        {"AJ4VD", "", "WSPR", 14075600, 1700000100, std::nullopt},
+        {"K1XYZ", "", "FT8", 14075200, 1700000020, 0},
+        {"K2XYZ", "FN20", "FT8", 14075300, 1700000030, 127},
+        {"K3XYZ", "FN20", "FT8", 14075400, 1700000040, -128}
+    };
+    const auto packet = rtty::reporterPacket(config, spots, 1700000200, 7, 42);
+    return read32(packet, 4) == 1700000200 && read32(packet, 8) == 7
+        && read32(packet, 12) == 42 && verifyPacket(packet, spots);
 }
 
 bool testValidation() {
@@ -109,49 +153,29 @@ bool testLoopback() {
         rtty::PskReporter reporter({"N1DQ", "FN42", 14074000}, "127.0.0.1",
                                    std::to_string(ntohs(address.sin_port)),
                                    std::chrono::milliseconds(400));
-        const rtty::DecodedSpot first{"W1ABC", "FN42", "FT8", 1000, 1700000000};
+        const rtty::DecodedSpot first{"W1ABC", "FN42", "FT8", 1000, 1700000000, -21.2};
         reporter.submit(first);
         reporter.submit(first);
         reporter.submit({"AJ4VD", "EL89", "WSPR", 1500.4, 1700000010});
+        reporter.submit({"N2XYZ", "", "FT8", 1300, 1700000015,
+                         std::numeric_limits<double>::quiet_NaN()});
+        const bool invalidReported = reporter.error().find("SNR out of range") != std::string::npos;
         auto packet = receive();
         if (!packet.empty()) {
-            std::size_t offset = 16 + 36 + 52;
-            offset += read16(packet, offset + 2);
-            const auto setEnd = offset + read16(packet, offset + 2);
-            offset += 4;
-            const bool firstCorrect = readString(packet, offset) == "W1ABC"
-                && read32(packet, offset) == 14075000;
-            offset += 4;
-            const bool firstFields = readString(packet, offset) == "FT8"
-                && packet.at(offset++) == 1 && readString(packet, offset) == "FN42"
-                && read32(packet, offset) == 1700000000;
-            offset += 4;
-            const bool secondCorrect = readString(packet, offset) == "AJ4VD"
-                && read32(packet, offset) == 14075500;
-            offset += 4;
-            const bool secondFields = readString(packet, offset) == "WSPR"
-                && packet.at(offset++) == 1 && readString(packet, offset) == "EL89"
-                && read32(packet, offset) == 1700000010;
-            offset += 4;
+            const bool firstCorrect = verifyPacket(packet, {
+                {"W1ABC", "FN42", "FT8", 14075000, 1700000000, -21},
+                {"AJ4VD", "EL89", "WSPR", 14075500, 1700000010, std::nullopt},
+                {"N2XYZ", "", "FT8", 14075300, 1700000015, std::nullopt}
+            }, "FN42");
             reporter.submit(first);
-            reporter.submit({"K1XYZ", "", "FT8", 1200, 1700000020});
+            reporter.submit({"K1XYZ", "", "FT8", 1200, 1700000020, 3.6});
             auto next = receive();
             if (!next.empty()) {
-                std::size_t nextOffset = 16 + 36 + 52;
-                nextOffset += read16(next, nextOffset + 2);
-                const auto nextEnd = nextOffset + read16(next, nextOffset + 2);
-                nextOffset += 4;
-                const bool nextCorrect = read32(next, 8) == 2
-                    && readString(next, nextOffset) == "K1XYZ"
-                    && read32(next, nextOffset) == 14075200;
-                nextOffset += 4;
-                const bool fields = readString(next, nextOffset) == "FT8"
-                    && next.at(nextOffset++) == 1 && readString(next, nextOffset).empty()
-                    && read32(next, nextOffset) == 1700000020;
-                nextOffset += 4;
-                correct = firstCorrect && firstFields && secondCorrect && secondFields
-                    && setEnd - offset < 4 && nextCorrect && fields
-                    && nextEnd - nextOffset < 4 && reporter.error().empty();
+                const bool nextCorrect = read32(next, 8) == 3
+                    && verifyPacket(next, {
+                        {"K1XYZ", "", "FT8", 14075200, 1700000020, 4}
+                    }, "FN42");
+                correct = invalidReported && firstCorrect && nextCorrect && reporter.error().empty();
                 reporter.submit({"K2XYZ", "", "FT8", 1200, 1700000030});
                 correct = correct && reporter.active() && reporter.stop() == 1
                     && !reporter.active();
@@ -163,7 +187,12 @@ bool testLoopback() {
                                    std::to_string(ntohs(address.sin_port)),
                                    std::chrono::seconds(5));
         reporter.submit({"K2XYZ", "", "FT8", 1200, 1700000030});
-        correct = reporter.stop() == 0 && !receive().empty() && reporter.error().empty();
+        const auto unsent = reporter.stop();
+        const auto packet = receive();
+        correct = unsent == 0 && !packet.empty() && reporter.error().empty()
+            && verifyPacket(packet, {
+                {"K2XYZ", "", "FT8", 14075200, 1700000030, std::nullopt}
+            }, "FN42");
     }
     close(fd);
     return correct;

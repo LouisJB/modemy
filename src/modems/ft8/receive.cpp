@@ -133,7 +133,8 @@ std::string formatDecodedLine(double frequencyHz, std::optional<double> snrDb,
 }
 
 std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
-                                       double frequencyHz, std::int64_t slot) {
+                                       double frequencyHz, std::int64_t slot,
+                                       std::optional<double> snrDb) {
     if (ftx_message_get_type(&message) != FTX_MESSAGE_TYPE_STANDARD) return std::nullopt;
     char recipient[14]{};
     char sender[14]{};
@@ -147,7 +148,7 @@ std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
         locator = extra;
         if (locator.compare(0, 2, "R ") == 0) locator.erase(0, 2);
     }
-    return DecodedSpot{sender, locator, "FT8", frequencyHz, slot * 15};
+    return DecodedSpot{sender, locator, "FT8", frequencyHz, slot * 15, snrDb};
 }
 
 ReceiveModem::ReceiveModem(double sampleRate) : sampleRate_(sampleRate) {
@@ -272,7 +273,7 @@ void ReceiveModem::decodeSlot(
         const double frequency = candidateFrequencyHz(monitor_, candidates[index]);
         const auto snr = estimateSnrDb(monitor_, candidates[index], message);
         decodedLines.push_back(formatDecodedLine(frequency, snr, text));
-        if (auto spot = decodedSpot(message, frequency, slot))
+        if (auto spot = decodedSpot(message, frequency, slot, snr))
             spots.push_back(std::move(*spot));
     }
     std::string block;

@@ -8,6 +8,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -26,6 +27,7 @@ struct ReporterSpot {
     std::string mode;
     std::uint32_t frequencyHz;
     std::uint32_t utcSeconds;
+    std::optional<std::int8_t> snrDb = std::nullopt;
 };
 
 bool validReporterConfig(const ReporterConfig& config, std::string& error);

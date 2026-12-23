@@ -49,13 +49,14 @@ void finishSet(std::vector<std::uint8_t>& out, std::size_t start) {
 
 std::size_t recordSize(const ReporterSpot& spot) {
     return 1 + spot.callsign.size() + 4 + 1 + spot.mode.size() + 1
-        + 1 + spot.locator.size() + 4;
+        + 1 + spot.locator.size() + 4 + (spot.snrDb ? 1 : 0);
 }
 
 std::size_t packetBaseSize(const ReporterConfig& config) {
     const std::size_t receiver = 4 + 1 + config.callsign.size()
         + 1 + config.locator.size() + 1 + std::strlen("Modemy 0.1.0");
-    return 16 + 36 + 52 + ((receiver + 3) & ~std::size_t(3)) + 4;
+    // Reserve room for both sender templates, sets, and their padding.
+    return 16 + 36 + 52 + 60 + ((receiver + 3) & ~std::size_t(3)) + 8 + 6;
 }
 
 int openReporterSocket(const std::string& host, const std::string& service,
@@ -141,28 +142,49 @@ std::vector<std::uint8_t> reporterPacket(const ReporterConfig& config,
         0x80,0x03,0xff,0xff,0x00,0x00,0x76,0x8f,
         0x00,0x96,0x00,0x04
     }};
+    static constexpr std::array<std::uint8_t, 60> senderSnrTemplate{{
+        0x00,0x02,0x00,0x3c,0x99,0x94,0x00,0x07,
+        0x80,0x01,0xff,0xff,0x00,0x00,0x76,0x8f,
+        0x80,0x05,0x00,0x04,0x00,0x00,0x76,0x8f,
+        0x80,0x06,0x00,0x01,0x00,0x00,0x76,0x8f,
+        0x80,0x0a,0xff,0xff,0x00,0x00,0x76,0x8f,
+        0x80,0x0b,0x00,0x01,0x00,0x00,0x76,0x8f,
+        0x80,0x03,0xff,0xff,0x00,0x00,0x76,0x8f,
+        0x00,0x96,0x00,0x04
+    }};
     std::vector<std::uint8_t> out;
     add16(out, 10); add16(out, 0);
     add32(out, timestamp); add32(out, sequence); add32(out, sessionId);
     out.insert(out.end(), receiverTemplate.begin(), receiverTemplate.end());
-    out.insert(out.end(), senderTemplate.begin(), senderTemplate.end());
+    const auto hasSnr = [&spots](bool present) {
+        return std::any_of(spots.begin(), spots.end(), [present](const auto& spot) {
+            return spot.snrDb.has_value() == present;
+        });
+    };
+    if (hasSnr(false)) out.insert(out.end(), senderTemplate.begin(), senderTemplate.end());
+    if (hasSnr(true)) out.insert(out.end(), senderSnrTemplate.begin(), senderSnrTemplate.end());
     auto start = out.size();
     add16(out, 0x9992); add16(out, 0);
     addString(out, upper(config.callsign));
     addString(out, upper(config.locator));
     addString(out, "Modemy 0.1.0");
     finishSet(out, start);
-    start = out.size();
-    add16(out, 0x9993); add16(out, 0);
-    for (const auto& spot : spots) {
-        addString(out, spot.callsign);
-        add32(out, spot.frequencyHz);
-        addString(out, spot.mode);
-        out.push_back(1);
-        addString(out, spot.locator);
-        add32(out, spot.utcSeconds);
+    for (const bool withSnr : {false, true}) {
+        if (!hasSnr(withSnr)) continue;
+        start = out.size();
+        add16(out, withSnr ? 0x9994 : 0x9993); add16(out, 0);
+        for (const auto& spot : spots) {
+            if (spot.snrDb.has_value() != withSnr) continue;
+            addString(out, spot.callsign);
+            add32(out, spot.frequencyHz);
+            if (spot.snrDb) out.push_back(static_cast<std::uint8_t>(*spot.snrDb));
+            addString(out, spot.mode);
+            out.push_back(1);
+            addString(out, spot.locator);
+            add32(out, spot.utcSeconds);
+        }
+        finishSet(out, start);
     }
-    finishSet(out, start);
     out[2] = static_cast<std::uint8_t>(out.size() >> 8);
     out[3] = static_cast<std::uint8_t>(out.size());
     return out;
@@ -205,10 +227,15 @@ void PskReporter::submit(const DecodedSpot& spot) {
             || spot.audioFrequencyHz > 3000 || spot.utcSeconds <= 0
             || spot.utcSeconds > UINT32_MAX) return;
     const auto now = Clock::now();
+    const bool invalidSnr = spot.snrDb && (!std::isfinite(*spot.snrDb)
+        || *spot.snrDb <= -128.5 || *spot.snrDb >= 127.5);
+    std::optional<std::int8_t> snr;
+    if (spot.snrDb && !invalidSnr)
+        snr = static_cast<std::int8_t>(std::lround(*spot.snrDb));
     ReporterSpot report{upper(spot.callsign),
         validReporterLocator(spot.locator) ? upper(spot.locator) : "",
         spot.mode, static_cast<std::uint32_t>(std::llround(config_.dialHz + spot.audioFrequencyHz)),
-        static_cast<std::uint32_t>(spot.utcSeconds)};
+        static_cast<std::uint32_t>(spot.utcSeconds), snr};
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopping_) return;
     for (auto it = recent_.begin(); it != recent_.end();) {
@@ -223,6 +250,7 @@ void PskReporter::submit(const DecodedSpot& spot) {
         error_ = "PSK Reporter queue is full; a spot was dropped";
         return;
     }
+    if (invalidSnr) error_ = "PSK Reporter SNR out of range; spot queued without SNR";
     recent_[report.callsign] = now;
     queue_.push_back(std::move(report));
     ready_.notify_one();
