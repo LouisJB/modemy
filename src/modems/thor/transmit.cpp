@@ -13,8 +13,10 @@ constexpr std::string_view kEndTextCode = "11101110000";
 constexpr std::string_view kNullCode = "11101011100";
 }
 
-TransmitModem::TransmitModem(double sampleRate, double centerFrequency)
-    : sampleRate_(sampleRate), centerFrequency_(centerFrequency) {
+TransmitModem::TransmitModem(double sampleRate, double centerFrequency,
+                             Parameters parameters)
+    : sampleRate_(sampleRate), centerFrequency_(centerFrequency),
+      parameters_(parameters) {
     // The 16-symbol, two-tone-step preamble is THOR's acquisition sequence.
     for (unsigned int i = 0; i < 16; ++i) appendSymbol(0);
     encodeCode(kNullCode);
@@ -28,7 +30,7 @@ TransmitModem::TransmitModem(double sampleRate, double centerFrequency)
 bool TransmitModem::enqueueCharacter(char character, std::string& error) {
     std::string_view code;
     if (!mfsk::varicode(character, code)) {
-        error = "Character is not available in THOR16 primary varicode";
+        error = "Character is not available in THOR primary varicode";
         return false;
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -133,17 +135,17 @@ void TransmitModem::appendSymbol(unsigned int symbol) {
 
 std::size_t TransmitModem::samplesForSymbol() {
     const auto before = static_cast<std::uint64_t>(
-        std::llround(totalSymbols_ * sampleRate_ / kBaudRate));
+        std::llround(totalSymbols_ * sampleRate_ / parameters_.baudRate));
     totalSymbols_ += 1.0;
     const auto after = static_cast<std::uint64_t>(
-        std::llround(totalSymbols_ * sampleRate_ / kBaudRate));
+        std::llround(totalSymbols_ * sampleRate_ / parameters_.baudRate));
     return static_cast<std::size_t>(after - before);
 }
 
 void TransmitModem::renderTone(float* samples, std::size_t count,
                                unsigned int tone) {
     const double frequency = centerFrequency_
-        + (static_cast<double>(tone) - 8.5) * kToneSpacing;
+        + (static_cast<double>(tone) - 8.5) * parameters_.toneSpacing;
     const double step = 2.0 * kPi * frequency / sampleRate_;
     for (std::size_t i = 0; i < count; ++i) {
         samples[i] = static_cast<float>(std::cos(phase_));

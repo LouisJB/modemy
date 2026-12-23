@@ -29,10 +29,12 @@ bool decodeVaricode(std::string_view bits, char& character) {
 }
 }
 
-ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency)
+ReceiveModem::ReceiveModem(double sampleRate, double centerFrequency,
+                           Parameters parameters)
     : sampleRate_(sampleRate), centerFrequency_(centerFrequency),
+      parameters_(parameters), symbolPeriod_(sampleRate / parameters.baudRate),
       symbolSamples_(static_cast<std::size_t>(
-          std::llround(sampleRate / kBaudRate))),
+          std::llround(symbolPeriod_))),
       scanStep_(std::max<std::size_t>(1, symbolSamples_ / 4)) {}
 
 void ReceiveModem::process(const float* samples, std::size_t count) {
@@ -43,14 +45,17 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
     while (!synchronized_ && nextScanStart_ + symbolSamples_ <= totalSamples_) {
         // Search for the 16 symbol repeating two-tone-step THOR acquisition.
         const auto available = totalSamples_ - nextScanStart_;
-        if (available < (kPreambleSymbols + 1) * symbolSamples_) break;
+        if (available < static_cast<std::uint64_t>(
+                std::ceil(kPreambleSymbols * symbolPeriod_))
+                + symbolSamples_) break;
         {
             unsigned int expectedTone = 0;
             double score = 0.0;
             double allPower = 0.0;
             for (std::size_t i = 0; i < kPreambleSymbols; ++i) {
                 expectedTone = toneFromSymbol(expectedTone, 0);
-                const auto powers = analyze(nextScanStart_ + i * symbolSamples_);
+                const auto powers = analyze(nextScanStart_
+                    + static_cast<std::uint64_t>(std::llround(i * symbolPeriod_)));
                 const double total = std::accumulate(powers.begin(), powers.end(), 0.0);
                 allPower += total;
                 score += powers[expectedTone];
@@ -58,8 +63,8 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
             if (allPower > 1.0e-9 && score / allPower > 0.52) {
                 synchronized_ = true;
                 previousTone_ = expectedTone;
-                nextSymbolStart_ = static_cast<double>(
-                    nextScanStart_ + kPreambleSymbols * symbolSamples_);
+                nextSymbolStart_ = static_cast<double>(nextScanStart_)
+                    + kPreambleSymbols * symbolPeriod_;
                 decoder_.reset();
                 deinterleaver_ = mfsk::DiagonalInterleaver(true);
                 varicodeBuffer_.clear();
@@ -73,7 +78,7 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
         const auto start = static_cast<std::uint64_t>(std::llround(nextSymbolStart_));
         if (start + symbolSamples_ > totalSamples_) break;
         decodeSymbol(start);
-        nextSymbolStart_ += static_cast<double>(symbolSamples_);
+        nextSymbolStart_ += symbolPeriod_;
     }
     pruneSamples();
 }
@@ -87,7 +92,7 @@ void ReceiveModem::reset() {
 }
 
 void ReceiveModem::setCenterFrequency(double frequency) {
-    if (std::isfinite(frequency) && frequency > 9.0 * kToneSpacing)
+    if (std::isfinite(frequency) && frequency > 9.0 * parameters_.toneSpacing)
         centerFrequency_.store(frequency);
 }
 void ReceiveModem::setTextCallback(TextCallback callback) {
@@ -104,7 +109,7 @@ std::array<double, kToneCount> ReceiveModem::analyze(std::uint64_t start) const 
 
 double ReceiveModem::tonePower(std::uint64_t start, unsigned int tone) const {
     const double frequency = centerFrequency_.load()
-        + (static_cast<double>(tone) - 8.5) * kToneSpacing;
+        + (static_cast<double>(tone) - 8.5) * parameters_.toneSpacing;
     const double coefficient = 2.0 * std::cos(2.0 * kPi * frequency / sampleRate_);
     double previous = 0.0, previousPrevious = 0.0;
     const std::uint64_t offset = start - samplesBase_;

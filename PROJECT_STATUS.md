@@ -10,7 +10,7 @@ controls, configuration, mode details, and interoperability limitations.
 ## Current functionality
 
 - RX and TX support for RTTY, RTTY WX, MFSK16/32, BPSK31/63, PSK125R,
-  SCAMPFSK, DominoEX11, THOR16, Olivia 8/250 and 8/500, Contestia 8/250 and
+  SCAMPFSK, DominoEX11, THOR16/22, Olivia 8/250 and 8/500, Contestia 8/250 and
   8/500, and MT63-1000L. Some modes remain experimental; see below.
 - RX-only FT8 monitor across 200-3000 Hz, with approximate SNR and
   previous-slot decode counts.
@@ -41,7 +41,9 @@ controls, configuration, mode details, and interoperability limitations.
   skips RSID for SCAMPFSK.
 - DominoEX11 has worked in both directions with fldigi, following an acquisition
   fix; further reliability testing is useful. DominoEX FEC is not implemented.
-- THOR16 supports the primary ASCII channel, not secondary text or images.
+- THOR16/22 support the primary ASCII channel, not secondary text or images.
+  THOR22 has fldigi-derived reference-vector coverage but still needs full
+  application interoperability and radio testing.
 - MT63-1000L remains experimental. It has clean-audio cross-tests with a
   fldigi-derived modem, but still needs full application, noisy-signal, and
   radio tests; its receiver requires accurate tuning and has no AFC.
@@ -71,7 +73,7 @@ incremental improvements to modem performance and interoperability. See
 3. Improve SCAMPFSK as needed based on that testing.
 4. Expand PSK Reporter support to additional modes.
 5. Implement and test PSK125RC5 and investigate other RC variants.
-6. Add THOR22.
+6. Test THOR22 with fldigi and over radio.
 7. Add capture of a contact callsign from received text.
 8. Add QSO templates, starting with a sign-off such as
    `btu de $callsign $callsign`.
@@ -81,6 +83,8 @@ incremental improvements to modem performance and interoperability. See
 
 ## Recently done
 
+- Added THOR22 RX/TX with fldigi-derived reference-vector coverage; full
+  application and radio interoperability testing remains.
 - Added SCAMPFSK; preliminary testing is done, with more testing and possible
   improvements still needed.
 - Added approximate FT8 SNR display and reporting to PSK Reporter; public

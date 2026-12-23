@@ -56,6 +56,12 @@ bool testAssignments() {
         std::cerr << "PSK125R RSID assignment mismatch\n";
         return false;
     }
+    if (rtty::rsid::codeForMode("THOR22", 11025.0 / 512.0) != 145
+            || !rtty::rsid::modeForCode(145)
+            || rtty::rsid::modeForCode(145)->name != "THOR22") {
+        std::cerr << "THOR22 RSID assignment mismatch\n";
+        return false;
+    }
     if (rtty::rsid::codeForMode("SCAMPFSK", 100.0 / 3.0)) {
         std::cerr << "Unexpected SCAMPFSK RSID assignment\n";
         return false;

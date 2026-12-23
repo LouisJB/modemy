@@ -21,6 +21,7 @@ and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
 | SCAMPFSK | 33.33 baud; 66.67 Hz shift; Golay FEC; experimental |
 | DominoEX11 | 18-tone IFK+, approximately 10.77 baud; no FEC |
 | THOR16 | 18-tone IFK+, 15.625 baud; convolutional FEC |
+| THOR22 | 18-tone IFK+, approximately 21.53 baud; convolutional FEC |
 | Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
 | Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | Contestia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
@@ -331,7 +332,7 @@ Press Enter to add a line break; it is transmitted as carriage return plus
 line feed. RTTY supports ASCII characters representable in ITA2 and sends
 lowercase letters as uppercase. SCAMPFSK also sends lowercase letters as
 uppercase. MFSK16, MFSK32, BPSK31, BPSK63, PSK125R, DominoEX11,
-THOR16, Olivia, and MT63-1000L
+THOR16/22, Olivia, and MT63-1000L
 preserve printable ASCII case. Unsupported characters are reported rather than
 silently substituted.
 Contestia 8/250 converts lowercase letters to uppercase and supports spaces,
@@ -339,7 +340,7 @@ line breaks, and printable characters from `!` through `Z`; other characters
 are rejected.
 
 While stopped, Backspace edits the unsent TX buffer in every mode. During
-transmission, MFSK16/32, BPSK31/63, PSK125R, SCAMPFSK, DominoEX11, and THOR16 queue a backspace after any
+transmission, MFSK16/32, BPSK31/63, PSK125R, SCAMPFSK, DominoEX11, and THOR16/22 queue a backspace after any
 already queued text; RTTY/ITA2, Olivia, Contestia, and MT63 do not support it.
 When stopped, editing already transmitted text queues a backspace for the next
 start in the supported modes; RTTY, Olivia, Contestia, and MT63 cannot erase transmitted text.
@@ -530,14 +531,16 @@ DominoEX FEC is not implemented; leave fldigi's optional FEC setting off.
 Both directions have worked with fldigi after an acquisition fix; further
 reliability testing is useful.
 
-### THOR16
+### THOR16 and THOR22
 
-THOR16 uses 18-tone IFK+ at 15.625 baud with the MFSK varicode, rate 1/2
-constraint-length-7 convolutional FEC, and 4x10 diagonal interleaver. TX sends
+THOR16 and THOR22 use 18-tone IFK+ at 15.625 and approximately 21.53 baud,
+respectively, with the MFSK varicode, rate 1/2 constraint-length-7 convolutional
+FEC, and 4x10 diagonal interleaver. TX sends
 the 16-symbol rising-tone acquisition preamble and primary text channel; RX
 locks to that preamble and decodes primary ASCII text. The secondary text and
 image channels are not implemented. THOR16 has been tested with fldigi in both
-directions and appears to work.
+directions and appears to work. THOR22 has fldigi-derived reference-vector
+coverage but still needs full application interoperability and radio testing.
 
 ### Olivia
 

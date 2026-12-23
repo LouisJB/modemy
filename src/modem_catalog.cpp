@@ -85,7 +85,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 17> kModems = {{
+constexpr std::array<ModemDescriptor, 18> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -283,6 +283,20 @@ constexpr std::array<ModemDescriptor, 17> kModems = {{
         modems::thor::kHalfSpan
     },
     {
+        "THOR22",
+        "THOR22 RX  |  18-tone IFK+  |  FEC",
+        "THOR22 TX  |  18-tone IFK+ + FEC  |  audio only",
+        "18-tone IFK+; 21.53 symbols/s",
+        "Varicode + Viterbi FEC",
+        "BW",
+        ModemFamily::Thor,
+        false,
+        false,
+        modems::thor::kThor22Parameters.baudRate,
+        modems::thor::kToneCount * modems::thor::kThor22Parameters.toneSpacing,
+        9.0 * modems::thor::kThor22Parameters.toneSpacing
+    },
+    {
         "MT63-1000L",
         "MT63-1000L RX  |  experimental",
         "MT63-1000L TX  |  experimental",
@@ -330,7 +344,7 @@ constexpr std::array<ModemDescriptor, 17> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 17>& modemCatalog() {
+const std::array<ModemDescriptor, 18>& modemCatalog() {
     return kModems;
 }
 
@@ -374,7 +388,8 @@ std::unique_ptr<ReceiveModem> createReceiveModem(
     }
     if (modem.family == ModemFamily::Thor) {
         return std::make_unique<modems::thor::ReceiveModem>(
-            settings.sampleRate, settings.centerFrequency);
+            settings.sampleRate, settings.centerFrequency,
+            modems::thor::Parameters{modem.fixedBaudRate, modem.fixedBaudRate});
     }
     if (modem.family == ModemFamily::Mt63) {
         return std::make_unique<modems::mt63::ReceiveModem>(
@@ -419,7 +434,8 @@ std::unique_ptr<TransmitModem> createTransmitModem(
             settings.sampleRate, settings.centerFrequency);
     } else if (modem.family == ModemFamily::Thor) {
         transmitter = std::make_unique<modems::thor::TransmitModem>(
-            settings.sampleRate, settings.centerFrequency);
+            settings.sampleRate, settings.centerFrequency,
+            modems::thor::Parameters{modem.fixedBaudRate, modem.fixedBaudRate});
     } else if (modem.family == ModemFamily::Mt63) {
         transmitter = std::make_unique<modems::mt63::TransmitModem>(
             settings.sampleRate, settings.centerFrequency);

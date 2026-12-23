@@ -1745,7 +1745,7 @@ int main(int argc, char** argv) {
                                 : (selected.family == rtty::ModemFamily::DominoEx
                                     ? " selected; waiting for DominoEX header"
                                     : (selected.family == rtty::ModemFamily::Thor
-                                        ? " selected; waiting for THOR16 preamble"
+                                        ? " selected; waiting for THOR preamble"
                             : (selected.family == rtty::ModemFamily::Ft8
                                 ? " selected; monitoring FT8 slots"
                                 : (selected.family == rtty::ModemFamily::Wspr

@@ -15,7 +15,8 @@ namespace rtty::modems::thor {
 
 class ReceiveModem : public ::rtty::ReceiveModem {
 public:
-    ReceiveModem(double sampleRate, double centerFrequency);
+    ReceiveModem(double sampleRate, double centerFrequency,
+                 Parameters parameters = kThor16Parameters);
     void process(const float* samples, std::size_t count) override;
     void reset() override;
     void setCenterFrequency(double centerFrequency) override;
@@ -31,6 +32,8 @@ private:
 
     double sampleRate_;
     std::atomic<double> centerFrequency_;
+    Parameters parameters_;
+    double symbolPeriod_;
     std::size_t symbolSamples_;
     std::size_t scanStep_;
     std::vector<float> samples_;

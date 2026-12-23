@@ -13,7 +13,8 @@ namespace rtty::modems::thor {
 
 class TransmitModem : public ::rtty::TransmitModem {
 public:
-    TransmitModem(double sampleRate, double centerFrequency);
+    TransmitModem(double sampleRate, double centerFrequency,
+                  Parameters parameters = kThor16Parameters);
     bool enqueueCharacter(char character, std::string& error) override;
     void finishAfterQueue() override;
     void requestStop() override;
@@ -28,6 +29,7 @@ private:
 
     double sampleRate_;
     double centerFrequency_;
+    Parameters parameters_;
     double phase_ = 0.0;
     std::uint8_t encoderState_ = 0;
     unsigned int pendingBits_ = 0;
