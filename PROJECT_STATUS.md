@@ -42,8 +42,8 @@ controls, configuration, mode details, and interoperability limitations.
 - DominoEX11 has worked in both directions with fldigi, following an acquisition
   fix; further reliability testing is useful. DominoEX FEC is not implemented.
 - THOR16/22 support the primary ASCII channel, not secondary text or images.
-  THOR22 has fldigi-derived reference-vector coverage but still needs full
-  application interoperability and radio testing.
+  THOR22 has worked with fldigi and has fldigi-derived reference-vector
+  coverage; further interoperability and radio testing is useful.
 - MT63-1000L remains experimental. It has clean-audio cross-tests with a
   fldigi-derived modem, but still needs full application, noisy-signal, and
   radio tests; its receiver requires accurate tuning and has no AFC.
@@ -54,8 +54,9 @@ controls, configuration, mode details, and interoperability limitations.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.
 - FT8 currently decodes after each receive slot and does not provide the full
   weak-signal and compound-callsign recovery of WSJT-X.
-- WSPR-2 has synthetic audio coverage. An initial WSJT-X comparison produced
-  matching decoded results, with frequency-reporting differences of
+- WSPR-2 has synthetic audio coverage and has decoded signals received from a
+  radio. An initial WSJT-X comparison produced matching decoded results, with
+  frequency-reporting differences of
   approximately 1-2 Hz; further testing across signals and conditions is
   needed. It scans lowest-tone frequencies of approximately 1250-1750 Hz and
   does not measure SNR, correct drift, subtract signals, or resolve hashed
@@ -73,7 +74,7 @@ incremental improvements to modem performance and interoperability. See
 3. Improve SCAMPFSK as needed based on that testing.
 4. Expand PSK Reporter support to additional modes.
 5. Implement and test PSK125RC5 and investigate other RC variants.
-6. Test THOR22 with fldigi and over radio.
+6. Test THOR22 further, including over radio.
 7. Add capture of a contact callsign from received text.
 8. Add QSO templates, starting with a sign-off such as
    `btu de $callsign $callsign`.
@@ -83,8 +84,8 @@ incremental improvements to modem performance and interoperability. See
 
 ## Recently done
 
-- Added THOR22 RX/TX with fldigi-derived reference-vector coverage; full
-  application and radio interoperability testing remains.
+- Added THOR22 RX/TX with fldigi-derived reference-vector coverage; it has
+  worked with fldigi, with further interoperability and radio testing needed.
 - Added SCAMPFSK; preliminary testing is done, with more testing and possible
   improvements still needed.
 - Added approximate FT8 SNR display and reporting to PSK Reporter; public

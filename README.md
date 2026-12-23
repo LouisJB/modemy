@@ -55,10 +55,11 @@ advertised by the transmitting station, not the received SNR or signal level.
 Keep the computer clock synchronized with NTP and start listening before the
 slot begins; a partially captured slot may not decode. The tuning cursor does
 not select individual WSPR signals. This experimental decoder has synthetic
-audio tests. An initial comparison with WSJT-X produced matching decoded
+audio tests and has decoded signals received from a radio. An initial
+comparison with WSJT-X produced matching decoded
 results, with frequency-reporting differences of approximately 1-2 Hz. Further
-testing is needed across signals and operating conditions, including over the
-air. It does not report SNR, correct frequency drift, subtract strong signals,
+testing is needed across signals and operating conditions. It does not report
+SNR, correct frequency drift, subtract strong signals,
 or resolve hashed callsigns; type 3 calls appear as `<...>`.
 Sensitivity and crowded-band performance may differ substantially from WSJT-X.
 The decoder adapts MIT-licensed sdrkit code and uses a WsprSharp test vector;
@@ -539,8 +540,9 @@ FEC, and 4x10 diagonal interleaver. TX sends
 the 16-symbol rising-tone acquisition preamble and primary text channel; RX
 locks to that preamble and decodes primary ASCII text. The secondary text and
 image channels are not implemented. THOR16 has been tested with fldigi in both
-directions and appears to work. THOR22 has fldigi-derived reference-vector
-coverage but still needs full application interoperability and radio testing.
+directions and appears to work. THOR22 has worked with fldigi and has
+fldigi-derived reference-vector coverage; further interoperability and radio
+testing is useful.
 
 ### Olivia
 
