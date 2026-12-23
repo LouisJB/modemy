@@ -23,6 +23,7 @@ controls, configuration, mode details, and interoperability limitations.
 - Optional serial RTS PTT, disabled by default; CAT control is not implemented.
 - RTTY tuning aid and optional AFC for RTTY and PSK, plus adjustable RX squelch.
 - Shared settings with independent RX and TX overrides, and RX text export.
+- Manual remote-contact callsign entry in TX, retained for the current session.
 - Optional TX RSID for supported modes, plus tuned-center RX detection and
   text-pane notifications.
 - Modular modem interfaces, centralized mode selection, and automated tests.
@@ -84,6 +85,8 @@ incremental improvements to modem performance and interoperability. See
 
 ## Recently done
 
+- Added manual remote-contact callsign entry in TX; automatic capture from
+  received text is not implemented.
 - Added THOR22 RX/TX with fldigi-derived reference-vector coverage; it has
   worked with fldigi, with further interoperability and radio testing needed.
 - Added SCAMPFSK; preliminary testing is done, with more testing and possible

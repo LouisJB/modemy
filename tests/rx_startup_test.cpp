@@ -592,6 +592,59 @@ bool testScampTx(const char* executable, const std::filesystem::path& directory)
     return true;
 }
 
+bool testTxContact(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home);
+    {
+        Receiver tx(executable, home, true);
+        if (!tx.waitFor("Contact: -") || !tx.send("\013")
+                || !tx.waitFor("Enter saves") || !tx.send("m0abc/p\n")
+                || !tx.waitFor("Contact callsign set: M0ABC/P")) return false;
+        tx.clearOutput();
+        if (!tx.send("\013") || !tx.waitFor("Enter saves")
+                || !tx.send("\025TEMP\033") || !tx.waitFor("unchanged"))
+            return false;
+        tx.clearOutput();
+        if (!tx.send("\013") || !tx.waitFor("Enter saves") || !tx.send("\n")
+                || !tx.waitFor("set: M0ABC/P")) return false;
+        tx.clearOutput();
+        if (!tx.send("\013") || !tx.waitFor("Enter saves") || !tx.send("\025N1@")
+                || !tx.waitFor("Use letters, digits, or /")
+                || !tx.send("\n\025n1ac\177b\n")
+                || !tx.waitFor("N1AB")) return false;
+        tx.clearOutput();
+        if (!tx.send("\013") || !tx.waitFor("Enter saves")
+                || !tx.send("\025" + std::string(33, 'A'))
+                || !tx.waitFor("limited to 32 characters") || !tx.send("\n\033")
+                || !tx.waitFor("unchanged")) return false;
+        tx.clearOutput();
+        if (!tx.send("\013") || !tx.waitFor("Enter saves") || !tx.send("\025\n")
+                || !tx.waitFor("cleared")) return false;
+        tx.clearOutput();
+        if (!tx.send("\033OQ") || !tx.waitFor("transmitting; typed text")
+                || !tx.send("\013") || !tx.waitFor("Enter saves")
+                || !tx.send("w1xyz\033OQ") || !tx.waitFor("Transmission stopped")
+                || !tx.send("\n") || !tx.waitFor("W1XYZ")
+                || !tx.send("\033[21~") || !tx.exitsWith(0)) return false;
+    }
+    if (readFile(home / ".modemy" / "tx.conf").find("W1XYZ") != std::string::npos) {
+        std::cerr << "Contact callsign was saved in settings\n";
+        return false;
+    }
+    {
+        Receiver restarted(executable, home, true);
+        if (!restarted.waitFor("Contact: -") || !restarted.send("\033[21~")
+                || !restarted.exitsWith(0)) return false;
+    }
+    const auto timerHome = home / "timer";
+    std::filesystem::create_directories(timerHome);
+    Receiver timed(executable, timerHome, true, false, true, false,
+                   "xterm", nullptr, "--tot-minutes", "0.01");
+    return timed.waitFor("Contact: -") && timed.send("\033OQ")
+        && timed.waitFor("transmitting; typed text") && timed.send("\013")
+        && timed.waitFor("Enter saves") && timed.waitFor("Time-on-transmit limit reached")
+        && timed.send("\033[21~") && timed.exitsWith(0);
+}
+
 bool testTxTuning(const char* executable, const std::filesystem::path& directory) {
     if (!testScampTx(executable, directory)) return false;
     struct KeyCase {
@@ -1048,12 +1101,13 @@ bool testWavUi(const char* executable, const std::filesystem::path& directory, b
 int main(int argc, char** argv) {
     const bool testCommon = argc == 4 && std::string(argv[1]) == "--common-config";
     const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
+    const bool testContact = argc == 3 && std::string(argv[1]) == "--tx-contact";
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
     const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
     const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
-    if (argc != 2 && !testTx && !testDisplay && !testTxWav && !testRxWav
+    if (argc != 2 && !testTx && !testContact && !testDisplay && !testTxWav && !testRxWav
             && !testRxReporting && !testCommon && !testWaterfall) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
         return 1;
@@ -1068,6 +1122,7 @@ int main(int argc, char** argv) {
     const bool success = testCommon ? testCommonConfig(argv[2], argv[3], directory / "common")
         : testWaterfall ? testWaterfallStyles(argv[2], directory / "waterfall-styles")
         : testTx ? testTxTuning(argv[2], directory / "tx")
+        : testContact ? testTxContact(argv[2], directory / "tx-contact")
         : testRxReporting ? testReporting(argv[2], directory / "reporting")
         : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)
         : testDisplay ? testRxDisplay(argv[2], directory / "display")

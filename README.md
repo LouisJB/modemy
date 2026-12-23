@@ -295,6 +295,7 @@ squelch if it interferes with reception.
 - `Ctrl+T`: Start transmission
 - `Ctrl+G`: Start or stop a steady tune tone
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
+- `Ctrl+K`: Enter or edit the remote contact's callsign
 - `Ctrl+L`: Load a WAV file for transmission (while stopped)
 - `Ctrl+E`: Start or stop WAV recording (while stopped)
 - `F3`: Clear the composed buffer (while stopped)
@@ -313,6 +314,14 @@ squelch if it interferes with reception.
 - `F11`: Configure an optional serial device for RTS PTT (while stopped)
 - `F12`: Select a mode (while stopped)
 - `Ctrl+N`: Toggle TX RSID for future transmissions (saved in `tx.conf`)
+
+The TX `Contact` field is separate from your own configured callsign. Press
+`Ctrl+K`, type the remote callsign, and press Enter to save it; Backspace edits
+it, `Ctrl+U` clears the entry, and Esc cancels. Enter an empty value to clear
+the contact. Letters are converted to uppercase; digits and `/` are also
+accepted, up to 32 characters. The callsign is held only until changed or TX
+exits: it is not saved to configuration or transmitted automatically. Entry is available while
+transmitting, and F2 can still stop TX.
 
 TX has a four-minute time-on-transmit limit by default. Set `--tot-minutes N`
 to choose another limit; `--tot-minutes 0` disables it. The limit applies to

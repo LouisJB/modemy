@@ -45,6 +45,8 @@ constexpr int kCtrlG = 7;
 constexpr int kCtrlN = 14;
 constexpr int kCtrlL = 12;
 constexpr int kCtrlE = 5;
+constexpr int kCtrlK = 11;
+constexpr int kCtrlU = 21;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
 constexpr short kPairActive = 3;
@@ -52,6 +54,7 @@ constexpr short kPairWarning = 4;
 constexpr short kPairError = 5;
 constexpr short kPairControls = 6;
 constexpr std::size_t kMaximumTextLength = 8192;
+constexpr std::size_t kMaximumContactCallsignLength = 32;
 
 class TuneToneModem final : public rtty::TransmitModem {
 public:
@@ -417,7 +420,9 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             std::optional<std::chrono::seconds> elapsed,
             const std::string& message, bool tuneMode, double totMinutes,
             const std::string& callSign, bool wavLoaded, bool wavActive,
-            bool recording) {
+            bool recording, const std::string& contactCallsign,
+            bool editingContact, const std::string& contactDraft,
+            const std::string& contactError) {
     erase();
     int rows;
     int columns;
@@ -471,6 +476,11 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvprintw(1, 2, "[%s]", state);
     attroff(style(statePair, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
+    const std::string contactLabel = "Contact: "
+        + (contactCallsign.empty() ? std::string("-") : contactCallsign);
+    mvaddnstr(1, 27, contactLabel.c_str(), std::max(0, columns - 29));
+    attroff(style(kPairInfo, A_BOLD));
+    attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "OUTPUT");
     mvaddstr(3, 2, "MODE");
     mvaddstr(4, 2, "BUFFER");
@@ -523,6 +533,13 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         ? "TUNE MODE  |  steady tone; arrows adjust frequency"
         : "TX TEXT  |  bright: output  dim: pending");
     attroff(style(kPairActive, A_BOLD));
+    if (editingContact) {
+        const std::string prompt = "Call: " + contactDraft
+            + "_  Enter saves  Esc cancels  Ctrl+U clears";
+        attron(style(kPairControls, A_BOLD));
+        mvaddnstr(6, 2, prompt.c_str(), std::max(0, columns - 4));
+        attroff(style(kPairControls, A_BOLD));
+    }
     const int textTop = 7;
     const int textBottom = std::max(textTop, rows - 4);
     const int textWidth = std::max(1, columns - 4);
@@ -556,14 +573,15 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              recording ? "Ctrl+L WAV Ctrl+E Stop recording F10 Quit F11 PTT"
-                        : "Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
+              recording ? "Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit F11 PTT"
+                        : "Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
     const std::string status = !playbackError.empty() ? playbackError
         : (playback.underflowed()
             ? "Audio underrun: TX continued; text may be corrupted"
+            : (!contactError.empty() && editingContact ? contactError
             : (playback.finishing()
                 ? "Finishing queued text; TX audio will close"
                 : (active
@@ -571,7 +589,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
                         : (rsidSkipped && !tuneMode)
                             ? "Audio output open - transmitting; RSID unavailable"
                         : "Audio output open - transmitting; typed text is sent live")
-                    : message)));
+                    : message))));
     const short statusPair = !playbackError.empty() ? kPairError
         : (playback.underflowed() || playback.finishing() ? kPairWarning
             : (active ? kPairActive : kPairWarning));
@@ -758,6 +776,10 @@ int main(int argc, char** argv) {
     bool tuneMode = false;
     bool wavActive = false;
     bool rsidSkipped = false;
+    std::string contactCallsign;
+    std::string contactDraft;
+    std::string contactError;
+    bool editingContact = false;
     std::unique_ptr<TuneToneModem> tuneTone;
     std::optional<rtty::TransmitTimer::Clock::time_point> totStarted;
     rtty::TransmitTimer transmitTimer;
@@ -847,13 +869,52 @@ int main(int argc, char** argv) {
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
                message, tuneMode, options.totMinutes, settings.callSign,
-               loadedWav != nullptr, wavActive, recorder.active());
+               loadedWav != nullptr, wavActive, recorder.active(), contactCallsign,
+               editingContact, contactDraft, contactError);
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());
         const int tuningStep = rtty::tui::tuningStep(key);
+        const bool stopKey = (playback.requested() || playback.active())
+            && (key == KEY_F(2) || key == kCtrlR || (tuneMode && key == kCtrlG));
+        if (editingContact && key != KEY_F(10) && !stopKey) {
+            if (key == 27) {
+                editingContact = false;
+                contactError.clear();
+                message = "Contact callsign unchanged";
+            } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
+                if (contactError.empty()) {
+                    contactCallsign = contactDraft;
+                    editingContact = false;
+                    message = contactCallsign.empty() ? "Contact callsign cleared"
+                        : "Contact callsign set: " + contactCallsign;
+                }
+            } else if (key == kCtrlU) {
+                contactDraft.clear();
+                contactError.clear();
+            } else if (key == KEY_BACKSPACE || key == 127 || key == 8) {
+                if (!contactDraft.empty()) contactDraft.pop_back();
+                contactError.clear();
+            } else if ((key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z')
+                    || (key >= '0' && key <= '9') || key == '/') {
+                if (contactDraft.size() == kMaximumContactCallsignLength) {
+                    contactError = "Contact callsign is limited to 32 characters";
+                } else {
+                    contactDraft.push_back(static_cast<char>(
+                        key >= 'a' && key <= 'z' ? key - 'a' + 'A' : key));
+                    contactError.clear();
+                }
+            } else if (key != ERR) {
+                contactError = "Use letters, digits, or / for the contact callsign";
+            }
+            continue;
+        }
         if (key == KEY_F(10)) {
             quit = true;
+        } else if (key == kCtrlK) {
+            contactDraft = contactCallsign;
+            contactError.clear();
+            editingContact = true;
         } else if (key == kCtrlL) {
             if (playback.requested() || playback.active()) {
                 message = "Stop transmission before loading WAV";
