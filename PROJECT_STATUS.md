@@ -52,8 +52,10 @@ controls, configuration, mode details, and interoperability limitations.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.
 - FT8 currently decodes after each receive slot and does not provide the full
   weak-signal and compound-callsign recovery of WSJT-X.
-- WSPR-2 has synthetic audio coverage; further WSJT-X and over-the-air testing
-  is needed. It scans lowest-tone frequencies of approximately 1250-1750 Hz and
+- WSPR-2 has synthetic audio coverage. An initial WSJT-X comparison produced
+  matching decoded results, with frequency-reporting differences of
+  approximately 1-2 Hz; further testing across signals and conditions is
+  needed. It scans lowest-tone frequencies of approximately 1250-1750 Hz and
   does not measure SNR, correct drift, subtract signals, or resolve hashed
   callsigns. Decoded dBm is the transmitter's advertised power, not RX SNR.
 - WAV input is not supported for the FT8 and WSPR-2 slot monitors yet.
@@ -67,13 +69,14 @@ incremental improvements to modem performance and interoperability. See
 1. Add receive SNR in dB to WSPR-2 decodes.
 2. Test SCAMPFSK more extensively.
 3. Improve SCAMPFSK as needed based on that testing.
-4. Add more PSKR modes and investigate PSK125RC5 and other RC variants.
-5. Add THOR22.
-6. Add capture of a contact callsign from received text.
-7. Add QSO templates, starting with a sign-off such as
+4. Expand PSK Reporter support to additional modes.
+5. Implement and test PSK125RC5 and investigate other RC variants.
+6. Add THOR22.
+7. Add capture of a contact callsign from received text.
+8. Add QSO templates, starting with a sign-off such as
    `btu de $callsign $callsign`.
-8. Add appendable contact logging, probably using ADIF output like fldigi.
-9. Add and display release and build version information. CMake already
+9. Add appendable contact logging, probably using ADIF output like fldigi.
+10. Add and display release and build version information. CMake already
    declares a project version; user-visible version support remains to do.
 
 ## Recently done

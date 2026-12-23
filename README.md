@@ -54,9 +54,11 @@ advertised by the transmitting station, not the received SNR or signal level.
 Keep the computer clock synchronized with NTP and start listening before the
 slot begins; a partially captured slot may not decode. The tuning cursor does
 not select individual WSPR signals. This experimental decoder has synthetic
-audio tests; further over-the-air and WSJT-X comparisons are needed. It does
-not report SNR, correct frequency drift, subtract strong signals, or resolve
-hashed callsigns; type 3 calls appear as `<...>`.
+audio tests. An initial comparison with WSJT-X produced matching decoded
+results, with frequency-reporting differences of approximately 1-2 Hz. Further
+testing is needed across signals and operating conditions, including over the
+air. It does not report SNR, correct frequency drift, subtract strong signals,
+or resolve hashed callsigns; type 3 calls appear as `<...>`.
 Sensitivity and crowded-band performance may differ substantially from WSJT-X.
 The decoder adapts MIT-licensed sdrkit code and uses a WsprSharp test vector;
 their notices are in `third_party/`.
