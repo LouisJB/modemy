@@ -3,6 +3,7 @@
 #include "rtty/rsid.hpp"
 #include "rtty/modem_menu.hpp"
 #include "rtty/path_prompt.hpp"
+#include "rtty/qso_template.hpp"
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
 #include "rtty/transmit_buffer.hpp"
@@ -23,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -47,6 +49,7 @@ constexpr int kCtrlL = 12;
 constexpr int kCtrlE = 5;
 constexpr int kCtrlK = 11;
 constexpr int kCtrlU = 21;
+constexpr int kCtrlP = 16;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
 constexpr short kPairActive = 3;
@@ -409,6 +412,28 @@ std::vector<std::vector<TextCell>> wrappedLines(
     return lines;
 }
 
+bool appendTemplate(rtty::TransmitBuffer& buffer, rtty::TransmitModem* modem,
+                    std::string_view text, std::string& error) {
+    for (char character : text) {
+        if (modem != nullptr) {
+            if (character == '\n') {
+                if (!modem->enqueueCharacter('\r', error)) return false;
+                const auto carriageReturnOrdinal = modem->queuedCharacters();
+                if (!modem->enqueueCharacter('\n', error)) {
+                    buffer.append('\r', carriageReturnOrdinal);
+                    return false;
+                }
+            } else if (!modem->enqueueCharacter(character, error)) {
+                return false;
+            }
+            buffer.append(character, modem->queuedCharacters());
+        } else {
+            buffer.append(character);
+        }
+    }
+    return true;
+}
+
 void drawUi(const rtty::TransmitBuffer::View& view,
             const rtty::AudioPlayback& playback,
             int selectedDevice, const rtty::ModemDescriptor& modem,
@@ -422,7 +447,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             const std::string& callSign, bool wavLoaded, bool wavActive,
             bool recording, const std::string& contactCallsign,
             bool editingContact, const std::string& contactDraft,
-            const std::string& contactError) {
+            const std::string& contactError, const std::string& templateError) {
     erase();
     int rows;
     int columns;
@@ -573,12 +598,13 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              recording ? "Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit F11 PTT"
-                        : "Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
+              recording ? "Ctrl+P End Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit F11 PTT"
+                        : "Ctrl+P End Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
     const std::string status = !playbackError.empty() ? playbackError
+        : (!templateError.empty() ? templateError
         : (playback.underflowed()
             ? "Audio underrun: TX continued; text may be corrupted"
             : (!contactError.empty() && editingContact ? contactError
@@ -589,7 +615,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
                         : (rsidSkipped && !tuneMode)
                             ? "Audio output open - transmitting; RSID unavailable"
                         : "Audio output open - transmitting; typed text is sent live")
-                    : message))));
+                    : message)))));
     const short statusPair = !playbackError.empty() ? kPairError
         : (playback.underflowed() || playback.finishing() ? kPairWarning
             : (active ? kPairActive : kPairWarning));
@@ -779,6 +805,7 @@ int main(int argc, char** argv) {
     std::string contactCallsign;
     std::string contactDraft;
     std::string contactError;
+    std::string templateError;
     bool editingContact = false;
     std::unique_ptr<TuneToneModem> tuneTone;
     std::optional<rtty::TransmitTimer::Clock::time_point> totStarted;
@@ -870,10 +897,11 @@ int main(int argc, char** argv) {
                                     rtty::TransmitTimer::Clock::now()),
                message, tuneMode, options.totMinutes, settings.callSign,
                loadedWav != nullptr, wavActive, recorder.active(), contactCallsign,
-               editingContact, contactDraft, contactError);
+               editingContact, contactDraft, contactError, templateError);
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());
+        if (key != ERR) templateError.clear();
         const int tuningStep = rtty::tui::tuningStep(key);
         const bool stopKey = (playback.requested() || playback.active())
             && (key == KEY_F(2) || key == kCtrlR || (tuneMode && key == kCtrlG));
@@ -915,6 +943,52 @@ int main(int argc, char** argv) {
             contactDraft = contactCallsign;
             contactError.clear();
             editingContact = true;
+        } else if (key == kCtrlP) {
+            std::string text;
+            std::string detail;
+            const bool transmitting = playback.requested() || playback.active();
+            if (tuneMode || wavActive || loadedWav) {
+                templateError = "Closing template requires text transmission";
+            } else if (playback.finishing()) {
+                templateError = "Transmission is already finishing";
+            } else if (!rtty::renderClosingTemplate(
+                    directory / "qso-templates.conf", settings.callSign,
+                    contactCallsign, text, detail)) {
+                templateError = detail;
+            } else {
+                if (!textView.text.empty() && textView.text.back() != ' '
+                        && textView.text.back() != '\n'
+                        && textView.text.back() != '\r'
+                        && text.front() != ' ' && text.front() != '\n') {
+                    text.insert(text.begin(), ' ');
+                }
+                if (textView.text.size() + text.size() > kMaximumTextLength) {
+                    templateError = "Closing template would exceed the TX buffer limit";
+                } else {
+                    auto validator = rtty::createTransmitModem(
+                        modem, {kSampleRate, baudRate, centerFrequency,
+                                options.shift, reversePolarity});
+                    rtty::TransmitBuffer scratch;
+                    if (!appendTemplate(scratch, validator.get(), text, detail)) {
+                        templateError = "Closing template is not valid for this mode: " + detail;
+                    } else if (transmitting && encoder == nullptr) {
+                        templateError = "Transmitter unavailable; closing template not queued";
+                    } else if (!appendTemplate(textBuffer,
+                                               transmitting ? encoder.get() : nullptr,
+                                               text, detail)) {
+                        templateError = "Closing template partially queued; TX continues: " + detail;
+                    } else if (transmitting) {
+                        if (playback.finishAfterQueue()) {
+                            returnAfterQueue = true;
+                            message = "Closing template queued; finishing TX";
+                        } else {
+                            templateError = "TX stopped before the closing template could finish";
+                        }
+                    } else {
+                        message = "Closing template added to TX buffer";
+                    }
+                }
+            }
         } else if (key == kCtrlL) {
             if (playback.requested() || playback.active()) {
                 message = "Stop transmission before loading WAV";

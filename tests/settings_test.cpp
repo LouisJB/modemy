@@ -1,4 +1,5 @@
 #include "rtty/settings.hpp"
+#include "rtty/qso_template.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -507,6 +508,56 @@ bool testTextSaving(const std::filesystem::path& directory) {
                  "Text save failure was not reported");
 }
 
+bool testClosingTemplate(const std::filesystem::path& directory) {
+    const auto path = directory / "qso-templates.conf";
+    std::string text;
+    std::string error;
+    const auto render = [&](const std::string& mine, const std::string& other) {
+        return rtty::renderClosingTemplate(path, mine, other, text, error);
+    };
+    if (!check(render("K1ABC", "M0ABC/P") && text == "btu M0ABC/P de K1ABC k",
+               "Default closing template substitution failed")
+            || !check(render("K1ABC", "") && text == "btu de K1ABC k",
+                      "Empty contact left extra whitespace")
+            || !check(!render("", "M0ABC") && !error.empty(),
+                      "Missing own callsign was accepted")) return false;
+    {
+        std::ofstream output(path, std::ios::binary);
+        output << "73 $otherCallsign\r\nde $myCallsign kn\r\n";
+    }
+    if (!check(render("K1ABC", "M0ABC") && text == "73 M0ABC\nde K1ABC kn",
+               "Custom multiline template substitution failed")
+            || !check(render("K1ABC", "") && text == "73\nde K1ABC kn",
+                      "Empty contact at line end left whitespace")) return false;
+    {
+        std::ofstream output(path);
+        output << "$myCallsignXYZ";
+    }
+    if (!check(!render("K1ABC", "") && error.find("myCallsignXYZ") != std::string::npos,
+               "Unknown variable was not reported")) return false;
+    {
+        std::ofstream output(path);
+        output << std::string(8193, 'a');
+    }
+    if (!check(!render("K1ABC", "") && error.find("8192") != std::string::npos,
+               "Oversized template was not rejected")) return false;
+    {
+        std::ofstream output(path);
+        output << "$otherCallsign";
+    }
+    if (!check(!render("K1ABC", "") && !error.empty(),
+               "Empty expansion was accepted")) return false;
+    {
+        std::ofstream output(path, std::ios::binary);
+        output << "bad\ttext";
+    }
+    if (!check(!render("K1ABC", "") && !error.empty(),
+               "Unsupported control character was accepted")) return false;
+    return check(!rtty::renderClosingTemplate(directory, "K1ABC", "", text, error)
+                     && !error.empty(),
+                 "Unreadable template was silently accepted");
+}
+
 }  // namespace
 
 int main() {
@@ -519,7 +570,8 @@ int main() {
     const std::filesystem::path directory(pattern);
     const bool success = testSettings(directory)
         && testCommonSettings(directory / "common")
-        && testDeviceResolution() && testTextSaving(directory);
+        && testDeviceResolution() && testTextSaving(directory)
+        && testClosingTemplate(directory);
     std::error_code error;
     std::filesystem::remove_all(directory, error);
     if (error) {

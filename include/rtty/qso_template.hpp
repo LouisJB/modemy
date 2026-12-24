@@ -1,0 +1,13 @@
+#pragma once
+
+#include <filesystem>
+#include <string>
+
+namespace rtty {
+
+bool renderClosingTemplate(const std::filesystem::path& path,
+                           const std::string& myCallsign,
+                           const std::string& otherCallsign,
+                           std::string& text, std::string& error);
+
+}  // namespace rtty

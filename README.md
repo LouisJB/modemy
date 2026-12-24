@@ -296,6 +296,7 @@ squelch if it interferes with reception.
 - `Ctrl+G`: Start or stop a steady tune tone
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
 - `Ctrl+K`: Enter or edit the remote contact's callsign
+- `Ctrl+P`: Add the closing QSO template; finish TX after sending if active
 - `Ctrl+L`: Load a WAV file for transmission (while stopped)
 - `Ctrl+E`: Start or stop WAV recording (while stopped)
 - `F3`: Clear the composed buffer (while stopped)
@@ -322,6 +323,31 @@ the contact. Letters are converted to uppercase; digits and `/` are also
 accepted, up to 32 characters. The callsign is held only until changed or TX
 exits: it is not saved to configuration or transmitted automatically. Entry is available while
 transmitting, and F2 can still stop TX.
+
+### Closing QSO template
+
+`Ctrl+P` adds a closing message to the TX buffer. During text transmission it
+queues the message and finishes TX after the queue drains, like `Ctrl+R`. While
+stopped it only adds text to the buffer; use `F2` to transmit and `Ctrl+R` to
+finish. It does not start TX automatically.
+
+The default template is `btu $otherCallsign de $myCallsign k`. To customize
+it, create `~/.modemy/qso-templates.conf` containing the message itself, for
+example:
+
+```text
+btu $otherCallsign de $myCallsign kn
+```
+
+`$myCallsign` uses your configured `call_sign` from TX or shared settings;
+it must be set. `$otherCallsign` uses the session contact set with `Ctrl+K`
+and may be empty. An empty contact omits one adjacent space where needed.
+The file is read each time `Ctrl+P` is pressed; if absent, the built-in
+default is used. It may contain multiple lines; one final line ending is
+ignored. It accepts printable ASCII and the two variables above. Unknown
+variables, unreadable files, and characters unsupported by the selected
+modem are reported without starting or finishing TX. A space is added before
+the template when needed to separate it from existing text.
 
 TX has a four-minute time-on-transmit limit by default. Set `--tot-minutes N`
 to choose another limit; `--tot-minutes 0` disables it. The limit applies to

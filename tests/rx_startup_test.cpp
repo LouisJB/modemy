@@ -592,6 +592,58 @@ bool testScampTx(const char* executable, const std::filesystem::path& directory)
     return true;
 }
 
+bool testTxClosingTemplate(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"K1ABC\"\n";
+    }
+    Receiver tx(executable, home, true);
+    if (!tx.waitFor("Contact: -") || !tx.send("HELLO\020")
+            || !tx.waitFor("Closing template added to TX buffer")
+            || !tx.waitFor(" btu de K1ABC k")
+            || !tx.noTextFor("transmitting; typed text", std::chrono::milliseconds(200)))
+        return false;
+    tx.clearOutput();
+    if (!tx.send("\033OR") || !tx.waitFor("TX buffer cleared")
+            || !tx.send("\013") || !tx.waitFor("Enter saves")
+            || !tx.send("m0abc/p\n") || !tx.waitFor("M0ABC/P")
+            || !tx.send("\033OQ") || !tx.waitFor("transmitting; typed text")
+            || !tx.send("\020") || !tx.waitFor("btu M0ABC/P de K1ABC k")
+            || !tx.waitFor("Finishing queued text")
+            || !tx.waitFor("Transmission finished; audio output closed")) return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-templates.conf");
+        output << "73 $otherCallsign de $myCallsign kn\n";
+    }
+    tx.clearOutput();
+    if (!tx.send("\020") || !tx.waitFor("73 M0ABC/P de K1ABC kn")
+            || !tx.waitFor("Closing template added to TX buffer")) return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-templates.conf");
+        output << "$unknown";
+    }
+    tx.clearOutput();
+    if (!tx.send("\020") || !tx.waitFor("Unknown closing template variable")) return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-templates.conf");
+        output << "de $myCallsign ^";
+    }
+    tx.clearOutput();
+    if (!tx.send("\033OQ") || !tx.waitFor("transmitting; typed text")
+            || !tx.send("\020") || !tx.waitFor("not valid for this mode")
+            || !tx.noTextFor("Finishing queued text", std::chrono::milliseconds(200))
+            || !tx.send("\033OQ") || !tx.waitFor("Transmission stopped")
+            || !tx.send("\033[21~") || !tx.exitsWith(0)) return false;
+
+    const auto missingHome = home / "missing-call";
+    std::filesystem::create_directories(missingHome);
+    Receiver missing(executable, missingHome, true);
+    return missing.waitFor("Contact: -") && missing.send("\020")
+        && missing.waitFor("Configure your callsign")
+        && missing.send("\033[21~") && missing.exitsWith(0);
+}
+
 bool testTxContact(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home);
     {
@@ -1102,12 +1154,14 @@ int main(int argc, char** argv) {
     const bool testCommon = argc == 4 && std::string(argv[1]) == "--common-config";
     const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
     const bool testContact = argc == 3 && std::string(argv[1]) == "--tx-contact";
+    const bool testClosing = argc == 3 && std::string(argv[1]) == "--tx-closing";
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
     const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
     const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
-    if (argc != 2 && !testTx && !testContact && !testDisplay && !testTxWav && !testRxWav
+    if (argc != 2 && !testTx && !testContact && !testClosing
+            && !testDisplay && !testTxWav && !testRxWav
             && !testRxReporting && !testCommon && !testWaterfall) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
         return 1;
@@ -1123,6 +1177,7 @@ int main(int argc, char** argv) {
         : testWaterfall ? testWaterfallStyles(argv[2], directory / "waterfall-styles")
         : testTx ? testTxTuning(argv[2], directory / "tx")
         : testContact ? testTxContact(argv[2], directory / "tx-contact")
+        : testClosing ? testTxClosingTemplate(argv[2], directory / "tx-closing")
         : testRxReporting ? testReporting(argv[2], directory / "reporting")
         : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)
         : testDisplay ? testRxDisplay(argv[2], directory / "display")

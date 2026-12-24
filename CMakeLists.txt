@@ -132,7 +132,7 @@ target_include_directories(modem_rsid PUBLIC include)
 target_compile_options(modem_rsid PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC modem_rsid)
 
-add_library(app_settings src/settings.cpp)
+add_library(app_settings src/settings.cpp src/qso_template.cpp)
 target_include_directories(app_settings PUBLIC include)
 target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -362,6 +362,9 @@ set_tests_properties(tx_tuning_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_contact_ui_test
     COMMAND rx_startup_test --tx-contact $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_contact_ui_test PROPERTIES TIMEOUT 30)
+add_test(NAME tx_closing_ui_test
+    COMMAND rx_startup_test --tx-closing $<TARGET_FILE:tx_tuning_fixture>)
+set_tests_properties(tx_closing_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME common_settings_ui_test
     COMMAND rx_startup_test --common-config
         $<TARGET_FILE:rx_startup_fixture> $<TARGET_FILE:tx_tuning_fixture>)
