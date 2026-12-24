@@ -331,13 +331,19 @@ queues the message and finishes TX after the queue drains, like `Ctrl+R`. While
 stopped it only adds text to the buffer; use `F2` to transmit and `Ctrl+R` to
 finish. It does not start TX automatically.
 
-The default template is `btu $otherCallsign de $myCallsign k`. To customize
-it, create `~/.modemy/qso-templates.conf` containing the message itself, for
-example:
+The default template is `btu $otherCallsign de $myCallsign k`. Modemy does
+not create a template file automatically. To customize it, create
+`~/.modemy/qso-templates.conf` with a text editor and enter the message
+itself, for example:
 
 ```text
 btu $otherCallsign de $myCallsign kn
 ```
+
+For example, with your callsign set to `K1ABC` and the contact set to
+`M0ABC`, this produces `btu M0ABC de K1ABC kn`. With no contact callsign,
+it produces `btu de K1ABC kn`. `k` invites a reply; `kn` asks the addressed
+station to reply.
 
 `$myCallsign` uses your configured `call_sign` from TX or shared settings;
 it must be set. `$otherCallsign` uses the session contact set with `Ctrl+K`
