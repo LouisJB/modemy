@@ -132,7 +132,7 @@ target_include_directories(modem_rsid PUBLIC include)
 target_compile_options(modem_rsid PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC modem_rsid)
 
-add_library(app_settings src/settings.cpp src/qso_template.cpp)
+add_library(app_settings src/settings.cpp src/qso_template.cpp src/adif_log.cpp)
 target_include_directories(app_settings PUBLIC include)
 target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -294,6 +294,10 @@ add_executable(settings_test tests/settings_test.cpp)
 target_link_libraries(settings_test PRIVATE app_settings)
 target_compile_options(settings_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME settings_test COMMAND settings_test)
+add_executable(adif_log_test tests/adif_log_test.cpp)
+target_link_libraries(adif_log_test PRIVATE app_settings modem_catalog)
+target_compile_options(adif_log_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME adif_log_test COMMAND adif_log_test)
 
 add_executable(psk_reporter_test tests/psk_reporter_test.cpp)
 target_link_libraries(psk_reporter_test PRIVATE psk_reporter)
@@ -365,6 +369,9 @@ set_tests_properties(tx_contact_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_closing_ui_test
     COMMAND rx_startup_test --tx-closing $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_closing_ui_test PROPERTIES TIMEOUT 30)
+add_test(NAME tx_adif_ui_test
+    COMMAND rx_startup_test --tx-log $<TARGET_FILE:tx_tuning_fixture>)
+set_tests_properties(tx_adif_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME common_settings_ui_test
     COMMAND rx_startup_test --common-config
         $<TARGET_FILE:rx_startup_fixture> $<TARGET_FILE:tx_tuning_fixture>)

@@ -592,6 +592,66 @@ bool testScampTx(const char* executable, const std::filesystem::path& directory)
     return true;
 }
 
+bool testTxAdifLog(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"K1ABC\"\n"
+                  "reporter_dial_hz=14074000\ncenter_frequency=1500\n";
+    }
+    const auto path = home / ".modemy" / "log.adi";
+    Receiver tx(executable, home, true);
+    if (!tx.waitFor("Contact: -") || !tx.send("\004") || !tx.waitFor("Enter saves")
+            || !tx.send("\n") || !tx.waitFor("callsign is required")
+            || !tx.send("m0abc/p\n") || !tx.waitFor("Log QSO:")
+            || !tx.waitFor("14.075500 MHz (USB")
+            || !tx.send("\033") || !tx.waitFor("logging cancelled")
+            || std::filesystem::exists(path)) return false;
+    tx.clearOutput();
+    if (!tx.send("\004") || !tx.waitFor("Log QSO:") || !tx.send("\n")
+            || !tx.waitFor("saved to log.adi")) return false;
+    const std::string first = readFile(path);
+    if (first.find("<CALL:7>M0ABC/P") == std::string::npos
+            || first.find("<MODE:4>RTTY") == std::string::npos
+            || first.find("<FREQ:9>14.075500") == std::string::npos
+            || first.find("<EOR>") == std::string::npos) return false;
+    tx.clearOutput();
+    if (!tx.send("\033OQ") || !tx.waitFor("transmitting; typed text")
+            || !tx.send("\004") || !tx.waitFor("Log QSO:")
+            || !tx.send("\n") || !tx.waitFor("saved to log.adi")
+            || !tx.send("\033OQ") || !tx.waitFor("Transmission stopped")) return false;
+    const std::string second = readFile(path);
+    const auto end = second.find("<EOR>");
+    if (end == std::string::npos || second.find("<EOR>", end + 5) == std::string::npos)
+        return false;
+    tx.clearOutput();
+    if (!tx.send("\033OQ") || !tx.waitFor("transmitting; typed text")
+            || !tx.send("\004") || !tx.waitFor("Log QSO:")
+            || !tx.send("\033OQ") || !tx.waitFor("Transmission stopped")
+            || !tx.send("\n") || !tx.waitFor("saved to log.adi")) return false;
+    {
+        std::ofstream damaged(path);
+        damaged << "<CALL:5>N1ABC";
+    }
+    tx.clearOutput();
+    if (!tx.send("\004") || !tx.waitFor("Log QSO:") || !tx.send("\n")
+            || !tx.waitFor("no complete final record")
+            || readFile(path) != "<CALL:5>N1ABC"
+            || !tx.send("\033") || !tx.send("\033[21~") || !tx.exitsWith(0))
+        return false;
+
+    const auto noDial = home / "no-dial";
+    std::filesystem::create_directories(noDial);
+    Receiver withoutFrequency(executable, noDial, true);
+    if (!withoutFrequency.waitFor("Contact: -") || !withoutFrequency.send("\004")
+            || !withoutFrequency.waitFor("Enter saves") || !withoutFrequency.send("n1abc\n")
+            || !withoutFrequency.waitFor("not set (omitted)")
+            || !withoutFrequency.send("\n") || !withoutFrequency.waitFor("QSO saved")
+            || !withoutFrequency.send("\033[21~") || !withoutFrequency.exitsWith(0))
+        return false;
+    return readFile(noDial / ".modemy" / "log.adi").find("<FREQ:") == std::string::npos;
+}
+
 bool testTxClosingTemplate(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home / ".modemy");
     {
@@ -1155,12 +1215,13 @@ int main(int argc, char** argv) {
     const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
     const bool testContact = argc == 3 && std::string(argv[1]) == "--tx-contact";
     const bool testClosing = argc == 3 && std::string(argv[1]) == "--tx-closing";
+    const bool testLogging = argc == 3 && std::string(argv[1]) == "--tx-log";
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
     const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
     const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
-    if (argc != 2 && !testTx && !testContact && !testClosing
+    if (argc != 2 && !testTx && !testContact && !testClosing && !testLogging
             && !testDisplay && !testTxWav && !testRxWav
             && !testRxReporting && !testCommon && !testWaterfall) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
@@ -1178,6 +1239,7 @@ int main(int argc, char** argv) {
         : testTx ? testTxTuning(argv[2], directory / "tx")
         : testContact ? testTxContact(argv[2], directory / "tx-contact")
         : testClosing ? testTxClosingTemplate(argv[2], directory / "tx-closing")
+        : testLogging ? testTxAdifLog(argv[2], directory / "tx-log")
         : testRxReporting ? testReporting(argv[2], directory / "reporting")
         : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)
         : testDisplay ? testRxDisplay(argv[2], directory / "display")

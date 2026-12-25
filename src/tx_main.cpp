@@ -1,4 +1,5 @@
 #include "rtty/audio_playback.hpp"
+#include "rtty/adif_log.hpp"
 #include "rtty/modem_catalog.hpp"
 #include "rtty/rsid.hpp"
 #include "rtty/modem_menu.hpp"
@@ -20,9 +21,11 @@
 #include <csignal>
 #include <ctime>
 #include <exception>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -50,6 +53,7 @@ constexpr int kCtrlE = 5;
 constexpr int kCtrlK = 11;
 constexpr int kCtrlU = 21;
 constexpr int kCtrlP = 16;
+constexpr int kCtrlD = 4;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
 constexpr short kPairActive = 3;
@@ -447,7 +451,9 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             const std::string& callSign, bool wavLoaded, bool wavActive,
             bool recording, const std::string& contactCallsign,
             bool editingContact, const std::string& contactDraft,
-            const std::string& contactError, const std::string& templateError) {
+            const std::string& contactError, const std::string& templateError,
+            const std::optional<rtty::AdifContact>& logPreview,
+            const std::string& logError) {
     erase();
     int rows;
     int columns;
@@ -565,6 +571,35 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         mvaddnstr(6, 2, prompt.c_str(), std::max(0, columns - 4));
         attroff(style(kPairControls, A_BOLD));
     }
+    if (logPreview) {
+        std::tm utc{};
+        gmtime_r(&logPreview->loggedAt, &utc);
+        char timestamp[32]{};
+        std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S UTC", &utc);
+        std::ostringstream frequency;
+        if (logPreview->dialHz != 0) {
+            const auto rfHz = logPreview->dialHz + logPreview->audioHz;
+            frequency << rfHz / 1000000 << '.'
+                      << std::setfill('0') << std::setw(6)
+                      << rfHz % 1000000 << " MHz (USB: dial "
+                      << logPreview->dialHz << " + audio "
+                      << logPreview->audioHz << " Hz)";
+        } else {
+            frequency << "not set (omitted)";
+        }
+        const std::string heading = "Log QSO: " + logPreview->callsign
+            + "  Mode: " + logPreview->modem;
+        const std::string details = std::string("Time: ") + timestamp + "  Station: "
+            + (logPreview->stationCallsign.empty() ? "-" : logPreview->stationCallsign);
+        const std::string frequencyLabel = "Frequency: " + frequency.str();
+        attron(style(kPairControls, A_BOLD));
+        mvaddnstr(6, 2, heading.c_str(), std::max(0, columns - 4));
+        mvaddnstr(7, 2, details.c_str(), std::max(0, columns - 4));
+        mvaddnstr(8, 2, frequencyLabel.c_str(), std::max(0, columns - 4));
+        mvaddnstr(9, 2, "Enter saves to log.adi; Esc cancels",
+                  std::max(0, columns - 4));
+        attroff(style(kPairControls, A_BOLD));
+    }
     const int textTop = 7;
     const int textBottom = std::max(textTop, rows - 4);
     const int textWidth = std::max(1, columns - 4);
@@ -578,6 +613,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         if (row >= textBottom) {
             break;
         }
+        if (logPreview && row <= 9) continue;
         for (std::size_t column = 0; column < lines[i].size(); ++column) {
             const auto& cell = lines[i][column];
             const attr_t cellStyle = cell.written
@@ -598,12 +634,13 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              recording ? "Ctrl+P End Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit F11 PTT"
-                        : "Ctrl+P End Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
+              recording ? "Ctrl+D Log Ctrl+P End Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit"
+                        : "Ctrl+D Log Ctrl+P End Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
     const std::string status = !playbackError.empty() ? playbackError
+        : (!logError.empty() ? logError
         : (!templateError.empty() ? templateError
         : (playback.underflowed()
             ? "Audio underrun: TX continued; text may be corrupted"
@@ -615,7 +652,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
                         : (rsidSkipped && !tuneMode)
                             ? "Audio output open - transmitting; RSID unavailable"
                         : "Audio output open - transmitting; typed text is sent live")
-                    : message)))));
+                    : message))))));
     const short statusPair = !playbackError.empty() ? kPairError
         : (playback.underflowed() || playback.finishing() ? kPairWarning
             : (active ? kPairActive : kPairWarning));
@@ -806,10 +843,28 @@ int main(int argc, char** argv) {
     std::string contactDraft;
     std::string contactError;
     std::string templateError;
+    std::string logError;
     bool editingContact = false;
+    bool contactForLog = false;
+    std::optional<rtty::AdifContact> logPreview;
     std::unique_ptr<TuneToneModem> tuneTone;
     std::optional<rtty::TransmitTimer::Clock::time_point> totStarted;
     rtty::TransmitTimer transmitTimer;
+    const auto prepareLog = [&]() {
+        const std::time_t now = std::time(nullptr);
+        if (now == static_cast<std::time_t>(-1)) {
+            logError = "Cannot determine current UTC time";
+            return;
+        }
+        rtty::AdifContact contact{contactCallsign, settings.callSign,
+            std::string(modems[static_cast<std::size_t>(selectedModem)].name),
+            settings.reporterDialHz,
+            static_cast<std::uint64_t>(std::llround(centerFrequency)), now};
+        std::string record;
+        if (rtty::adifRecord(contact, record, logError)) {
+            logPreview = std::move(contact);
+        }
+    };
     const auto settleFinishedPlayback = [&]() {
         if (tuneMode && !playback.requested() && !playback.active()) {
             const std::string playbackError = playback.error();
@@ -897,25 +952,52 @@ int main(int argc, char** argv) {
                                     rtty::TransmitTimer::Clock::now()),
                message, tuneMode, options.totMinutes, settings.callSign,
                loadedWav != nullptr, wavActive, recorder.active(), contactCallsign,
-               editingContact, contactDraft, contactError, templateError);
+               editingContact, contactDraft, contactError, templateError,
+               logPreview, logError);
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());
-        if (key != ERR) templateError.clear();
+        if (key != ERR) {
+            templateError.clear();
+            if (!logPreview) logError.clear();
+        }
         const int tuningStep = rtty::tui::tuningStep(key);
         const bool stopKey = (playback.requested() || playback.active())
             && (key == KEY_F(2) || key == kCtrlR || (tuneMode && key == kCtrlG));
+        if (logPreview && key != KEY_F(10) && !stopKey) {
+            if (key == 27) {
+                logPreview.reset();
+                logError.clear();
+                message = "QSO logging cancelled";
+            } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
+                if (rtty::appendAdifContact(directory / "log.adi", *logPreview, logError)) {
+                    logPreview.reset();
+                    message = "QSO saved to log.adi";
+                    logError = message;
+                }
+            }
+            continue;
+        }
         if (editingContact && key != KEY_F(10) && !stopKey) {
             if (key == 27) {
                 editingContact = false;
+                contactForLog = false;
                 contactError.clear();
                 message = "Contact callsign unchanged";
             } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
                 if (contactError.empty()) {
+                    if (contactForLog && !rtty::validContactCallsign(contactDraft)) {
+                        contactError = "A contact callsign is required to log a QSO";
+                        continue;
+                    }
                     contactCallsign = contactDraft;
                     editingContact = false;
                     message = contactCallsign.empty() ? "Contact callsign cleared"
                         : "Contact callsign set: " + contactCallsign;
+                    if (contactForLog) {
+                        contactForLog = false;
+                        prepareLog();
+                    }
                 }
             } else if (key == kCtrlU) {
                 contactDraft.clear();
@@ -942,7 +1024,19 @@ int main(int argc, char** argv) {
         } else if (key == kCtrlK) {
             contactDraft = contactCallsign;
             contactError.clear();
+            contactForLog = false;
             editingContact = true;
+        } else if (key == kCtrlD) {
+            logError.clear();
+            if (contactCallsign.empty()) {
+                contactDraft.clear();
+                contactError.clear();
+                contactForLog = true;
+                editingContact = true;
+                message = "Enter the contact callsign to log this QSO";
+            } else {
+                prepareLog();
+            }
         } else if (key == kCtrlP) {
             std::string text;
             std::string detail;

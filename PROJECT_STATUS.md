@@ -26,6 +26,8 @@ controls, configuration, mode details, and interoperability limitations.
 - Manual remote-contact callsign entry in TX, retained for the current session.
 - Editable closing QSO template in TX (`Ctrl+P`), with callsign substitution
   and queued transmission finish; see the [README](README.md#closing-qso-template).
+- Manual ADIF contact logging in TX (`Ctrl+D`), with a review screen and
+  USB-assumed frequency calculated from the configured dial and TX audio center.
 - Optional TX RSID for supported modes, plus tuned-center RX detection and
   text-pane notifications.
 - Modular modem interfaces, centralized mode selection, and automated tests.
@@ -80,7 +82,7 @@ incremental improvements to modem performance and interoperability. See
 6. Test THOR22 further, including over radio.
 7. Add capture of a contact callsign from received text.
 8. Add further QSO templates as needed.
-9. Add appendable contact logging, probably using ADIF output like fldigi.
+9. Extend contact logging with additional QSO details as needed.
 10. Add and display release and build version information. CMake already
    declares a project version; user-visible version support remains to do.
 
@@ -89,6 +91,8 @@ incremental improvements to modem performance and interoperability. See
 - Added manual remote-contact callsign entry in TX; automatic capture from
   received text is not implemented.
 - Added an editable closing QSO template with configured and contact callsigns.
+- Added manual append-only ADIF contact logging; frequency uses the configured
+  dial and TX audio center with an assumed USB radio setting.
 - Added THOR22 RX/TX with fldigi-derived reference-vector coverage; it has
   worked with fldigi, with further interoperability and radio testing needed.
 - Added SCAMPFSK; preliminary testing is done, with more testing and possible

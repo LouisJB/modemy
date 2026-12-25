@@ -297,6 +297,7 @@ squelch if it interferes with reception.
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
 - `Ctrl+K`: Enter or edit the remote contact's callsign
 - `Ctrl+P`: Add the closing QSO template; finish TX after sending if active
+- `Ctrl+D`: Review and append a QSO to the ADIF log
 - `Ctrl+L`: Load a WAV file for transmission (while stopped)
 - `Ctrl+E`: Start or stop WAV recording (while stopped)
 - `F3`: Clear the composed buffer (while stopped)
@@ -354,6 +355,33 @@ ignored. It accepts printable ASCII and the two variables above. Unknown
 variables, unreadable files, and characters unsupported by the selected
 modem are reported without starting or finishing TX. A space is added before
 the template when needed to separate it from existing text.
+
+### QSO logging
+
+Press `Ctrl+D` in TX to review a contact and press Enter to append it to
+`~/.modemy/log.adi`; Esc cancels. If the contact callsign is empty, the app
+first prompts for it. Otherwise, use `Ctrl+K` to change it before logging.
+Logging is manual and does not transmit or stop TX. The date and time are UTC
+at the moment the review is opened, not a measured QSO start time.
+
+The frequency assumes **USB**, including for RTTY: configured dial frequency
+plus the TX audio center, rounded to the nearest hertz. Confirm this matches
+your radio; it is not a live VFO reading. If no dial frequency is configured,
+the frequency is omitted. For example, set the shared value in
+`~/.modemy/common.conf` and restart TX:
+
+```text
+reporter_dial_hz=14074000
+```
+
+TX-specific settings can override the shared value. A value set only in RX
+settings is not automatically shared with TX. ADIF records include the
+contact, UTC date/time, ADIF mode and available submode, and your station
+callsign if configured. The original Modemy mode and, when available, the
+configured dial and audio frequencies are retained in application-specific
+fields. SCAMPFSK uses the ADIF `FSK` mode; variants without a matching ADIF
+submode use their parent mode. Save errors are displayed; if a write or sync
+fails, inspect the log before retrying to avoid duplicate or partial records.
 
 TX has a four-minute time-on-transmit limit by default. Set `--tot-minutes N`
 to choose another limit; `--tot-minutes 0` disables it. The limit applies to
