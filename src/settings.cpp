@@ -1,4 +1,5 @@
 #include "rtty/settings.hpp"
+#include "rtty/flrig.hpp"
 
 #include <array>
 #include <cerrno>
@@ -148,6 +149,10 @@ bool readCommonSettings(const std::filesystem::path& path, CommonSettings& commo
             std::uint64_t value = 0;
             input >> value;
             common.reporterDialHz = value;
+        } else if (key == "flrig_endpoint") {
+            std::string value;
+            input >> std::quoted(value);
+            common.flrigEndpoint = value;
         } else if (key == "modem") {
             std::string value;
             input >> std::quoted(value);
@@ -180,6 +185,7 @@ bool readCommonSettings(const std::filesystem::path& path, CommonSettings& commo
             || (common.reporterLocator && (common.reporterLocator->size() > 6
                 || common.reporterLocator->find_first_of("\n\r\t") != std::string::npos))
             || (common.reporterDialHz && *common.reporterDialHz > UINT32_MAX - 3000U)
+            || (common.flrigEndpoint && !validFlrigEndpoint(*common.flrigEndpoint))
             || (common.modem && common.modem->empty())
             || (common.baudRate && (!std::isfinite(*common.baudRate) || *common.baudRate <= 0))
             || (common.centerFrequency && !std::isfinite(*common.centerFrequency))
@@ -269,6 +275,8 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> std::quoted(settings.reporterLocator);
         } else if (version >= 11 && key == "reporter_dial_hz") {
             input >> settings.reporterDialHz;
+        } else if (version >= 12 && key == "flrig_endpoint") {
+            input >> std::quoted(settings.flrigEndpoint);
         } else if (version >= 11 && key == "psk_reporter_enabled") {
             input >> pskReporter;
         } else {
@@ -326,6 +334,7 @@ static bool loadSettingsImpl(const std::filesystem::path& path, AppSettings& set
         if (common->callSign) loaded.callSign = *common->callSign;
         if (common->reporterLocator) loaded.reporterLocator = *common->reporterLocator;
         if (common->reporterDialHz) loaded.reporterDialHz = *common->reporterDialHz;
+        if (common->flrigEndpoint) loaded.flrigEndpoint = *common->flrigEndpoint;
         if (common->modem) loaded.modem = *common->modem;
         if (common->baudRate) loaded.baudRate = *common->baudRate;
         if (common->centerFrequency) loaded.centerFrequency = *common->centerFrequency;
@@ -410,6 +419,7 @@ static bool loadSettingsImpl(const std::filesystem::path& path, AppSettings& set
             || loaded.reporterLocator.size() > 6
             || loaded.reporterLocator.find_first_of("\n\r\t") != std::string::npos
             || loaded.reporterDialHz > UINT32_MAX - 3000U
+            || !validFlrigEndpoint(loaded.flrigEndpoint)
             || !validPttPort(loaded.pttPort)) {
         error = "Invalid settings values in " + path.string();
         return false;
@@ -449,6 +459,10 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
             || settings.reporterLocator.find_first_of("\n\r\t") != std::string::npos
             || settings.reporterDialHz > UINT32_MAX - 3000U) {
         error = "Invalid PSK Reporter locator or dial frequency";
+        return false;
+    }
+    if (!validFlrigEndpoint(settings.flrigEndpoint)) {
+        error = "Invalid flrig endpoint; expected server:port";
         return false;
     }
     if (settings.squelchThresholdDbfs < kSquelchMinDbfs
@@ -524,6 +538,9 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
     if (writeShared("reporter_dial_hz", settings.reporterDialHz
             != settings.common.reporterDialHz.value_or(defaults.reporterDialHz)))
         output << "reporter_dial_hz=" << settings.reporterDialHz << '\n';
+    if (writeShared("flrig_endpoint", settings.flrigEndpoint
+            != settings.common.flrigEndpoint.value_or(defaults.flrigEndpoint)))
+        output << "flrig_endpoint=" << std::quoted(settings.flrigEndpoint) << '\n';
     output << "psk_reporter_enabled=" << (settings.pskReporterEnabled ? 1 : 0) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());

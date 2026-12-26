@@ -20,14 +20,15 @@ controls, configuration, mode details, and interoperability limitations.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
 - RX/TX WAV recording and WAV playback, with RX file input and PTT-aware TX.
-- Optional serial RTS PTT, disabled by default; CAT control is not implemented.
+- Optional serial RTS PTT and flrig XML-RPC VFO A readout. Direct CAT control
+  and flrig-based PTT or tuning are not implemented.
 - RTTY tuning aid and optional AFC for RTTY and PSK, plus adjustable RX squelch.
 - Shared settings with independent RX and TX overrides, and RX text export.
 - Manual remote-contact callsign entry in TX, retained for the current session.
 - Editable closing QSO template in TX (`Ctrl+P`), with callsign substitution
   and queued transmission finish; see the [README](README.md#closing-qso-template).
 - Manual ADIF contact logging in TX (`Ctrl+D`), with a review screen and
-  USB-assumed frequency calculated from the configured dial and TX audio center.
+  USB-assumed frequency calculated from the manual or flrig dial and TX audio center.
 - Optional TX RSID for supported modes, plus tuned-center RX detection and
   text-pane notifications.
 - Modular modem interfaces, centralized mode selection, and automated tests.
@@ -56,6 +57,10 @@ controls, configuration, mode details, and interoperability limitations.
   testing. Squelch can suppress delayed decoded text.
 - RTS PTT has worked in a user radio test, but behavior depends on the radio,
   serial device, and driver. See the README for operating precautions.
+- flrig VFO input has fake-server tests; RX and TX readouts were checked
+  against a running flrig with a connected radio using test audio. Further
+  on-air and logging tests are useful. Polling cannot detect every brief
+  frequency change between reads.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.
 - FT8 currently decodes after each receive slot and does not provide the full
   weak-signal and compound-callsign recovery of WSJT-X.

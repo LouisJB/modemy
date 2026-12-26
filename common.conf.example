@@ -4,6 +4,7 @@ modemy-common 1
 # call_sign="K1ABC"
 # reporter_locator="FN42"
 # reporter_dial_hz=14074000
+# flrig_endpoint="127.0.0.1:12345"
 # modem="RTTY"
 # baud_rate=45.45
 # center_frequency=2210

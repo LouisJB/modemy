@@ -115,7 +115,8 @@ bool validReporterConfig(const ReporterConfig& config, std::string& error) {
         error = "PSK Reporter requires a valid receiver callsign";
     } else if (!validReporterLocator(config.locator)) {
         error = "PSK Reporter requires a 4- or 6-character Maidenhead locator";
-    } else if (config.dialHz == 0 || config.dialHz > UINT32_MAX - 3000U) {
+    } else if ((!config.dynamicDial && config.dialHz == 0)
+            || config.dialHz > UINT32_MAX - 3000U) {
         error = "PSK Reporter requires a valid USB dial frequency in Hz";
     } else {
         error.clear();
@@ -221,7 +222,12 @@ std::size_t PskReporter::stop() {
 }
 
 void PskReporter::submit(const DecodedSpot& spot) {
+    submit(spot, config_.dialHz);
+}
+
+void PskReporter::submit(const DecodedSpot& spot, std::uint64_t dialHz) {
     if (!validReporterCallsign(spot.callsign)
+            || dialHz == 0 || dialHz > UINT32_MAX - 3000U
             || (spot.mode != "FT8" && spot.mode != "WSPR")
             || !std::isfinite(spot.audioFrequencyHz) || spot.audioFrequencyHz < 0
             || spot.audioFrequencyHz > 3000 || spot.utcSeconds <= 0
@@ -234,7 +240,7 @@ void PskReporter::submit(const DecodedSpot& spot) {
         snr = static_cast<std::int8_t>(std::lround(*spot.snrDb));
     ReporterSpot report{upper(spot.callsign),
         validReporterLocator(spot.locator) ? upper(spot.locator) : "",
-        spot.mode, static_cast<std::uint32_t>(std::llround(config_.dialHz + spot.audioFrequencyHz)),
+        spot.mode, static_cast<std::uint32_t>(std::llround(dialHz + spot.audioFrequencyHz)),
         static_cast<std::uint32_t>(spot.utcSeconds), snr};
     std::lock_guard<std::mutex> lock(mutex_);
     if (stopping_) return;

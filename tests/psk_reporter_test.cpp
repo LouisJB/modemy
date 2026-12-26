@@ -118,6 +118,7 @@ bool testValidation() {
         && !rtty::validReporterConfig({"", "FN42", 14074000}, error) && !error.empty()
         && !rtty::validReporterConfig({"N1DQ", "ZZ99", 14074000}, error)
         && !rtty::validReporterConfig({"N1DQ", "FN42", 0}, error)
+        && rtty::validReporterConfig({"N1DQ", "FN42", 0, true}, error)
         && !rtty::validReporterConfig({"N1DQ", "FN42", UINT32_MAX}, error)
         && !rtty::validReporterCallsign("<...>")
         && !rtty::validReporterCallsign("N1//DQ")
@@ -193,6 +194,20 @@ bool testLoopback() {
             && verifyPacket(packet, {
                 {"K2XYZ", "", "FT8", 14075200, 1700000030, std::nullopt}
             }, "FN42");
+    }
+    if (correct) {
+        rtty::PskReporter reporter({"N1DQ", "FN42", 0, true}, "127.0.0.1",
+                                   std::to_string(ntohs(address.sin_port)),
+                                   std::chrono::seconds(5));
+        reporter.submit({"K3XYZ", "", "FT8", 1200, 1700000030}, 7074000);
+        reporter.submit({"K4XYZ", "", "WSPR", 1500, 1700000030}, 14095600);
+        reporter.submit({"K5XYZ", "", "FT8", 1000, 1700000030}, 0);
+        const auto unsent = reporter.stop();
+        const auto packet = receive();
+        correct = unsent == 0 && !packet.empty() && verifyPacket(packet, {
+            {"K3XYZ", "", "FT8", 7075200, 1700000030, std::nullopt},
+            {"K4XYZ", "", "WSPR", 14097100, 1700000030, std::nullopt}
+        }, "FN42");
     }
     close(fd);
     return correct;

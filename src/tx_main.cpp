@@ -7,6 +7,7 @@
 #include "rtty/qso_template.hpp"
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
+#include "rtty/flrig.hpp"
 #include "rtty/transmit_buffer.hpp"
 #include "rtty/transmit_timer.hpp"
 #include "rtty/wav.hpp"
@@ -453,7 +454,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             bool editingContact, const std::string& contactDraft,
             const std::string& contactError, const std::string& templateError,
             const std::optional<rtty::AdifContact>& logPreview,
-            const std::string& logError) {
+            const std::string& logError, const rtty::FlrigVfo* flrig,
+            std::uint64_t manualDialHz) {
     erase();
     int rows;
     int columns;
@@ -509,7 +511,16 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     attron(style(kPairInfo, A_BOLD));
     const std::string contactLabel = "Contact: "
         + (contactCallsign.empty() ? std::string("-") : contactCallsign);
-    mvaddnstr(1, 27, contactLabel.c_str(), std::max(0, columns - 29));
+    const auto hz = flrig ? flrig->frequency()
+        : (manualDialHz != 0 ? std::optional<std::uint64_t>(manualDialHz) : std::nullopt);
+    const std::string vfoLabel = flrig
+        ? (hz ? "VFO A " + std::to_string(*hz) + " Hz" : "FLRIG N/A")
+        : (hz ? "VFO CFG " + std::to_string(*hz) + " Hz" : "VFO CFG N/A");
+    const bool vfoOnHeader = columns >= 54 + static_cast<int>(vfoLabel.size());
+    mvaddnstr(1, 27, contactLabel.c_str(),
+              std::max(0, (vfoOnHeader ? 51 : columns - 2) - 27));
+    if (vfoOnHeader)
+        mvaddnstr(1, 52, vfoLabel.c_str(), std::max(0, columns - 54));
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "OUTPUT");
@@ -517,8 +528,11 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddstr(4, 2, "BUFFER");
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairActive, A_BOLD));
-    mvaddnstr(2, 11, deviceLabel(selectedDevice).c_str(),
-              std::max(0, columns - 13));
+    const int vfoColumn = std::max(11, columns - 2 - static_cast<int>(vfoLabel.size()));
+    mvaddnstr(2, 11, deviceLabel(selectedDevice).c_str(), std::max(0,
+              (vfoOnHeader ? columns - 2 : vfoColumn - 1) - 11));
+    if (!vfoOnHeader)
+        mvaddnstr(2, vfoColumn, vfoLabel.c_str(), std::max(0, columns - vfoColumn - 2));
     attroff(style(kPairActive, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(3, 11, "Baud");
@@ -639,12 +653,14 @@ void drawUi(const rtty::TransmitBuffer::View& view,
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
+    const std::string flrigError = flrig && !hz ? flrig->error() : "";
     const std::string status = !playbackError.empty() ? playbackError
         : (!logError.empty() ? logError
         : (!templateError.empty() ? templateError
         : (playback.underflowed()
             ? "Audio underrun: TX continued; text may be corrupted"
             : (!contactError.empty() && editingContact ? contactError
+            : (!flrigError.empty() ? "FLRIG N/A: " + flrigError
             : (playback.finishing()
                 ? "Finishing queued text; TX audio will close"
                 : (active
@@ -652,7 +668,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
                         : (rsidSkipped && !tuneMode)
                             ? "Audio output open - transmitting; RSID unavailable"
                         : "Audio output open - transmitting; typed text is sent live")
-                    : message))))));
+                    : message)))))));
     const short statusPair = !playbackError.empty() ? kPairError
         : (playback.underflowed() || playback.finishing() ? kPairWarning
             : (active ? kPairActive : kPairWarning));
@@ -742,6 +758,15 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    std::unique_ptr<rtty::FlrigVfo> flrig;
+    if (!settings.flrigEndpoint.empty()) {
+        try {
+            flrig = std::make_unique<rtty::FlrigVfo>(settings.flrigEndpoint);
+        } catch (const std::exception& failure) {
+            std::cerr << "Cannot start flrig: " << failure.what() << '\n';
+            return 1;
+        }
+    }
     rtty::WavRecorder recorder;
     if (!options.recordPath.empty()) {
         std::string wavError;
@@ -851,6 +876,13 @@ int main(int argc, char** argv) {
     std::optional<rtty::TransmitTimer::Clock::time_point> totStarted;
     rtty::TransmitTimer transmitTimer;
     const auto prepareLog = [&]() {
+        const auto flrigHz = flrig ? flrig->frequency() : std::nullopt;
+        if (flrig && !flrigHz) {
+            logError = "Cannot log QSO: flrig VFO A unavailable";
+            const auto reason = flrig->error();
+            if (!reason.empty()) logError += ": " + reason;
+            return;
+        }
         const std::time_t now = std::time(nullptr);
         if (now == static_cast<std::time_t>(-1)) {
             logError = "Cannot determine current UTC time";
@@ -858,7 +890,7 @@ int main(int argc, char** argv) {
         }
         rtty::AdifContact contact{contactCallsign, settings.callSign,
             std::string(modems[static_cast<std::size_t>(selectedModem)].name),
-            settings.reporterDialHz,
+            flrig ? *flrigHz : settings.reporterDialHz,
             static_cast<std::uint64_t>(std::llround(centerFrequency)), now};
         std::string record;
         if (rtty::adifRecord(contact, record, logError)) {
@@ -953,7 +985,7 @@ int main(int argc, char** argv) {
                message, tuneMode, options.totMinutes, settings.callSign,
                loadedWav != nullptr, wavActive, recorder.active(), contactCallsign,
                editingContact, contactDraft, contactError, templateError,
-               logPreview, logError);
+               logPreview, logError, flrig.get(), settings.reporterDialHz);
         const int key = getch();
         settleFinishedPlayback();
         textView = textBuffer.view(playback.writtenCharacters());
@@ -970,7 +1002,10 @@ int main(int argc, char** argv) {
                 logError.clear();
                 message = "QSO logging cancelled";
             } else if (key == '\n' || key == '\r' || key == KEY_ENTER) {
-                if (rtty::appendAdifContact(directory / "log.adi", *logPreview, logError)) {
+                if (flrig && flrig->frequency() != std::optional<std::uint64_t>(logPreview->dialHz)) {
+                    logPreview.reset();
+                    logError = "flrig VFO changed or unavailable; press Ctrl+D to retry";
+                } else if (rtty::appendAdifContact(directory / "log.adi", *logPreview, logError)) {
                     logPreview.reset();
                     message = "QSO saved to log.adi";
                     logError = message;

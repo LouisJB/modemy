@@ -13,6 +13,7 @@ int main() {
         {"[12:34:56 UTC FT8]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz]", RxMarker::Ft8},
+        {"[12:34:56 UTC FT8 VFO A 14.074000 MHz]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 (last decodes: 0)]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz (last decodes: 12)]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2 VFO CFG 14.095600 MHz]", RxMarker::Ft8},
@@ -61,6 +62,14 @@ int main() {
     rtty::tui::appendConfiguredVfoToSlotHeader(fractional, 1836601);
     if (fractional != "[00:00:00 UTC FT8 VFO CFG 1.836601 MHz]") {
         std::cerr << "Configured VFO lost frequency precision\n";
+        return 1;
+    }
+    std::string live = "[00:00:00 UTC FT8]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(live, 14074000, true);
+    rtty::tui::appendConfiguredVfoToSlotHeader(live, 14074000, true);
+    if (live != "[00:00:00 UTC FT8 VFO A 14.074000 MHz]"
+            || rtty::tui::rxMarker(live) != RxMarker::Ft8) {
+        std::cerr << "Live VFO slot marker was not formatted correctly\n";
         return 1;
     }
     std::string counted = "[00:00:15 UTC FT8 (last decodes: 12)]";

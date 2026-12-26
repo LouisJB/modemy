@@ -28,6 +28,7 @@ public:
     void setCenterFrequency(double centerFrequency) override;
     void setTextCallback(TextCallback callback) override;
     void setSpotCallback(std::function<void(const DecodedSpot&)> callback);
+    void setSlotCallback(std::function<void(std::int64_t)> callback);
 
     // The timestamp is the estimated UTC time at the end of this audio block.
     void processAt(const float* samples, std::size_t count,
@@ -54,6 +55,7 @@ private:
     std::atomic<bool> stopping_{false};
     TextCallback callback_;
     std::function<void(const DecodedSpot&)> spotCallback_;
+    std::function<void(std::int64_t)> slotCallback_;
     std::mutex mutex_;
     std::condition_variable ready_;
     std::deque<Slot> slots_;

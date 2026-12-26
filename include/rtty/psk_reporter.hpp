@@ -19,6 +19,7 @@ struct ReporterConfig {
     std::string callsign;
     std::string locator;
     std::uint64_t dialHz = 0;
+    bool dynamicDial = false;
 };
 
 struct ReporterSpot {
@@ -47,6 +48,7 @@ public:
     PskReporter& operator=(const PskReporter&) = delete;
 
     void submit(const DecodedSpot& spot);
+    void submit(const DecodedSpot& spot, std::uint64_t dialHz);
     std::size_t stop();
     bool active() const;
     std::string error() const;

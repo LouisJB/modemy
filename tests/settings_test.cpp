@@ -42,6 +42,7 @@ bool testSettings(const std::filesystem::path& directory) {
     original.callSign = "KD2YCK";
     original.reporterLocator = "FN42ab";
     original.reporterDialHz = 14074000;
+    original.flrigEndpoint = "localhost:12345";
     original.pskReporterEnabled = true;
     original.outputLevelPercent = 45;
     original.pttPort = "/dev/serial/by-id/USB \"radio\"";
@@ -71,6 +72,7 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.callSign == original.callSign
                       && loaded.reporterLocator == original.reporterLocator
                       && loaded.reporterDialHz == original.reporterDialHz
+                      && loaded.flrigEndpoint == original.flrigEndpoint
                       && loaded.pskReporterEnabled
                       && loaded.outputLevelPercent == original.outputLevelPercent
                       && loaded.pttPort == original.pttPort,
@@ -93,6 +95,7 @@ bool testSettings(const std::filesystem::path& directory) {
                    && contents.find("call_sign=\"KD2YCK\"\n") != std::string::npos
                    && contents.find("reporter_locator=\"FN42ab\"\n") != std::string::npos
                    && contents.find("reporter_dial_hz=14074000\n") != std::string::npos
+                   && contents.find("flrig_endpoint=\"localhost:12345\"\n") != std::string::npos
                    && contents.find("psk_reporter_enabled=1\n") != std::string::npos
                    && contents.find("ptt_port=\"/dev/serial/by-id/USB \\\"radio\\\"\"\n")
                        != std::string::npos,
@@ -132,7 +135,7 @@ bool testSettings(const std::filesystem::path& directory) {
     if (!check(rtty::loadSettings(path, loaded, found, error) && found
                && !loaded.afcEnabled && loaded.pttPort.empty()
                && !loaded.pskReporterEnabled && loaded.reporterDialHz == 0
-               && loaded.reporterLocator.empty(),
+               && loaded.reporterLocator.empty() && loaded.flrigEndpoint.empty(),
                "Legacy settings did not default AFC and PTT to off")) {
         return false;
     }
@@ -373,7 +376,8 @@ bool testCommonSettings(const std::filesystem::path& directory) {
         std::ofstream common(commonPath);
         common << "modemy-common 1\n# Shared station and tuning settings\n"
                << "call_sign=\"" << call << "\"\nreporter_locator=\"FN42\"\n"
-               << "reporter_dial_hz=14074000\nmodem=\"RTTY WX\"\n"
+               << "reporter_dial_hz=14074000\nflrig_endpoint=\"localhost:12345\"\n"
+               << "modem=\"RTTY WX\"\n"
                << "baud_rate=" << baud << "\ncenter_frequency=1800\n"
                << "shift=200\nreverse_polarity=1\n";
         return static_cast<bool>(common);
@@ -385,6 +389,7 @@ bool testCommonSettings(const std::filesystem::path& directory) {
     if (!check(rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
             && !found && settings.callSign == "N1DQ"
             && settings.reporterLocator == "FN42" && settings.reporterDialHz == 14074000
+            && settings.flrigEndpoint == "localhost:12345"
             && settings.modem == "RTTY WX" && settings.baudRate == 50
             && settings.centerFrequency == 1800 && settings.shift == 200
             && settings.reversePolarity, "Common settings were not inherited")) return false;
@@ -396,7 +401,7 @@ bool testCommonSettings(const std::filesystem::path& directory) {
         std::ifstream input(specificPath);
         return std::string{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
     };
-    for (const std::string key : {"call_sign=", "reporter_locator=", "reporter_dial_hz=",
+    for (const std::string key : {"call_sign=", "reporter_locator=", "reporter_dial_hz=", "flrig_endpoint=",
                                    "modem=", "baud_rate=", "center_frequency=", "shift=",
                                    "reverse_polarity="}) {
         if (!check(contents().find(key) == std::string::npos,
@@ -419,17 +424,19 @@ bool testCommonSettings(const std::filesystem::path& directory) {
                       "Changes to common settings did not propagate")) return false;
     {
         std::ofstream specific(specificPath, std::ios::app);
-        specific << "call_sign=\"\"\nreporter_dial_hz=0\n"
+        specific << "call_sign=\"\"\nreporter_dial_hz=0\nflrig_endpoint=\"\"\n"
                     "reverse_polarity=0\nshift=200\n";
     }
     if (!check(rtty::loadLayeredSettings(commonPath, specificPath, settings, found, error)
                && settings.callSign.empty() && settings.reporterDialHz == 0
+               && settings.flrigEndpoint.empty()
                && !settings.reversePolarity && settings.shift == 200,
                "Explicit empty, zero, false, or equal override was not respected")) return false;
     settings.baudRate = 60;
     if (!check(rtty::saveSettings(specificPath, settings, error)
                && contents().find("call_sign=\"\"\n") != std::string::npos
                && contents().find("reporter_dial_hz=0\n") != std::string::npos
+               && contents().find("flrig_endpoint=\"\"\n") != std::string::npos
                && contents().find("reverse_polarity=0\n") != std::string::npos
                && contents().find("shift=200\n") != std::string::npos
                && contents().find("baud_rate=60\n") != std::string::npos,

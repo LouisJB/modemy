@@ -51,6 +51,7 @@ public:
     void setCenterFrequency(double centerFrequency) override;
     void setTextCallback(TextCallback callback) override;
     void setSpotCallback(std::function<void(const DecodedSpot&)> callback);
+    void setSlotCallback(std::function<void(std::int64_t)> callback);
 
 private:
     void decodeLoop();
@@ -69,6 +70,7 @@ private:
     std::vector<float> currentSamples_;
     TextCallback callback_;
     std::function<void(const DecodedSpot&)> spotCallback_;
+    std::function<void(std::int64_t)> slotCallback_;
     std::mutex mutex_;
     std::condition_variable ready_;
     std::deque<SlotSamples> slots_;

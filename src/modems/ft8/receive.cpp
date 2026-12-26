@@ -219,6 +219,11 @@ void ReceiveModem::setSpotCallback(std::function<void(const DecodedSpot&)> callb
     spotCallback_ = std::move(callback);
 }
 
+void ReceiveModem::setSlotCallback(std::function<void(std::int64_t)> callback) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    slotCallback_ = std::move(callback);
+}
+
 void ReceiveModem::decodeLoop() {
     SlotOutput output;
     std::uint64_t outputGeneration = 0;
@@ -279,13 +284,16 @@ void ReceiveModem::decodeSlot(
     std::string block;
     TextCallback callback;
     std::function<void(const DecodedSpot&)> spotCallback;
+    std::function<void(std::int64_t)> slotCallback;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_ || generation != generation_) return;
         block = "\n" + output.format(slot, decodedLines);
         callback = callback_;
         spotCallback = spotCallback_;
+        slotCallback = slotCallback_;
     }
+    if (slotCallback) slotCallback(slot * 15);
     if (spotCallback) for (const auto& spot : spots) spotCallback(spot);
     if (callback) {
         for (const char character : block) callback(character);

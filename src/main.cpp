@@ -17,6 +17,7 @@
 #include "rtty/rx_text.hpp"
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
+#include "rtty/flrig.hpp"
 #include "rtty/waterfall.hpp"
 #include "rtty/wav.hpp"
 
@@ -142,8 +143,10 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
                            SharedState& shared,
                            const rtty::ModemDescriptor& descriptor,
                            bool afcEnabled, rtty::Squelch& squelch,
-                           rtty::PskReporter* reporter, std::uint64_t dialHz) {
-    modem.setTextCallback([&shared, &squelch, &descriptor, dialHz](char character) {
+                           rtty::PskReporter* reporter, std::uint64_t dialHz,
+                           rtty::FlrigVfo* flrig) {
+    auto slotDialHz = std::make_shared<std::uint64_t>(dialHz);
+    modem.setTextCallback([&shared, &squelch, &descriptor, slotDialHz, flrig](char character) {
         if (!isSlotMonitor(descriptor.family)
                 && !squelch.allowsText()) {
             return;
@@ -163,7 +166,8 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
         }
         shared.decodedText.push_back(character);
         if (character == ']' && isSlotMonitor(descriptor.family)) {
-            rtty::tui::appendConfiguredVfoToSlotHeader(shared.decodedText, dialHz);
+            rtty::tui::appendConfiguredVfoToSlotHeader(
+                shared.decodedText, *slotDialHz, flrig != nullptr);
         }
         if (shared.decodedText.size() > kMaximumTextLength) {
             const std::size_t removed =
@@ -187,12 +191,30 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
             });
     } else if (descriptor.family == rtty::ModemFamily::Psk) {
         static_cast<rtty::modems::psk::ReceiveModem&>(modem).setAfcEnabled(afcEnabled);
-    } else if (reporter != nullptr && descriptor.family == rtty::ModemFamily::Ft8) {
-        static_cast<rtty::modems::ft8::ReceiveModem&>(modem).setSpotCallback(
-            [reporter](const rtty::DecodedSpot& spot) { reporter->submit(spot); });
-    } else if (reporter != nullptr && descriptor.family == rtty::ModemFamily::Wspr) {
-        static_cast<rtty::modems::wspr::ReceiveModem&>(modem).setSpotCallback(
-            [reporter](const rtty::DecodedSpot& spot) { reporter->submit(spot); });
+    } else if (isSlotMonitor(descriptor.family)) {
+        const int seconds = descriptor.family == rtty::ModemFamily::Ft8 ? 15 : 120;
+        const auto slotCallback = [flrig, slotDialHz, seconds](std::int64_t start) {
+            if (flrig != nullptr)
+                *slotDialHz = flrig->frequencyForSlot(start, seconds).value_or(0);
+        };
+        const auto spotCallback = [reporter, slotDialHz, &shared](const rtty::DecodedSpot& spot) {
+            if (reporter == nullptr) return;
+            if (*slotDialHz == 0) {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.message = "PSK Reporter spot skipped: slot VFO unavailable or changed";
+                return;
+            }
+            reporter->submit(spot, *slotDialHz);
+        };
+        if (descriptor.family == rtty::ModemFamily::Ft8) {
+            auto& decoder = static_cast<rtty::modems::ft8::ReceiveModem&>(modem);
+            decoder.setSlotCallback(slotCallback);
+            decoder.setSpotCallback(spotCallback);
+        } else {
+            auto& decoder = static_cast<rtty::modems::wspr::ReceiveModem&>(modem);
+            decoder.setSlotCallback(slotCallback);
+            decoder.setSpotCallback(spotCallback);
+        }
     }
 }
 
@@ -703,7 +725,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
             const rtty::Squelch& squelch, const WaterfallPalette& palette,
             bool waterfallGuides, float waterfallFloorDb, bool showPeaks,
             bool shadedWaterfall, bool unicodeWaterfall,
-            const std::string& callSign, std::uint64_t dialHz, bool recording,
+            const std::string& callSign, std::uint64_t dialHz,
+            const rtty::FlrigVfo* flrig, bool recording,
             const rtty::PskReporter* reporter) {
     const UiSnapshot current = snapshot(state);
     erase();
@@ -798,7 +821,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "INPUT");
-    mvaddstr(3, 2, "VFO CFG");
+    mvaddstr(3, 2, flrig ? "VFO A" : "VFO CFG");
     mvaddstr(4, 2, "MODE");
     const bool bandwidthMode = modem.family == rtty::ModemFamily::Psk
         || modem.family == rtty::ModemFamily::DominoEx
@@ -819,7 +842,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvaddnstr(2, 11, inputLabel.c_str(),
               std::max(0, columns - 13));
     if (dialHz == 0) {
-        mvaddstr(3, 11, "N/A");
+        const std::string label = flrig ? "FLRIG N/A: " + flrig->error() : "N/A";
+        mvaddnstr(3, 11, label.c_str(), std::max(0, columns - 13));
     } else {
         mvprintw(3, 11, "%.6f MHz", static_cast<double>(dialHz) / 1000000.0);
     }
@@ -1110,7 +1134,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     const rtty::ReporterConfig reporterConfig{
-        settings.callSign, settings.reporterLocator, settings.reporterDialHz};
+        settings.callSign, settings.reporterLocator, settings.reporterDialHz,
+        !settings.flrigEndpoint.empty()};
     std::string reporterError;
     if (settings.pskReporterEnabled
             && !rtty::validReporterConfig(reporterConfig, reporterError)) {
@@ -1219,6 +1244,15 @@ int main(int argc, char** argv) {
         std::cerr << "Selected RX modem tone range is outside audio limits.\n";
         return 2;
     }
+    std::unique_ptr<rtty::FlrigVfo> flrig;
+    if (!settings.flrigEndpoint.empty()) {
+        try {
+            flrig = std::make_unique<rtty::FlrigVfo>(settings.flrigEndpoint);
+        } catch (const std::exception& failure) {
+            std::cerr << "Cannot start flrig: " << failure.what() << '\n';
+            return 1;
+        }
+    }
     std::unique_ptr<rtty::PskReporter> reporter;
     if (settings.pskReporterEnabled)
         reporter = std::make_unique<rtty::PskReporter>(reporterConfig);
@@ -1226,7 +1260,7 @@ int main(int argc, char** argv) {
         initialModem, {kSampleRate, rttyBaudRate, options.centerFrequency,
                     options.shift, reversePolarity});
     configureReceiveModem(*decoder, shared, initialModem, afcEnabled, squelch,
-                          reporter.get(), settings.reporterDialHz);
+                          reporter.get(), settings.reporterDialHz, flrig.get());
     rtty::WavRecorder recorder;
     if (!options.recordPath.empty()) {
         std::string wavError;
@@ -1374,7 +1408,8 @@ int main(int argc, char** argv) {
                reversePolarity, afcEnabled, colorsEnabled, pskAfc, squelch,
                waterfallPalette, waterfallGuides, -15.0F - waterfallRangeDb,
                showWaterfallPeaks, shadedWaterfall, unicodeWaterfall,
-               settings.callSign, settings.reporterDialHz,
+               settings.callSign, flrig ? flrig->frequency().value_or(0) : settings.reporterDialHz,
+               flrig.get(),
                recorder.active(), reporter.get());
         const int key = getch();
         if (key != ERR && key != KEY_F(11)) {
@@ -1722,7 +1757,7 @@ int main(int argc, char** argv) {
                         {kSampleRate, rttyBaudRate, centerFrequency,
                          options.shift, reversePolarity});
                     configureReceiveModem(*decoder, shared, selected, afcEnabled, squelch,
-                                          reporter.get(), settings.reporterDialHz);
+                                          reporter.get(), settings.reporterDialHz, flrig.get());
                     capture = std::make_unique<rtty::AudioCapture>(
                         *decoder, kSampleRate, squelch);
                     capture->setRecorder(&recorder);

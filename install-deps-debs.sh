@@ -15,6 +15,8 @@ if [[ "$EUID" -eq 0 ]]; then
         portaudio19-dev \
         libsndfile1-dev \
         libsamplerate0-dev \
+        libcurl4-openssl-dev \
+        libxml2-dev \
         libncurses-dev
 else
     if ! command -v sudo >/dev/null 2>&1; then
@@ -29,5 +31,7 @@ else
         portaudio19-dev \
         libsndfile1-dev \
         libsamplerate0-dev \
+        libcurl4-openssl-dev \
+        libxml2-dev \
         libncurses-dev
 fi

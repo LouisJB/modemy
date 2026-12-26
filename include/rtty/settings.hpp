@@ -15,6 +15,7 @@ struct CommonSettings {
     std::optional<std::string> callSign;
     std::optional<std::string> reporterLocator;
     std::optional<std::uint64_t> reporterDialHz;
+    std::optional<std::string> flrigEndpoint;
     std::optional<std::string> modem;
     std::optional<double> baudRate;
     std::optional<double> centerFrequency;
@@ -41,6 +42,7 @@ struct AppSettings {
     std::string callSign;
     std::string reporterLocator;
     std::uint64_t reporterDialHz = 0;
+    std::string flrigEndpoint;
     bool pskReporterEnabled = false;
     double outputLevelPercent = 35.0;
     std::string pttPort;

@@ -40,7 +40,8 @@ inline RxMarker rxMarker(std::string_view text) {
         if (modeLength != 0) {
             auto rest = suffix.substr(modeLength);
             if (rest == "]") return RxMarker::Ft8;
-            constexpr std::string_view prefix = " VFO CFG ";
+            const std::string_view prefix = rest.substr(0, 7) == " VFO A "
+                ? " VFO A " : " VFO CFG ";
             constexpr std::string_view ending = " MHz";
             if (rest.substr(0, prefix.size()) == prefix) {
                 const auto frequencyEnd = rest.find(ending, prefix.size());
@@ -70,7 +71,8 @@ inline RxMarker rxMarker(std::string_view text) {
     return RxMarker::None;
 }
 
-inline void appendConfiguredVfoToSlotHeader(std::string& text, std::uint64_t dialHz) {
+inline void appendConfiguredVfoToSlotHeader(std::string& text, std::uint64_t dialHz,
+                                            bool flrig = false) {
     if (dialHz == 0 || text.empty() || text.back() != ']') return;
     const auto start = text.rfind('[');
     if (start == std::string::npos || (start != 0 && text[start - 1] != '\n')) return;
@@ -78,9 +80,11 @@ inline void appendConfiguredVfoToSlotHeader(std::string& text, std::uint64_t dia
     if (header.size() < 10 || (header.substr(9, 8) != " UTC FT8"
             && header.substr(9, 11) != " UTC WSPR-2")
             || rxMarker(header) != RxMarker::Ft8
-            || header.find(" VFO CFG ") != std::string_view::npos) return;
+            || header.find(" VFO CFG ") != std::string_view::npos
+            || header.find(" VFO A ") != std::string_view::npos) return;
     const auto fractional = std::to_string(dialHz % 1000000);
-    const std::string label = " VFO CFG " + std::to_string(dialHz / 1000000)
+    const std::string label = std::string(flrig ? " VFO A " : " VFO CFG ")
+        + std::to_string(dialHz / 1000000)
         + "." + std::string(6 - fractional.size(), '0') + fractional + " MHz";
     const auto count = header.find(" (last decodes: ");
     text.insert(count == std::string_view::npos ? text.size() - 1 : start + count, label);

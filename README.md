@@ -42,10 +42,9 @@ especially with nearby signals or non-flat noise; `--` means unavailable.
 Each sufficiently captured slot has a header, even with no decodes. Its
 `last decodes` count is the number of decoded lines in the preceding slot; the
 count is omitted if that slot was not observed.
-FT8 and WSPR slot
-headers include the configured dial frequency when available, labeled
-`VFO CFG`; this is not a live radio readout. Their bracketed markers appear
-in magenta on supported color terminals.
+FT8 and WSPR slot headers include the configured dial frequency when
+available, labeled `VFO CFG`, or a polled flrig reading labeled `VFO A`.
+Their bracketed markers appear in magenta on supported color terminals.
 
 WSPR-2 Monitor scans for signals whose lowest tone is between 1250 and
 1750 Hz and shows decoded messages after each even-minute UTC slot ends.
@@ -74,11 +73,12 @@ Dependencies:
 - PortAudio
 - ncurses
 - libsndfile and libsamplerate
+- libcurl with asynchronous DNS, and libxml2
 
 On macOS with Homebrew:
 
 ```sh
-brew install cmake pkg-config portaudio ncurses libsndfile libsamplerate
+brew install cmake pkg-config portaudio ncurses libsndfile libsamplerate curl libxml2
 ```
 
 On Debian or Ubuntu:
@@ -181,8 +181,8 @@ continues until stopped with `Ctrl+E` or the application exits.
 RX can optionally upload live FT8 and WSPR-2 reception spots to
 [PSK Reporter](https://pskreporter.info/). Reporting is **off by default**.
 Set your receiver callsign, Maidenhead grid, and the radio's USB dial
-frequency in Hz, then explicitly enable it. For example, replacing the
-callsign and grid with your own:
+frequency in Hz (or configure flrig as described below), then explicitly
+enable it. For example, replacing the callsign and grid with your own:
 
 ```sh
 ./run-rx.sh --call-sign K1ABC --grid FN42 --dial-hz 14074000 --pskreporter
@@ -197,12 +197,11 @@ nonstandard message types, and unresolved callsigns are not reported.
 The callsign, locator and dial frequency can instead be inherited from the
 shared configuration described below; command-line values become RX overrides.
 
-The `VFO CFG` row shows the configured dial frequency in every RX mode, or
-`N/A` when none is set, even when reporting is disabled. This is not a live
-radio readout: the dial frequency must match the radio's actual USB setting.
-Stop RX and restart with an updated `--dial-hz` whenever
-you change bands or dial frequency, or spots will be wrong. For WSPR-2 on
-20 m, for example, use `--dial-hz 14095600`.
+Without flrig, the `VFO CFG` row shows the manually configured dial frequency
+in every RX mode, or `N/A` when none is set. Restart RX with an updated
+`--dial-hz` whenever you change frequency, or spots will be wrong. For WSPR-2
+on 20 m, for example, use `--dial-hz 14095600`. With flrig configured, RX
+shows `VFO A` instead; see [flrig VFO input](#flrig-vfo-input).
 
 Spots are sent to `report.pskreporter.info` over UDP port 4739 in batches
 approximately five minutes apart, or sooner if a packet fills. Duplicate
@@ -365,10 +364,10 @@ first prompts for it. Otherwise, use `Ctrl+K` to change it before logging.
 Logging is manual and does not transmit or stop TX. The date and time are UTC
 at the moment the review is opened, not a measured QSO start time.
 
-The frequency assumes **USB**, including for RTTY: configured dial frequency
-plus the TX audio center, rounded to the nearest hertz. Confirm this matches
-your radio; it is not a live VFO reading. If no dial frequency is configured,
-the frequency is omitted. For example, set the shared value in
+The frequency assumes **USB**, including for RTTY: the manual dial or flrig
+VFO A frequency plus the TX audio center, rounded to the nearest hertz. Confirm
+this matches your radio. Without flrig, if no dial frequency is configured,
+the frequency is omitted. For example, set the shared manual value in
 `~/.modemy/common.conf` and restart TX:
 
 ```text
@@ -379,7 +378,7 @@ TX-specific settings can override the shared value. A value set only in RX
 settings is not automatically shared with TX. ADIF records include the
 contact, UTC date/time, ADIF mode and available submode, and your station
 callsign if configured. The original Modemy mode and, when available, the
-configured dial and audio frequencies are retained in application-specific
+dial and audio frequencies are retained in application-specific
 fields. SCAMPFSK uses the ADIF `FSK` mode; variants without a matching ADIF
 submode use their parent mode. Save errors are displayed; if a write or sync
 fails, inspect the log before retrying to avoid duplicate or partial records.
@@ -440,7 +439,7 @@ device path, such as `/dev/cu.usbserial-...` on macOS or
 disables PTT. The setting is saved in `~/.modemy/tx.conf` on normal exit.
 For a radio with separate enhanced and standard USB serial ports, select the
 standard port and configure the radio to use USB RTS for PTT. Consult the
-radio's documentation for its specific settings; CAT is not implemented.
+radio's documentation for its specific settings; direct CAT control is not implemented.
 
 TX asserts RTS, waits 200 ms, sends audio, then releases RTS after the audio
 stream drains. PTT setup errors prevent audio transmission. If releasing RTS
@@ -703,6 +702,7 @@ tx_rsid_enabled=0
 call_sign=""
 reporter_locator=""
 reporter_dial_hz=0
+flrig_endpoint=""
 psk_reporter_enabled=0
 ```
 
@@ -727,6 +727,7 @@ modemy-common 1
 call_sign="K1ABC"
 reporter_locator="FN42"
 reporter_dial_hz=14074000
+# flrig_endpoint="127.0.0.1:12345"
 modem="RTTY"
 baud_rate=45.45
 center_frequency=2210
@@ -734,13 +735,13 @@ shift=170
 reverse_polarity=0
 ```
 
-Only these eight properties are shared. Input/output devices, PTT, squelch,
+Only these nine properties are shared. Input/output devices, PTT, squelch,
 TX level, RSID and PSK Reporter enablement remain RX/TX-specific. Reporting is
 still disabled by default.
 
 Precedence is command line, then `rx.conf` or `tx.conf`, then `common.conf`,
 then built-in defaults. An explicitly empty value or zero is still an override.
-Existing settings files may contain all eight properties, including empty
+Existing settings files may contain shared properties, including empty
 values: remove the relevant lines from each app's file while it is closed to
 inherit them from `common.conf`. Do not remove the other required properties.
 Inherited values are not copied into the app-specific files on exit, so later
@@ -748,6 +749,33 @@ common changes take effect on restart. A command-line or interactive change
 is saved as an app-specific override. Modemy never rewrites `common.conf`.
 If the shared modem is receive-only, TX falls back to RTTY and displays a
 notice.
+
+### flrig VFO input
+
+Set `flrig_endpoint="server:port"` in `common.conf` for both apps, or in an
+individual app's settings to override it. Use the XML-RPC server address and
+port shown in flrig, for example `127.0.0.1:12345`; bracket IPv6 addresses,
+such as `[::1]:12345`. Start flrig, enable its XML-RPC server, and connect
+its transceiver. An empty or omitted endpoint uses the manual
+`reporter_dial_hz` as before.
+
+With an endpoint set, Modemy polls `rig.get_vfoA` in the background. VFO A
+takes precedence over the manual value, including RX `--dial-hz`; the manual
+setting is not overwritten. Both RX and TX display `VFO A`; TX also shows
+the configured VFO when using manual input. On narrow TX terminals the VFO
+appears beside the output device. A disconnected, offline, invalid, or expired
+reading shows `FLRIG N/A` with an error; it never falls back to the manual
+value. TX refuses QSO logging while the reading is unavailable, and asks for
+a new review if it changes before confirmation. flrig's reported VFO still
+needs to match the actual radio and USB operation.
+
+FT8/WSPR decoding happens after a slot ends. Modemy uses the polling history
+to associate a stable VFO with that slot and skips a spot and omits the slot
+frequency if readings are missing or change. A brief change between polls
+cannot be detected. Slot output may wait briefly for a reading after the slot.
+XML-RPC is unencrypted and unauthenticated: use localhost or a trusted
+network. RX and TX VFO readouts have been checked against a running flrig
+with a connected radio using test audio; on-air and logging tests are useful.
 
 Existing version 1-5 settings continue to load with squelch off; version 6
 retains its wideband squelch setting and threshold. Older settings default PSK

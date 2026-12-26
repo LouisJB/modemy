@@ -1,0 +1,296 @@
+#include "rtty/flrig.hpp"
+
+#include <arpa/inet.h>
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <poll.h>
+#include <string>
+#include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+#ifdef __APPLE__
+#include <util.h>
+#else
+#include <pty.h>
+#endif
+
+namespace {
+using namespace std::chrono_literals;
+
+class Server {
+public:
+    Server() {
+        fd_ = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (fd_ < 0 || bind(fd_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0
+                || listen(fd_, 4) != 0) return;
+        socklen_t length = sizeof(address);
+        if (getsockname(fd_, reinterpret_cast<sockaddr*>(&address), &length) != 0) return;
+        port = ntohs(address.sin_port);
+        worker_ = std::thread([this] { run(); });
+    }
+    ~Server() {
+        stopping_ = true;
+        if (worker_.joinable()) worker_.join();
+        if (fd_ >= 0) close(fd_);
+    }
+
+    std::atomic<int> mode{0};
+    std::atomic<std::uint64_t> hz{14074000};
+    std::atomic<bool> badRequest{false};
+    unsigned port = 0;
+
+private:
+    void run() {
+        while (!stopping_) {
+            pollfd descriptor{fd_, POLLIN, 0};
+            if (poll(&descriptor, 1, 100) != 1) continue;
+            const int client = accept(fd_, nullptr, nullptr);
+            if (client < 0) continue;
+            timeval timeout{1, 0};
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            std::string input;
+            char buffer[2048];
+            std::size_t expected = std::string::npos;
+            while (input.size() < 8192) {
+                const auto n = recv(client, buffer, sizeof(buffer), 0);
+                if (n <= 0) break;
+                input.append(buffer, static_cast<std::size_t>(n));
+                const auto end = input.find("\r\n\r\n");
+                if (end != std::string::npos && expected == std::string::npos) {
+                    const auto pos = input.find("Content-Length:");
+                    if (pos == std::string::npos) break;
+                    expected = end + 4 + std::stoul(input.substr(pos + 15));
+                }
+                if (expected != std::string::npos && input.size() >= expected) break;
+            }
+            const bool xcvr = input.find("<methodName>rig.get_xcvr</methodName>")
+                != std::string::npos;
+            const bool vfo = input.find("<methodName>rig.get_vfoA</methodName>")
+                != std::string::npos;
+            if (input.find("POST /RPC2 ") != 0 || (!xcvr && !vfo)) badRequest = true;
+            const auto currentMode = mode.load();
+            if (currentMode == 3) {
+                std::this_thread::sleep_for(2s);
+            } else {
+                const std::string value = xcvr ? (currentMode == 1 ? "" : "FAKE")
+                    : std::to_string(hz.load());
+                const std::string content = currentMode == 4 ? "<string>" + value + "</string>"
+                    : currentMode == 5 ? "<int>123</int>" : value;
+                const std::string body = currentMode == 2 ? "<methodResponse><fault/></methodResponse>"
+                    : "<?xml version=\"1.0\"?><methodResponse><params><param><value>"
+                        + content + "</value></param></params></methodResponse>";
+                const std::string reply = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+                    + std::to_string(body.size()) + "\r\n\r\n" + body;
+                send(client, reply.data(), reply.size(), 0);
+            }
+            close(client);
+        }
+    }
+    int fd_ = -1;
+    std::atomic<bool> stopping_{false};
+    std::thread worker_;
+};
+
+template<typename Predicate>
+bool waitUntil(Predicate predicate, std::chrono::milliseconds timeout = 5s) {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+        if (predicate()) return true;
+        std::this_thread::sleep_for(25ms);
+    }
+    return predicate();
+}
+
+bool check(bool condition, const char* message) {
+    if (!condition) std::cerr << message << '\n';
+    return condition;
+}
+
+class Terminal {
+public:
+    Terminal(const char* executable, const std::filesystem::path& home,
+             unsigned short columns = 120) {
+        winsize size{};
+        size.ws_row = 40;
+        size.ws_col = columns;
+        pid_ = forkpty(&fd_, nullptr, nullptr, &size);
+        if (pid_ == 0) {
+            setenv("HOME", home.c_str(), 1);
+            setenv("TERM", "xterm", 1);
+            setenv("MODEMY_TEST_INPUT_ZERO", "1", 1);
+            execl(executable, executable, static_cast<char*>(nullptr));
+            _exit(127);
+        }
+    }
+    ~Terminal() {
+        if (pid_ > 0) {
+            kill(pid_, SIGKILL);
+            waitpid(pid_, nullptr, 0);
+        }
+        if (fd_ >= 0) close(fd_);
+    }
+    bool waitFor(const std::string& text) {
+        const auto end = std::chrono::steady_clock::now() + 6s;
+        while (std::chrono::steady_clock::now() < end) {
+            if (output_.find(text) != std::string::npos) return true;
+            pollfd descriptor{fd_, POLLIN, 0};
+            if (poll(&descriptor, 1, 100) > 0 && (descriptor.revents & POLLIN)) {
+                char buffer[4096];
+                const auto count = read(fd_, buffer, sizeof(buffer));
+                if (count > 0) output_.append(buffer, static_cast<std::size_t>(count));
+            }
+        }
+        std::cerr << "Timed out waiting for " << text << "\n" << output_ << '\n';
+        return false;
+    }
+    bool send(const std::string& text) {
+        return write(fd_, text.data(), text.size()) == static_cast<ssize_t>(text.size());
+    }
+    void clear() { output_.clear(); }
+    bool quit() {
+        if (!send("\033[21~")) return false;
+        int status = 0;
+        const bool exited = waitUntil([&] {
+            if (waitpid(pid_, &status, WNOHANG) == pid_) return true;
+            pollfd descriptor{fd_, POLLIN, 0};
+            if (poll(&descriptor, 1, 25) > 0 && (descriptor.revents & POLLIN)) {
+                char buffer[4096];
+                read(fd_, buffer, sizeof(buffer));
+            }
+            return false;
+        });
+        if (exited) pid_ = -1;
+        return exited && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    }
+private:
+    int fd_ = -1;
+    pid_t pid_ = -1;
+    std::string output_;
+};
+
+bool testUi(const char* rxExecutable, const char* txExecutable) {
+    char name[] = "/tmp/modemy-flrig-ui-XXXXXX";
+    const char* temporary = mkdtemp(name);
+    if (temporary == nullptr) return false;
+    const std::filesystem::path home(temporary);
+    std::filesystem::create_directories(home / ".modemy");
+    Server server;
+    if (server.port == 0) return false;
+    {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"K1ABC\"\nreporter_dial_hz=21000000\n"
+               << "center_frequency=1500\nflrig_endpoint=\"127.0.0.1:"
+               << server.port << "\"\n";
+    }
+    bool success = false;
+    {
+        Terminal rx(rxExecutable, home);
+        success = rx.waitFor("VFO A") && rx.waitFor("14.074000 MHz") && rx.quit();
+    }
+    if (success) {
+        Terminal tx(txExecutable, home);
+        success = tx.waitFor("VFO A 14074000 Hz") && tx.send("\004")
+            && tx.waitFor("Enter saves") && tx.send("N1ABC\n")
+            && tx.waitFor("14.075500 MHz (USB") && tx.send("\n")
+            && tx.waitFor("QSO saved to log.adi");
+        server.hz = 7074000;
+        std::this_thread::sleep_for(2s);
+        tx.clear();
+        success = success && tx.send("\004") && tx.waitFor("7.075500 MHz (USB");
+        server.hz = 14074000;
+        std::this_thread::sleep_for(2s);
+        tx.clear();
+        success = success && tx.send("\n")
+            && tx.waitFor("flrig VFO changed or unavailable");
+        server.mode = 1;
+        tx.clear();
+        success = success && tx.waitFor("FLRIG N/A") && tx.send("\004")
+            && tx.waitFor("Cannot log QSO: flrig VFO A unavailable")
+            && tx.waitFor("flrig transceiver is offline") && tx.quit();
+    }
+    if (success) {
+        Terminal offline(rxExecutable, home);
+        success = offline.waitFor("FLRIG N/A") && offline.waitFor("transceiver is offline")
+            && offline.quit();
+    }
+    if (success) {
+        server.mode = 0;
+        Terminal narrow(txExecutable, home, 60);
+        success = narrow.waitFor("VFO A 14074000 Hz") && narrow.quit();
+    }
+    if (success) {
+        const auto manualHome = home / "manual";
+        std::filesystem::create_directories(manualHome / ".modemy");
+        std::ofstream common(manualHome / ".modemy" / "common.conf");
+        common << "modemy-common 1\nreporter_dial_hz=21000000\n";
+        common.close();
+        Terminal manual(txExecutable, manualHome, 60);
+        success = manual.waitFor("VFO CFG 21000000 Hz") && manual.quit();
+    }
+    std::ifstream log(home / ".modemy" / "log.adi");
+    const std::string contents{std::istreambuf_iterator<char>(log),
+                               std::istreambuf_iterator<char>()};
+    success = success && contents.find("<FREQ:9>14.075500") != std::string::npos
+        && contents.find("21.001500") == std::string::npos
+        && contents.find("<EOR>", contents.find("<EOR>") + 5) == std::string::npos;
+    std::error_code error;
+    std::filesystem::remove_all(home, error);
+    return success && !error;
+}
+}
+
+int main(int argc, char** argv) {
+    std::signal(SIGPIPE, SIG_IGN);
+    if (argc == 4 && std::string(argv[1]) == "--ui") return testUi(argv[2], argv[3]) ? 0 : 1;
+    if (!check(rtty::validFlrigEndpoint("") && rtty::validFlrigEndpoint("localhost:12345")
+            && rtty::validFlrigEndpoint("[::1]:12345")
+            && !rtty::validFlrigEndpoint("localhost") && !rtty::validFlrigEndpoint("a:0")
+            && !rtty::validFlrigEndpoint("a:65536") && !rtty::validFlrigEndpoint("a/b:123"),
+            "Endpoint validation failed")) return 1;
+    Server server;
+    if (!check(server.port != 0, "Cannot start fake flrig")) return 1;
+    rtty::FlrigVfo vfo("127.0.0.1:" + std::to_string(server.port));
+    if (!check(waitUntil([&] { return vfo.frequency() == 14074000; }), "Initial VFO failed"))
+        return 1;
+    server.mode = 4;
+    std::this_thread::sleep_for(1500ms);
+    if (!check(vfo.frequency() == 14074000, "Typed XML-RPC string failed")) return 1;
+    server.mode = 5;
+    if (!check(waitUntil([&] { return !vfo.frequency(); }),
+               "Unexpected XML-RPC value type accepted")) return 1;
+    server.mode = 0;
+    if (!check(waitUntil([&] { return vfo.frequency() == 14074000; }),
+               "Recovery after invalid XML-RPC type failed")) return 1;
+    const auto start = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count() + 1;
+    std::this_thread::sleep_for(2500ms);
+    if (!check(vfo.frequencyForSlot(start, 1) == 14074000, "Stable slot not recognized"))
+        return 1;
+    server.hz = 7074000;
+    if (!check(waitUntil([&] { return vfo.frequency() == 7074000; }), "VFO change missed")
+            || !check(!vfo.frequencyForSlot(start, 4), "Changed slot was accepted"))
+        return 1;
+    server.mode = 1;
+    if (!check(waitUntil([&] { return !vfo.frequency(); }), "Offline rig returned a VFO")
+            || !check(!vfo.error().empty(), "Offline rig did not report an error")) return 1;
+    server.mode = 2;
+    std::this_thread::sleep_for(1500ms);
+    if (!check(!vfo.frequency(), "XML-RPC fault returned a VFO")) return 1;
+    server.mode = 0;
+    if (!check(waitUntil([&] { return vfo.frequency() == 7074000; }), "Recovery failed"))
+        return 1;
+    server.mode = 3;
+    if (!check(waitUntil([&] { return !vfo.frequency(); }, 5s), "Timeout kept stale VFO")
+            || !check(!server.badRequest, "Wrong XML-RPC method or path")) return 1;
+    return 0;
+}
