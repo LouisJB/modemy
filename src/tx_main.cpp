@@ -513,8 +513,11 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         + (contactCallsign.empty() ? std::string("-") : contactCallsign);
     const auto hz = flrig ? flrig->frequency()
         : (manualDialHz != 0 ? std::optional<std::uint64_t>(manualDialHz) : std::nullopt);
+    const auto rigMode = flrig ? flrig->mode() : std::nullopt;
     const std::string vfoLabel = flrig
-        ? (hz ? "VFO A " + std::to_string(*hz) + " Hz" : "FLRIG N/A")
+        ? (hz ? std::string(flrig->vfo() == rtty::FlrigVfoId::A ? "VFO A " : "VFO B ")
+                    + std::to_string(*hz) + " Hz  Rig: " + rigMode.value_or("N/A")
+              : "FLRIG N/A")
         : (hz ? "VFO CFG " + std::to_string(*hz) + " Hz" : "VFO CFG N/A");
     const bool vfoOnHeader = columns >= 54 + static_cast<int>(vfoLabel.size());
     mvaddnstr(1, 27, contactLabel.c_str(),
@@ -653,14 +656,15 @@ void drawUi(const rtty::TransmitBuffer::View& view,
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
-    const std::string flrigError = flrig && !hz ? flrig->error() : "";
+    const std::string flrigError = flrig && !hz ? "FLRIG N/A: " + flrig->error()
+        : flrig && !rigMode ? "Rig mode N/A: " + flrig->modeError() : "";
     const std::string status = !playbackError.empty() ? playbackError
         : (!logError.empty() ? logError
         : (!templateError.empty() ? templateError
         : (playback.underflowed()
             ? "Audio underrun: TX continued; text may be corrupted"
             : (!contactError.empty() && editingContact ? contactError
-            : (!flrigError.empty() ? "FLRIG N/A: " + flrigError
+            : (!flrigError.empty() ? flrigError
             : (playback.finishing()
                 ? "Finishing queued text; TX audio will close"
                 : (active
@@ -761,7 +765,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<rtty::FlrigVfo> flrig;
     if (!settings.flrigEndpoint.empty()) {
         try {
-            flrig = std::make_unique<rtty::FlrigVfo>(settings.flrigEndpoint);
+            flrig = std::make_unique<rtty::FlrigVfo>(settings.flrigEndpoint, settings.flrigVfo);
         } catch (const std::exception& failure) {
             std::cerr << "Cannot start flrig: " << failure.what() << '\n';
             return 1;
@@ -878,7 +882,8 @@ int main(int argc, char** argv) {
     const auto prepareLog = [&]() {
         const auto flrigHz = flrig ? flrig->frequency() : std::nullopt;
         if (flrig && !flrigHz) {
-            logError = "Cannot log QSO: flrig VFO A unavailable";
+            logError = std::string("Cannot log QSO: flrig VFO ")
+                + (flrig->vfo() == rtty::FlrigVfoId::A ? "A" : "B") + " unavailable";
             const auto reason = flrig->error();
             if (!reason.empty()) logError += ": " + reason;
             return;

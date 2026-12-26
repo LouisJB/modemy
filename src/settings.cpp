@@ -27,6 +27,12 @@ bool validPttPort(const std::string& path) {
         && (path.empty() || std::filesystem::path(path).is_absolute());
 }
 
+std::optional<FlrigVfoId> parseFlrigVfo(const std::string& value) {
+    if (value == "A") return FlrigVfoId::A;
+    if (value == "B") return FlrigVfoId::B;
+    return std::nullopt;
+}
+
 bool ensureDirectory(const std::filesystem::path& directory, std::string& error) {
     if (::mkdir(directory.c_str(), 0700) == 0) {
         return true;
@@ -153,6 +159,14 @@ bool readCommonSettings(const std::filesystem::path& path, CommonSettings& commo
             std::string value;
             input >> std::quoted(value);
             common.flrigEndpoint = value;
+        } else if (key == "flrig_vfo") {
+            std::string value;
+            input >> std::quoted(value);
+            common.flrigVfo = parseFlrigVfo(value);
+            if (!common.flrigVfo) {
+                error = "Invalid common flrig_vfo; expected A or B";
+                return false;
+            }
         } else if (key == "modem") {
             std::string value;
             input >> std::quoted(value);
@@ -277,6 +291,15 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> settings.reporterDialHz;
         } else if (version >= 12 && key == "flrig_endpoint") {
             input >> std::quoted(settings.flrigEndpoint);
+        } else if (version >= 12 && key == "flrig_vfo") {
+            std::string value;
+            input >> std::quoted(value);
+            const auto vfo = parseFlrigVfo(value);
+            if (!vfo) {
+                error = "Invalid flrig_vfo; expected A or B";
+                return false;
+            }
+            settings.flrigVfo = *vfo;
         } else if (version >= 11 && key == "psk_reporter_enabled") {
             input >> pskReporter;
         } else {
@@ -335,6 +358,7 @@ static bool loadSettingsImpl(const std::filesystem::path& path, AppSettings& set
         if (common->reporterLocator) loaded.reporterLocator = *common->reporterLocator;
         if (common->reporterDialHz) loaded.reporterDialHz = *common->reporterDialHz;
         if (common->flrigEndpoint) loaded.flrigEndpoint = *common->flrigEndpoint;
+        if (common->flrigVfo) loaded.flrigVfo = *common->flrigVfo;
         if (common->modem) loaded.modem = *common->modem;
         if (common->baudRate) loaded.baudRate = *common->baudRate;
         if (common->centerFrequency) loaded.centerFrequency = *common->centerFrequency;
@@ -465,6 +489,10 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         error = "Invalid flrig endpoint; expected server:port";
         return false;
     }
+    if (settings.flrigVfo != FlrigVfoId::A && settings.flrigVfo != FlrigVfoId::B) {
+        error = "Invalid flrig VFO; expected A or B";
+        return false;
+    }
     if (settings.squelchThresholdDbfs < kSquelchMinDbfs
             || settings.squelchThresholdDbfs > kSquelchMaxDbfs) {
         error = "Squelch threshold must be between -80 and 0 dBFS";
@@ -541,6 +569,9 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
     if (writeShared("flrig_endpoint", settings.flrigEndpoint
             != settings.common.flrigEndpoint.value_or(defaults.flrigEndpoint)))
         output << "flrig_endpoint=" << std::quoted(settings.flrigEndpoint) << '\n';
+    if (writeShared("flrig_vfo", settings.flrigVfo
+            != settings.common.flrigVfo.value_or(defaults.flrigVfo)))
+        output << "flrig_vfo=\"" << (settings.flrigVfo == FlrigVfoId::A ? "A" : "B") << "\"\n";
     output << "psk_reporter_enabled=" << (settings.pskReporterEnabled ? 1 : 0) << '\n';
     std::string temporary = path.string() + ".tmp.XXXXXX";
     const int fd = ::mkstemp(temporary.data());

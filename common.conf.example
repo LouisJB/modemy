@@ -5,6 +5,7 @@ modemy-common 1
 # reporter_locator="FN42"
 # reporter_dial_hz=14074000
 # flrig_endpoint="127.0.0.1:12345"
+# flrig_vfo="A"
 # modem="RTTY"
 # baud_rate=45.45
 # center_frequency=2210

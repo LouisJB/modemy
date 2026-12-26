@@ -14,6 +14,7 @@ int main() {
         {"[12:34:56 UTC WSPR-2]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO A 14.074000 MHz]", RxMarker::Ft8},
+        {"[12:34:56 UTC WSPR-2 VFO B 7.040000 MHz]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 (last decodes: 0)]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz (last decodes: 12)]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2 VFO CFG 14.095600 MHz]", RxMarker::Ft8},
@@ -70,6 +71,13 @@ int main() {
     if (live != "[00:00:00 UTC FT8 VFO A 14.074000 MHz]"
             || rtty::tui::rxMarker(live) != RxMarker::Ft8) {
         std::cerr << "Live VFO slot marker was not formatted correctly\n";
+        return 1;
+    }
+    std::string liveB = "[00:00:00 UTC WSPR-2]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(liveB, 7040000, true, rtty::FlrigVfoId::B);
+    if (liveB != "[00:00:00 UTC WSPR-2 VFO B 7.040000 MHz]"
+            || rtty::tui::rxMarker(liveB) != RxMarker::Ft8) {
+        std::cerr << "VFO B slot marker was not formatted correctly\n";
         return 1;
     }
     std::string counted = "[00:00:15 UTC FT8 (last decodes: 12)]";

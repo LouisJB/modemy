@@ -46,6 +46,12 @@ public:
 
     std::atomic<int> mode{0};
     std::atomic<std::uint64_t> hz{14074000};
+    std::atomic<std::uint64_t> hzB{7074000};
+    std::atomic<int> rigModeA{0};
+    std::atomic<int> rigModeB{1};
+    std::atomic<bool> modeFault{false};
+    std::atomic<unsigned> aRequests{0};
+    std::atomic<unsigned> bRequests{0};
     std::atomic<bool> badRequest{false};
     unsigned port = 0;
 
@@ -75,18 +81,30 @@ private:
             }
             const bool xcvr = input.find("<methodName>rig.get_xcvr</methodName>")
                 != std::string::npos;
-            const bool vfo = input.find("<methodName>rig.get_vfoA</methodName>")
+            const bool vfoA = input.find("<methodName>rig.get_vfoA</methodName>")
                 != std::string::npos;
-            if (input.find("POST /RPC2 ") != 0 || (!xcvr && !vfo)) badRequest = true;
+            const bool vfoB = input.find("<methodName>rig.get_vfoB</methodName>")
+                != std::string::npos;
+            const bool modeA = input.find("<methodName>rig.get_modeA</methodName>")
+                != std::string::npos;
+            const bool modeB = input.find("<methodName>rig.get_modeB</methodName>")
+                != std::string::npos;
+            if (vfoA || modeA) ++aRequests;
+            if (vfoB || modeB) ++bRequests;
+            if (input.find("POST /RPC2 ") != 0 || (!xcvr && !vfoA && !vfoB && !modeA && !modeB))
+                badRequest = true;
             const auto currentMode = mode.load();
             if (currentMode == 3) {
                 std::this_thread::sleep_for(2s);
             } else {
+                const int selectedMode = modeA ? rigModeA.load() : rigModeB.load();
                 const std::string value = xcvr ? (currentMode == 1 ? "" : "FAKE")
-                    : std::to_string(hz.load());
+                    : (modeA || modeB) ? (selectedMode == 0 ? "USB" : selectedMode == 1 ? "LSB" : "AM")
+                    : std::to_string(vfoA ? hz.load() : hzB.load());
                 const std::string content = currentMode == 4 ? "<string>" + value + "</string>"
                     : currentMode == 5 ? "<int>123</int>" : value;
-                const std::string body = currentMode == 2 ? "<methodResponse><fault/></methodResponse>"
+                const std::string body = currentMode == 2 || (modeFault && (modeA || modeB))
+                    ? "<methodResponse><fault/></methodResponse>"
                     : "<?xml version=\"1.0\"?><methodResponse><params><param><value>"
                         + content + "</value></param></params></methodResponse>";
                 const std::string reply = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
@@ -195,11 +213,12 @@ bool testUi(const char* rxExecutable, const char* txExecutable) {
     bool success = false;
     {
         Terminal rx(rxExecutable, home);
-        success = rx.waitFor("VFO A") && rx.waitFor("14.074000 MHz") && rx.quit();
+        success = rx.waitFor("VFO A") && rx.waitFor("14.074000 MHz")
+            && rx.waitFor("Rig: USB") && rx.quit();
     }
     if (success) {
         Terminal tx(txExecutable, home);
-        success = tx.waitFor("VFO A 14074000 Hz") && tx.send("\004")
+        success = tx.waitFor("VFO A 14074000 Hz") && tx.waitFor("Rig: USB") && tx.send("\004")
             && tx.waitFor("Enter saves") && tx.send("N1ABC\n")
             && tx.waitFor("14.075500 MHz (USB") && tx.send("\n")
             && tx.waitFor("QSO saved to log.adi");
@@ -229,6 +248,15 @@ bool testUi(const char* rxExecutable, const char* txExecutable) {
         success = narrow.waitFor("VFO A 14074000 Hz") && narrow.quit();
     }
     if (success) {
+        server.modeFault = true;
+        Terminal missingMode(txExecutable, home);
+        success = missingMode.waitFor("VFO A 14074000 Hz")
+            && missingMode.waitFor("Rig: N/A")
+            && missingMode.waitFor("rig.get_modeA: invalid XML-RPC response")
+            && missingMode.quit();
+        server.modeFault = false;
+    }
+    if (success) {
         const auto manualHome = home / "manual";
         std::filesystem::create_directories(manualHome / ".modemy");
         std::ofstream common(manualHome / ".modemy" / "common.conf");
@@ -236,6 +264,28 @@ bool testUi(const char* rxExecutable, const char* txExecutable) {
         common.close();
         Terminal manual(txExecutable, manualHome, 60);
         success = manual.waitFor("VFO CFG 21000000 Hz") && manual.quit();
+    }
+    if (success) {
+        const auto bHome = home / "vfo-b";
+        std::filesystem::create_directories(bHome / ".modemy");
+        std::ofstream common(bHome / ".modemy" / "common.conf");
+        common << "modemy-common 1\nflrig_endpoint=\"127.0.0.1:" << server.port
+               << "\"\nflrig_vfo=\"B\"\ncenter_frequency=1500\n";
+        common.close();
+        Terminal rxB(rxExecutable, bHome);
+        success = rxB.waitFor("VFO B") && rxB.waitFor("7.074000 MHz")
+            && rxB.waitFor("Rig: LSB") && rxB.quit();
+        if (success) {
+            Terminal txB(txExecutable, bHome);
+            success = txB.waitFor("VFO B 7074000 Hz") && txB.waitFor("Rig: LSB")
+                && txB.send("\004") && txB.waitFor("Enter saves") && txB.send("N1ABC\n")
+                && txB.waitFor("7.075500 MHz (USB") && txB.send("\n")
+                && txB.waitFor("QSO saved to log.adi") && txB.quit();
+            std::ifstream bLog(bHome / ".modemy" / "log.adi");
+            const std::string bContents{std::istreambuf_iterator<char>(bLog),
+                                        std::istreambuf_iterator<char>()};
+            success = success && bContents.find("<FREQ:8>7.075500") != std::string::npos;
+        }
     }
     std::ifstream log(home / ".modemy" / "log.adi");
     const std::string contents{std::istreambuf_iterator<char>(log),
@@ -262,6 +312,15 @@ int main(int argc, char** argv) {
     rtty::FlrigVfo vfo("127.0.0.1:" + std::to_string(server.port));
     if (!check(waitUntil([&] { return vfo.frequency() == 14074000; }), "Initial VFO failed"))
         return 1;
+    if (!check(vfo.mode() == "USB", "VFO A mode not returned")) return 1;
+    server.rigModeA = 2;
+    if (!check(waitUntil([&] { return vfo.mode() == "AM"; }), "Mode change missed")) return 1;
+    server.modeFault = true;
+    if (!check(waitUntil([&] { return !vfo.mode() && !vfo.modeError().empty(); }),
+               "Mode fault did not invalidate mode")
+            || !check(vfo.frequency() == 14074000, "Mode fault invalidated frequency")) return 1;
+    server.modeFault = false;
+    if (!check(waitUntil([&] { return vfo.mode() == "AM"; }), "Mode recovery failed")) return 1;
     server.mode = 4;
     std::this_thread::sleep_for(1500ms);
     if (!check(vfo.frequency() == 14074000, "Typed XML-RPC string failed")) return 1;
@@ -292,5 +351,14 @@ int main(int argc, char** argv) {
     server.mode = 3;
     if (!check(waitUntil([&] { return !vfo.frequency(); }, 5s), "Timeout kept stale VFO")
             || !check(!server.badRequest, "Wrong XML-RPC method or path")) return 1;
+    {
+        Server bServer;
+        if (!check(bServer.port != 0, "Cannot start VFO B server")) return 1;
+        rtty::FlrigVfo vfoB("127.0.0.1:" + std::to_string(bServer.port), rtty::FlrigVfoId::B);
+        if (!check(waitUntil([&] { return vfoB.frequency() == 7074000 && vfoB.mode() == "LSB"; }),
+                   "VFO B frequency or mode failed")
+                || !check(bServer.aRequests == 0 && bServer.bRequests >= 2,
+                          "VFO B read queried VFO A")) return 1;
+    }
     return 0;
 }

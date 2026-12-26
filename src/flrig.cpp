@@ -120,9 +120,12 @@ bool validFlrigEndpoint(const std::string& endpoint) {
     });
 }
 
-FlrigVfo::FlrigVfo(std::string endpoint) : endpoint_(std::move(endpoint)) {
+FlrigVfo::FlrigVfo(std::string endpoint, FlrigVfoId vfo)
+    : endpoint_(std::move(endpoint)), vfo_(vfo) {
     if (endpoint_.empty() || !validFlrigEndpoint(endpoint_))
         throw std::invalid_argument("Invalid flrig endpoint");
+    if (vfo_ != FlrigVfoId::A && vfo_ != FlrigVfoId::B)
+        throw std::invalid_argument("Invalid flrig VFO");
     static CurlGlobal curl;
     if (curl.result != CURLE_OK) throw std::runtime_error("Cannot initialize libcurl");
     if ((curl_version_info(CURLVERSION_NOW)->features & CURL_VERSION_ASYNCHDNS) == 0)
@@ -175,14 +178,39 @@ std::string FlrigVfo::error() const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!error_.empty()) return error_;
     if (samples_.empty() || std::chrono::system_clock::now() - samples_.back().time > kMaxAge)
-        return "flrig VFO A reading expired";
+        return "flrig VFO " + std::string(vfo_ == FlrigVfoId::A ? "A" : "B")
+            + " reading expired";
+    return {};
+}
+
+std::optional<std::string> FlrigVfo::mode() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = std::chrono::system_clock::now();
+    if (!error_.empty() || !modeError_.empty() || !mode_ || samples_.empty()
+            || now < modeTime_ || now - modeTime_ > kMaxAge
+            || now < samples_.back().time || now - samples_.back().time > kMaxAge)
+        return std::nullopt;
+    return mode_;
+}
+
+std::string FlrigVfo::modeError() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!error_.empty()) return error_;
+    if (!modeError_.empty()) return modeError_;
+    const auto now = std::chrono::system_clock::now();
+    if (!mode_ || samples_.empty() || now < modeTime_ || now - modeTime_ > kMaxAge
+            || now < samples_.back().time || now - samples_.back().time > kMaxAge)
+        return "flrig mode reading expired";
     return {};
 }
 
 void FlrigVfo::run() {
     for (;;) {
         std::string failure;
+        std::string modeFailure;
         std::optional<std::uint64_t> hz;
+        std::optional<std::string> rigMode;
+        std::chrono::system_clock::time_point modeTime{};
         CURL* curl = curl_easy_init();
         if (curl == nullptr) {
             failure = "Cannot initialize flrig request";
@@ -202,14 +230,30 @@ void FlrigVfo::run() {
                 const auto before = request(curl, "rig.get_xcvr", failure);
                 if (before && before->empty()) failure = "flrig transceiver is offline";
                 if (before && !before->empty()) {
-                    const auto value = request(curl, "rig.get_vfoA", failure);
+                    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 1000L);
+                    rigMode = request(curl, vfo_ == FlrigVfoId::A
+                        ? "rig.get_modeA" : "rig.get_modeB", modeFailure);
+                    modeTime = std::chrono::system_clock::now();
+                    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 3000L);
+                    if (rigMode && (rigMode->empty() || rigMode->size() > 32
+                            || !std::all_of(rigMode->begin(), rigMode->end(), [](unsigned char ch) {
+                                return ch >= 0x20 && ch <= 0x7e;
+                            })
+                            || std::all_of(rigMode->begin(), rigMode->end(),
+                                [](unsigned char ch) { return ch == ' '; }))) {
+                        rigMode.reset();
+                        modeFailure = "Invalid flrig VFO mode";
+                    }
+                    const auto value = request(curl, vfo_ == FlrigVfoId::A
+                        ? "rig.get_vfoA" : "rig.get_vfoB", failure);
                     if (value) {
                         std::uint64_t frequency = 0;
                         const auto parsed = std::from_chars(
                             value->data(), value->data() + value->size(), frequency);
                         if (parsed.ec != std::errc{} || parsed.ptr != value->data() + value->size()
                                 || frequency == 0 || frequency > UINT32_MAX - 3000U) {
-                            failure = "Invalid flrig VFO A frequency";
+                            failure = std::string("Invalid flrig VFO ")
+                                + (vfo_ == FlrigVfoId::A ? "A" : "B") + " frequency";
                         } else {
                             const auto after = request(curl, "rig.get_xcvr", failure);
                             if (after && *after == *before) hz = frequency;
@@ -228,6 +272,9 @@ void FlrigVfo::run() {
         while (!samples_.empty() && now - samples_.front().time > kHistory)
             samples_.pop_front();
         error_ = std::move(failure);
+        mode_ = hz ? std::move(rigMode) : std::nullopt;
+        modeError_ = hz ? std::move(modeFailure) : error_;
+        modeTime_ = modeTime;
         ready_.notify_all();
         if (ready_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_; })) return;
     }

@@ -167,7 +167,8 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
         shared.decodedText.push_back(character);
         if (character == ']' && isSlotMonitor(descriptor.family)) {
             rtty::tui::appendConfiguredVfoToSlotHeader(
-                shared.decodedText, *slotDialHz, flrig != nullptr);
+                shared.decodedText, *slotDialHz, flrig != nullptr,
+                flrig ? flrig->vfo() : rtty::FlrigVfoId::A);
         }
         if (shared.decodedText.size() > kMaximumTextLength) {
             const std::size_t removed =
@@ -821,7 +822,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
 
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "INPUT");
-    mvaddstr(3, 2, flrig ? "VFO A" : "VFO CFG");
+    mvaddstr(3, 2, flrig
+        ? (flrig->vfo() == rtty::FlrigVfoId::A ? "VFO A" : "VFO B") : "VFO CFG");
     mvaddstr(4, 2, "MODE");
     const bool bandwidthMode = modem.family == rtty::ModemFamily::Psk
         || modem.family == rtty::ModemFamily::DominoEx
@@ -845,7 +847,15 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         const std::string label = flrig ? "FLRIG N/A: " + flrig->error() : "N/A";
         mvaddnstr(3, 11, label.c_str(), std::max(0, columns - 13));
     } else {
-        mvprintw(3, 11, "%.6f MHz", static_cast<double>(dialHz) / 1000000.0);
+        std::ostringstream label;
+        label << std::fixed << std::setprecision(6)
+              << static_cast<double>(dialHz) / 1000000.0 << " MHz";
+        if (flrig) {
+            const auto mode = flrig->mode();
+            label << "  Rig: " << mode.value_or("N/A");
+            if (!mode) label << " (" << flrig->modeError() << ')';
+        }
+        mvaddnstr(3, 11, label.str().c_str(), std::max(0, columns - 13));
     }
     attroff(style(kPairActive, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
@@ -1247,7 +1257,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<rtty::FlrigVfo> flrig;
     if (!settings.flrigEndpoint.empty()) {
         try {
-            flrig = std::make_unique<rtty::FlrigVfo>(settings.flrigEndpoint);
+            flrig = std::make_unique<rtty::FlrigVfo>(settings.flrigEndpoint, settings.flrigVfo);
         } catch (const std::exception& failure) {
             std::cerr << "Cannot start flrig: " << failure.what() << '\n';
             return 1;
