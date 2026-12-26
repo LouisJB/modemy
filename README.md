@@ -338,7 +338,8 @@ not create a template file automatically. To customize it, create
 itself, for example:
 
 ```text
-btu $otherCallsign de $myCallsign kn
+btu $otherCallsign
+  de $myCallsign $myCallsign kn
 ```
 
 For example, with your callsign set to `K1ABC` and the contact set to

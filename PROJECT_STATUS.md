@@ -80,10 +80,9 @@ incremental improvements to modem performance and interoperability. See
 4. Expand PSK Reporter support to additional modes.
 5. Implement and test PSK125RC5 and investigate other RC variants.
 6. Test THOR22 further, including over radio.
-7. Add capture of a contact callsign from received text.
-8. Add further QSO templates as needed.
-9. Extend contact logging with additional QSO details as needed.
-10. Add and display release and build version information. CMake already
+7. Add further QSO templates as needed.
+8. Extend contact logging with additional QSO details as needed.
+9 Add and display release and build version information. CMake already
    declares a project version; user-visible version support remains to do.
 
 ## Recently done
