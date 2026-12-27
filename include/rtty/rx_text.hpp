@@ -32,9 +32,11 @@ inline RxMarker rxMarker(std::string_view text) {
     if (text.size() >= 18 && digit(text[1]) && digit(text[2]) && text[3] == ':'
             && digit(text[4]) && digit(text[5]) && text[6] == ':'
             && digit(text[7]) && digit(text[8])) {
-        const auto suffix = text.substr(9);
+        const bool fractional = text.substr(9, 2) == ".5";
+        const auto suffix = text.substr(fractional ? 11 : 9);
+        if (fractional && suffix.substr(0, 8) != " UTC FT4") return RxMarker::None;
         std::size_t modeLength = 0;
-        if (suffix.substr(0, 8) == " UTC FT8") {
+        if (suffix.substr(0, 8) == " UTC FT8" || suffix.substr(0, 8) == " UTC FT4") {
             modeLength = 8;
         } else if (suffix.substr(0, 11) == " UTC WSPR-2") {
             modeLength = 11;
@@ -81,8 +83,11 @@ inline void appendConfiguredVfoToSlotHeader(std::string& text, std::uint64_t dia
     const auto start = text.rfind('[');
     if (start == std::string::npos || (start != 0 && text[start - 1] != '\n')) return;
     const std::string_view header(text.data() + start, text.size() - start);
-    if (header.size() < 10 || (header.substr(9, 8) != " UTC FT8"
-            && header.substr(9, 11) != " UTC WSPR-2")
+    if (header.size() < 10) return;
+    const auto suffix = header.substr(header.substr(9, 2) == ".5" ? 11 : 9);
+    if ((suffix.substr(0, 8) != " UTC FT8"
+            && suffix.substr(0, 8) != " UTC FT4"
+            && suffix.substr(0, 11) != " UTC WSPR-2")
             || rxMarker(header) != RxMarker::Ft8
             || header.find(" VFO CFG ") != std::string_view::npos
             || header.find(" VFO A ") != std::string_view::npos

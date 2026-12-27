@@ -11,6 +11,8 @@ int main() {
     };
     const Case cases[] = {
         {"[12:34:56 UTC FT8]", RxMarker::Ft8},
+        {"[12:34:07.5 UTC FT4]", RxMarker::Ft8},
+        {"[12:34:15 UTC FT4 VFO A 14.080000 MHz (last decodes: 1)]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO A 14.074000 MHz]", RxMarker::Ft8},
@@ -21,6 +23,7 @@ int main() {
         {"[1234 Hz]", RxMarker::Ft8},
         {"[RSID found: MFSK16 @ 2215.4 Hz]", RxMarker::Rsid},
         {"[12:34:56 UTC FT9]", RxMarker::None},
+        {"[12:34:56.5 UTC FT8]", RxMarker::None},
         {"[12:34:56 UTC FT8 VFO CFG 14.074 MHz]", RxMarker::None},
         {"[12:34:56 UTC FT8 (last decodes: -1)]", RxMarker::None},
         {"[12:34:56 UTC FT8 (last decodes: )]", RxMarker::None},
@@ -57,6 +60,13 @@ int main() {
     rtty::tui::appendConfiguredVfoToSlotHeader(otherText, 14074000);
     if (otherText != "[1000 Hz]") {
         std::cerr << "Audio-frequency marker was changed\n";
+        return 1;
+    }
+    std::string ft4 = "[00:00:07.5 UTC FT4 (last decodes: 2)]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(ft4, 14080000, true, rtty::FlrigVfoId::B);
+    if (ft4 != "[00:00:07.5 UTC FT4 VFO B 14.080000 MHz (last decodes: 2)]"
+            || rtty::tui::rxMarker(ft4) != RxMarker::Ft8) {
+        std::cerr << "FT4 slot marker was not formatted correctly\n";
         return 1;
     }
     std::string fractional = "[00:00:00 UTC FT8]";

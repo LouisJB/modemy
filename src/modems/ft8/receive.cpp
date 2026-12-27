@@ -25,17 +25,24 @@ std::int64_t currentSlot() {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     return std::chrono::duration_cast<std::chrono::seconds>(now).count() / 15;
 }
+
+std::int64_t slotMilliseconds(std::int64_t slot, Protocol protocol) {
+    return slot * (protocol == Protocol::Ft4 ? 7500 : 15000);
+}
 }
 
 std::string formatSlotOutput(
         std::int64_t slot, const std::vector<std::string>& decodedLines,
-        std::optional<std::size_t> previousCount) {
-    const std::time_t slotTime = static_cast<std::time_t>(slot * 15);
+        std::optional<std::size_t> previousCount, Protocol protocol) {
+    const auto milliseconds = slotMilliseconds(slot, protocol);
+    const std::time_t slotTime = static_cast<std::time_t>(milliseconds / 1000);
     std::tm utc{};
     gmtime_r(&slotTime, &utc);
     char stamp[32]{};
-    std::strftime(stamp, sizeof(stamp), "%H:%M:%S UTC FT8", &utc);
+    std::strftime(stamp, sizeof(stamp), "%H:%M:%S", &utc);
     std::string block = "[" + std::string(stamp);
+    if (milliseconds % 1000 != 0) block += ".5";
+    block += protocol == Protocol::Ft4 ? " UTC FT4" : " UTC FT8";
     if (previousCount) block += " (last decodes: " + std::to_string(*previousCount) + ")";
     block += "]";
     for (const auto& line : decodedLines) {
@@ -51,7 +58,7 @@ std::string SlotOutput::format(
         ? std::optional<std::size_t>(previousCount_) : std::nullopt;
     previousSlot_ = slot;
     previousCount_ = decodedLines.size();
-    return formatSlotOutput(slot, decodedLines, previousCount);
+    return formatSlotOutput(slot, decodedLines, previousCount, protocol_);
 }
 
 void SlotOutput::reset() {
@@ -69,7 +76,8 @@ std::optional<double> estimateSnrDb(const monitor_t& monitor,
                                     const ftx_candidate_t& candidate,
                                     const ftx_message_t& message) {
     const auto& wf = monitor.wf;
-    if (wf.mag == nullptr || wf.time_osr <= 0 || wf.freq_osr <= 0
+    if (wf.protocol != FTX_PROTOCOL_FT8 || wf.mag == nullptr
+            || wf.time_osr <= 0 || wf.freq_osr <= 0
             || candidate.time_sub >= wf.time_osr || candidate.freq_sub >= wf.freq_osr
             || candidate.freq_offset < 0 || candidate.freq_offset + 7 >= wf.num_bins) {
         return std::nullopt;
@@ -134,7 +142,7 @@ std::string formatDecodedLine(double frequencyHz, std::optional<double> snrDb,
 
 std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
                                        double frequencyHz, std::int64_t slot,
-                                       std::optional<double> snrDb) {
+                                       std::optional<double> snrDb, Protocol protocol) {
     if (ftx_message_get_type(&message) != FTX_MESSAGE_TYPE_STANDARD) return std::nullopt;
     char recipient[14]{};
     char sender[14]{};
@@ -148,20 +156,24 @@ std::optional<DecodedSpot> decodedSpot(const ftx_message_t& message,
         locator = extra;
         if (locator.compare(0, 2, "R ") == 0) locator.erase(0, 2);
     }
-    return DecodedSpot{sender, locator, "FT8", frequencyHz, slot * 15, snrDb};
+    return DecodedSpot{sender, locator, protocol == Protocol::Ft4 ? "FT4" : "FT8",
+                       frequencyHz, slotMilliseconds(slot, protocol) / 1000, snrDb};
 }
 
-ReceiveModem::ReceiveModem(double sampleRate) : sampleRate_(sampleRate) {
+ReceiveModem::ReceiveModem(double sampleRate, Protocol protocol)
+    : sampleRate_(sampleRate), protocol_(protocol),
+      slotLength_(static_cast<std::int64_t>(std::llround(sampleRate * 7.5))) {
     const monitor_config_t config{
         200.0F,
         static_cast<float>(std::min(3000.0, sampleRate_ / 2.0 - 100.0)),
         static_cast<int>(std::lround(sampleRate_)),
         kTimeOversampling,
         kFrequencyOversampling,
-        FTX_PROTOCOL_FT8
+        protocol_ == Protocol::Ft4 ? FTX_PROTOCOL_FT4 : FTX_PROTOCOL_FT8
     };
     monitor_init(&monitor_, &config);
-    currentSamples_.reserve(static_cast<std::size_t>(sampleRate_ * 15.0));
+    currentSamples_.reserve(static_cast<std::size_t>(
+        sampleRate_ * (protocol_ == Protocol::Ft4 ? 7.5 : 15.0)));
     worker_ = std::thread(&ReceiveModem::decodeLoop, this);
 }
 
@@ -176,6 +188,10 @@ ReceiveModem::~ReceiveModem() {
 }
 
 void ReceiveModem::process(const float* samples, std::size_t count) {
+    if (protocol_ == Protocol::Ft4) {
+        processAt(samples, count, std::chrono::system_clock::now());
+        return;
+    }
     if (samples == nullptr || count == 0) return;
     const auto slot = currentSlot();
     if (!haveSlot_) {
@@ -184,7 +200,10 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
     } else if (slot != currentSlot_) {
         if (currentSamples_.size() >= static_cast<std::size_t>(sampleRate_ * 8.0)) {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (slots_.size() == 2) slots_.pop_front();
+            if (slots_.size() == 2) {
+                slots_.pop_front();
+                ++droppedSlots_;
+            }
             slots_.push_back({currentSlot_, generation_, std::move(currentSamples_)});
             ready_.notify_one();
         }
@@ -197,16 +216,55 @@ void ReceiveModem::process(const float* samples, std::size_t count) {
     currentSamples_.insert(currentSamples_.end(), samples, samples + copied);
 }
 
+void ReceiveModem::processAt(const float* samples, std::size_t count,
+                             std::chrono::system_clock::time_point endTime) {
+    if (protocol_ != Protocol::Ft4 || samples == nullptr || count == 0) return;
+    const auto seconds = std::chrono::duration<double>(endTime.time_since_epoch()).count();
+    const auto blockStart = static_cast<std::int64_t>(std::llround(seconds * sampleRate_))
+        - static_cast<std::int64_t>(count);
+    if (havePosition_ && std::abs(blockStart - nextSample_) > sampleRate_ / 2) reset();
+    if (!havePosition_) {
+        nextSample_ = blockStart;
+        havePosition_ = true;
+        currentSlot_ = nextSample_ / slotLength_;
+        const auto offset = nextSample_ - currentSlot_ * slotLength_;
+        captureSlot_ = offset >= 0 && offset <= sampleRate_ / 4;
+        if (captureSlot_) currentSamples_.resize(static_cast<std::size_t>(offset), 0.0F);
+    }
+    while (count > 0) {
+        const auto slotEnd = (currentSlot_ + 1) * slotLength_;
+        const auto copied = std::min<std::size_t>(
+            count, static_cast<std::size_t>(slotEnd - nextSample_));
+        if (captureSlot_) currentSamples_.insert(currentSamples_.end(), samples, samples + copied);
+        nextSample_ += static_cast<std::int64_t>(copied);
+        samples += copied;
+        count -= copied;
+        if (nextSample_ == slotEnd) {
+            if (captureSlot_) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (slots_.size() == 2) slots_.pop_front();
+                slots_.push_back({currentSlot_, generation_, std::move(currentSamples_)});
+                ready_.notify_one();
+            }
+            ++currentSlot_;
+            captureSlot_ = true;
+            currentSamples_.clear();
+        }
+    }
+}
+
 void ReceiveModem::reset() {
     currentSamples_.clear();
     haveSlot_ = false;
+    havePosition_ = false;
     std::lock_guard<std::mutex> lock(mutex_);
     ++generation_;
     slots_.clear();
+    droppedSlots_ = 0;
 }
 
 void ReceiveModem::setCenterFrequency(double) {
-    // FT8 monitoring searches the full 200-3000 Hz audio passband.
+    // Both monitors search the full 200-3000 Hz audio passband.
 }
 
 void ReceiveModem::setTextCallback(TextCallback callback) {
@@ -225,28 +283,31 @@ void ReceiveModem::setSlotCallback(std::function<void(std::int64_t)> callback) {
 }
 
 void ReceiveModem::decodeLoop() {
-    SlotOutput output;
+    SlotOutput output(protocol_);
     std::uint64_t outputGeneration = 0;
     for (;;) {
         SlotSamples samples{};
+        unsigned droppedSlots = 0;
         {
             std::unique_lock<std::mutex> lock(mutex_);
             ready_.wait(lock, [this] { return stopping_ || !slots_.empty(); });
             if (stopping_) return;
             samples = std::move(slots_.front());
             slots_.pop_front();
+            droppedSlots = droppedSlots_;
+            droppedSlots_ = 0;
         }
         if (samples.generation != outputGeneration) {
             output.reset();
             outputGeneration = samples.generation;
         }
-        decodeSlot(samples.slot, samples.generation, samples.samples, output);
+        decodeSlot(samples.slot, samples.generation, samples.samples, output, droppedSlots);
     }
 }
 
 void ReceiveModem::decodeSlot(
         std::int64_t slot, std::uint64_t generation,
-        const std::vector<float>& samples, SlotOutput& output) {
+        const std::vector<float>& samples, SlotOutput& output, unsigned droppedSlots) {
     monitor_reset(&monitor_);
     const std::size_t frameSize = static_cast<std::size_t>(monitor_.block_size);
     for (std::size_t offset = 0; offset + frameSize <= samples.size(); offset += frameSize)
@@ -278,7 +339,7 @@ void ReceiveModem::decodeSlot(
         const double frequency = candidateFrequencyHz(monitor_, candidates[index]);
         const auto snr = estimateSnrDb(monitor_, candidates[index], message);
         decodedLines.push_back(formatDecodedLine(frequency, snr, text));
-        if (auto spot = decodedSpot(message, frequency, slot, snr))
+        if (auto spot = decodedSpot(message, frequency, slot, snr, protocol_))
             spots.push_back(std::move(*spot));
     }
     std::string block;
@@ -288,12 +349,13 @@ void ReceiveModem::decodeSlot(
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_ || generation != generation_) return;
-        block = "\n" + output.format(slot, decodedLines);
+        if (droppedSlots) block = "\n[FT4: skipped " + std::to_string(droppedSlots) + " busy slot(s)]";
+        block += "\n" + output.format(slot, decodedLines);
         callback = callback_;
         spotCallback = spotCallback_;
         slotCallback = slotCallback_;
     }
-    if (slotCallback) slotCallback(slot * 15);
+    if (slotCallback) slotCallback(slotMilliseconds(slot, protocol_) / 1000);
     if (spotCallback) for (const auto& spot : spots) spotCallback(spot);
     if (callback) {
         for (const char character : block) callback(character);

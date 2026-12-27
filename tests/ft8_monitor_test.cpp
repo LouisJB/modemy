@@ -7,8 +7,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <iostream>
 #include <cmath>
+#include <mutex>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -110,6 +113,78 @@ bool checksSyntheticSignal(int sampleRate, double expectedSnr, double noiseAmpli
     }
     return true;
 }
+
+bool checksFt4Slots(int sampleRate) {
+    using namespace std::chrono;
+    constexpr std::int64_t firstSlot = 240001;
+    constexpr double pi = 3.14159265358979323846;
+    ftx_message_t message{};
+    if (ftx_message_encode(&message, nullptr, "CQ W1ABC FN42") != FTX_MESSAGE_RC_OK)
+        return false;
+    std::array<std::uint8_t, FT4_NN> tones{};
+    ft4_encode(message.payload, tones.data());
+    const auto slotSamples = static_cast<std::size_t>(sampleRate * 7.5);
+    const auto symbolSamples = static_cast<std::size_t>(sampleRate * 0.048);
+    std::vector<float> audio(slotSamples * 2);
+    double phase = 0.0;
+    for (std::size_t i = 0; i < audio.size(); ++i) {
+        const auto relative = i % slotSamples;
+        if (relative < static_cast<std::size_t>(sampleRate / 2)) continue;
+        const auto symbol = (relative - sampleRate / 2) / symbolSamples;
+        if (symbol >= tones.size()) continue;
+        phase += 2.0 * pi * (1000.0 + tones[symbol] / 0.048) / sampleRate;
+        audio[i] = static_cast<float>(0.5 * std::sin(phase));
+    }
+
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::string text;
+    std::vector<rtty::DecodedSpot> spots;
+    std::vector<std::int64_t> slots;
+    rtty::modems::ft8::ReceiveModem receiver(sampleRate, rtty::modems::ft8::Protocol::Ft4);
+    receiver.setTextCallback([&](char c) {
+        std::lock_guard<std::mutex> lock(mutex);
+        text += c;
+        ready.notify_one();
+    });
+    receiver.setSpotCallback([&](const rtty::DecodedSpot& spot) {
+        std::lock_guard<std::mutex> lock(mutex);
+        spots.push_back(spot);
+    });
+    receiver.setSlotCallback([&](std::int64_t start) {
+        std::lock_guard<std::mutex> lock(mutex);
+        slots.push_back(start);
+    });
+    const auto start = system_clock::time_point(milliseconds(firstSlot * 7500));
+    const std::vector<float> partial(sampleRate, 0.0F);
+    receiver.processAt(partial.data(), partial.size(), start);
+    constexpr std::size_t block = 4093;
+    for (std::size_t offset = 0; offset < audio.size();) {
+        const auto count = std::min(block, audio.size() - offset);
+        const auto elapsed = nanoseconds(static_cast<std::int64_t>(
+            (offset + count) * 1000000000LL / sampleRate));
+        receiver.processAt(audio.data() + offset, count,
+                           start + duration_cast<system_clock::duration>(elapsed));
+        offset += count;
+    }
+    std::unique_lock<std::mutex> lock(mutex);
+    const bool received = ready.wait_for(lock, seconds(20), [&] {
+        return text.find("[20:00:15 UTC FT4 (last decodes: 1)]") != std::string::npos
+            && spots.size() >= 2 && text.find("CQ W1ABC FN42", text.find("CQ W1ABC FN42") + 1)
+                != std::string::npos;
+    });
+    const bool correct = received && text.find("[20:00:07.5 UTC FT4]") != std::string::npos
+        && text.find("[20:00:00 UTC FT4]") == std::string::npos
+        && slots.size() == 2 && slots[0] == firstSlot * 7500 / 1000
+        && slots[1] == (firstSlot + 1) * 7500 / 1000
+        && spots[0].mode == "FT4" && spots[0].callsign == "W1ABC"
+        && spots[0].locator == "FN42" && !spots[0].snrDb
+        && spots[0].utcSeconds == slots[0]
+        && std::abs(spots[0].audioFrequencyHz - 1000.0) < 12.0;
+    if (!correct) std::cerr << "FT4 slot capture failed at " << sampleRate << " Hz: " << text << '\n';
+    lock.unlock();
+    return correct;
+}
 }
 
 int main() {
@@ -189,7 +264,22 @@ int main() {
             || !checksSyntheticSignal(12000, -4.0, 0.02)) {
         return 1;
     }
+    if (!checksFt4Slots(12000) || !checksFt4Slots(48000)) return 1;
     const auto& catalog = rtty::modemCatalog();
+    const auto ft4 = std::find_if(catalog.begin(), catalog.end(),
+        [](const rtty::ModemDescriptor& entry) { return entry.name == "FT4 Monitor"; });
+    if (ft4 == catalog.end() || ft4->transmitSupported
+            || ft4->family != rtty::ModemFamily::Ft4) {
+        std::cerr << "FT4 monitor must be a receive-only modem\n";
+        return 1;
+    }
+    auto ft4Receiver = rtty::createReceiveModem(*ft4, {48000.0, 0, 1500.0, 0, false});
+    try {
+        (void)rtty::createTransmitModem(*ft4, {48000.0, 0, 1500.0, 0, false});
+        std::cerr << "FT4 monitor unexpectedly constructed a transmitter\n";
+        return 1;
+    } catch (const std::invalid_argument&) {
+    }
     const auto modem = std::find_if(catalog.begin(), catalog.end(),
         [](const rtty::ModemDescriptor& entry) {
             return entry.name == "FT8 Monitor";

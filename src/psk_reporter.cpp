@@ -228,7 +228,7 @@ void PskReporter::submit(const DecodedSpot& spot) {
 void PskReporter::submit(const DecodedSpot& spot, std::uint64_t dialHz) {
     if (!validReporterCallsign(spot.callsign)
             || dialHz == 0 || dialHz > UINT32_MAX - 3000U
-            || (spot.mode != "FT8" && spot.mode != "WSPR")
+            || (spot.mode != "FT8" && spot.mode != "FT4" && spot.mode != "WSPR")
             || !std::isfinite(spot.audioFrequencyHz) || spot.audioFrequencyHz < 0
             || spot.audioFrequencyHz > 3000 || spot.utcSeconds <= 0
             || spot.utcSeconds > UINT32_MAX) return;

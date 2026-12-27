@@ -20,6 +20,7 @@ enum class ModemFamily {
     Mt63,
     Scamp,
     Ft8,
+    Ft4,
     Wspr
 };
 
@@ -48,7 +49,7 @@ struct ModemSettings {
     bool transmitRsidEnabled = false;
 };
 
-const std::array<ModemDescriptor, 18>& modemCatalog();
+const std::array<ModemDescriptor, 19>& modemCatalog();
 double modemRangeValue(const ModemDescriptor& modem, double rttyShift);
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
 std::unique_ptr<ReceiveModem> createReceiveModem(

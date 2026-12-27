@@ -136,7 +136,8 @@ struct SharedState {
 constexpr std::size_t kMaximumTextLength = 256 * 1024;
 
 bool isSlotMonitor(rtty::ModemFamily family) {
-    return family == rtty::ModemFamily::Ft8 || family == rtty::ModemFamily::Wspr;
+    return family == rtty::ModemFamily::Ft8 || family == rtty::ModemFamily::Ft4
+        || family == rtty::ModemFamily::Wspr;
 }
 
 void configureReceiveModem(rtty::ReceiveModem& modem,
@@ -193,7 +194,9 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
     } else if (descriptor.family == rtty::ModemFamily::Psk) {
         static_cast<rtty::modems::psk::ReceiveModem&>(modem).setAfcEnabled(afcEnabled);
     } else if (isSlotMonitor(descriptor.family)) {
-        const int seconds = descriptor.family == rtty::ModemFamily::Ft8 ? 15 : 120;
+        // FT4's 7.5-second interval is conservatively covered by eight whole seconds.
+        const int seconds = descriptor.family == rtty::ModemFamily::Ft8 ? 15
+            : descriptor.family == rtty::ModemFamily::Ft4 ? 8 : 120;
         const auto slotCallback = [flrig, slotDialHz, seconds](std::int64_t start) {
             if (flrig != nullptr)
                 *slotDialHz = flrig->frequencyForSlot(start, seconds).value_or(0);
@@ -207,7 +210,8 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
             }
             reporter->submit(spot, *slotDialHz);
         };
-        if (descriptor.family == rtty::ModemFamily::Ft8) {
+        if (descriptor.family == rtty::ModemFamily::Ft8
+                || descriptor.family == rtty::ModemFamily::Ft4) {
             auto& decoder = static_cast<rtty::modems::ft8::ReceiveModem&>(modem);
             decoder.setSlotCallback(slotCallback);
             decoder.setSpotCallback(spotCallback);
@@ -309,7 +313,7 @@ void printUsage(const char* executable) {
         << "  --call-sign CALL     Receiver callsign for PSK Reporter\n"
         << "  --grid LOCATOR       Receiver Maidenhead locator\n"
         << "  --dial-hz HZ         Radio USB dial frequency in Hz\n"
-        << "  --pskreporter        Enable FT8/WSPR PSK Reporter uploads\n"
+        << "  --pskreporter        Enable FT8/FT4/WSPR PSK Reporter uploads\n"
         << "  --no-pskreporter     Disable PSK Reporter uploads\n"
         << "  --baud RATE          Baud rate (default 45.45)\n"
         << "  --center HZ          Audio center frequency (default 2210)\n"
@@ -873,7 +877,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     mvprintw(4, 52, "%s",
              rttyMode ? (reversePolarity ? "On" : "Off") : "N/A");
     const double halfSpan = rtty::modemHalfSpan(modem, rangeValue);
-    if (modem.family == rtty::ModemFamily::Ft8) {
+    if (modem.family == rtty::ModemFamily::Ft8
+            || modem.family == rtty::ModemFamily::Ft4) {
         mvaddstr(5, 11, "200 - 3000 Hz");
     } else if (modem.family == rtty::ModemFamily::Wspr) {
         mvaddstr(5, 11, "1250 - 1750 Hz");
@@ -897,6 +902,8 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         signalText = current.signal.detected ? "DETECTED" : "NO SIGNAL";
     } else if (modem.family == rtty::ModemFamily::Ft8) {
         signalText = "FT8 SLOT MONITOR";
+    } else if (modem.family == rtty::ModemFamily::Ft4) {
+        signalText = "FT4 MONITOR";
     } else if (modem.family == rtty::ModemFamily::Wspr) {
         signalText = "WSPR-2 SLOT MONITOR";
     } else if (signalLocked) {
@@ -1244,7 +1251,7 @@ int main(int argc, char** argv) {
     }
     const auto& initialModem = modems[static_cast<std::size_t>(selectedModem)];
     if (!options.wavPath.empty() && isSlotMonitor(initialModem.family)) {
-        std::cerr << "WAV input is not yet supported for FT8 or WSPR slot monitors.\n";
+        std::cerr << "WAV input is not yet supported for FT8, FT4 or WSPR slot monitors.\n";
         return 2;
     }
     const double initialHalfSpan = rtty::modemHalfSpan(initialModem, options.shift);
@@ -1430,8 +1437,10 @@ int main(int argc, char** argv) {
         if (tuningStep != 0) {
             if (isSlotMonitor(modem.family)) {
                 std::lock_guard<std::mutex> lock(shared.mutex);
-                shared.message = modem.family == rtty::ModemFamily::Ft8
-                    ? "FT8 monitor scans the full audio passband"
+                shared.message = modem.family != rtty::ModemFamily::Wspr
+                    ? (modem.family == rtty::ModemFamily::Ft4
+                        ? "FT4 monitor scans the full audio passband"
+                        : "FT8 monitor scans the full audio passband")
                     : "WSPR-2 monitor scans 1250-1750 Hz";
             } else {
                 adjustCenter(tuningStep);
@@ -1442,7 +1451,7 @@ int main(int argc, char** argv) {
         case 12: {
             if (isSlotMonitor(modem.family)) {
                 std::lock_guard<std::mutex> lock(shared.mutex);
-                shared.message = "WAV input is not yet supported for FT8 or WSPR";
+                shared.message = "WAV input is not yet supported for FT8, FT4 or WSPR";
             } else if (const auto path = rtty::tui::promptPath("Open WAV for RX")) {
                 std::string wavError;
                 const bool started = capture->startWav(*path, wavError);
@@ -1793,12 +1802,14 @@ int main(int argc, char** argv) {
                                         ? " selected; waiting for THOR preamble"
                             : (selected.family == rtty::ModemFamily::Ft8
                                 ? " selected; monitoring FT8 slots"
+                                : (selected.family == rtty::ModemFamily::Ft4
+                                ? " selected; monitoring FT4 slots"
                                 : (selected.family == rtty::ModemFamily::Wspr
                                 ? " selected; monitoring WSPR-2 slots"
                                     : ((selected.family == rtty::ModemFamily::Olivia
                                         || selected.family == rtty::ModemFamily::Contestia)
                                         ? " selected; waiting for block"
-                                        : " selected; waiting for tuning preamble")))))));
+                                        : " selected; waiting for tuning preamble"))))))));
                 }
             }
             break;

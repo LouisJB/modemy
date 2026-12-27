@@ -1036,6 +1036,10 @@ bool testReporting(const char* executable, const std::filesystem::path& director
         enabled.clearOutput();
         if (!enabled.send("\033OA\n") || !enabled.waitFor("FT8 RX")
                 || !enabled.waitFor("PSKR ON") || !enabled.waitFor("14.074000 MHz")
+                || !enabled.send("\033[24~") || !enabled.waitFor("Select modem")) return false;
+        enabled.clearOutput();
+        if (!enabled.send("\033OA\n") || !enabled.waitFor("FT4 RX")
+                || !enabled.waitFor("FT4 MONITOR") || !enabled.waitFor("PSKR ON")
                 || !enabled.send("\033[21~") || !enabled.exitsWith(0)) return false;
     }
     {

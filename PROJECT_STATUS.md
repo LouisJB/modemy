@@ -14,8 +14,9 @@ controls, configuration, mode details, and interoperability limitations.
   8/500, and MT63-1000L. Some modes remain experimental; see below.
 - RX-only FT8 monitor across 200-3000 Hz, with approximate SNR and
   previous-slot decode counts.
+- Experimental RX-only FT4 monitor across 200-3000 Hz, with 7.5-second slots.
 - Experimental RX-only WSPR-2 monitor with UTC-aligned slot decoding.
-- Optional PSK Reporter uploads for FT8 and WSPR-2, including approximate FT8
+- Optional PSK Reporter uploads for FT8, FT4 and WSPR-2, including approximate FT8
   SNR when available. Live delivery has not been independently verified.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
@@ -57,13 +58,16 @@ controls, configuration, mode details, and interoperability limitations.
   testing. Squelch can suppress delayed decoded text.
 - RTS PTT has worked in a user radio test, but behavior depends on the radio,
   serial device, and driver. See the README for operating precautions.
-- flrig VFO input has fake-server tests; VFO A readouts were checked against
-  a running flrig with a connected radio using test audio. VFO B, radio-mode
-  display, on-air operation and logging need further radio testing. Polling
-  cannot detect every brief frequency change between reads.
+- flrig VFO input has fake-server tests; A/B frequency and mode readouts were
+  checked against a running flrig using test audio, not independently against
+  the radio. On-air operation and logging need further radio testing. Some
+  flrig drivers may return cached VFO B values; polling also cannot detect
+  every brief frequency change between reads.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.
 - FT8 currently decodes after each receive slot and does not provide the full
   weak-signal and compound-callsign recovery of WSJT-X.
+- FT4 has synthetic-audio coverage and decoded a WSJT-X sample recording;
+  comparative and on-air testing are still needed. It does not estimate SNR.
 - WSPR-2 has synthetic audio coverage and has decoded signals received from a
   radio. An initial WSJT-X comparison produced matching decoded results, with
   frequency-reporting differences of
@@ -71,7 +75,7 @@ controls, configuration, mode details, and interoperability limitations.
   needed. It scans lowest-tone frequencies of approximately 1250-1750 Hz and
   does not measure SNR, correct drift, subtract signals, or resolve hashed
   callsigns. Decoded dBm is the transmitter's advertised power, not RX SNR.
-- WAV input is not supported for the FT8 and WSPR-2 slot monitors yet.
+- WAV input is not supported for the FT8, FT4 and WSPR-2 slot monitors yet.
 
 Development priorities are stability, preserving existing functionality, and
 incremental improvements to modem performance and interoperability. See

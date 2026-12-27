@@ -85,7 +85,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 18> kModems = {{
+constexpr std::array<ModemDescriptor, 19> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -311,6 +311,21 @@ constexpr std::array<ModemDescriptor, 18> kModems = {{
         500.0
     },
     {
+        "FT4 Monitor",
+        "FT4 RX  |  4-GFSK  |  RX only",
+        "FT4 is receive-only",
+        "7.5-second FT4 slot monitor, 200-3000 Hz",
+        "Full-band FT4 decoder",
+        "Hz",
+        ModemFamily::Ft4,
+        false,
+        false,
+        1.0 / 0.048,
+        3000.0,
+        1500.0,
+        false
+    },
+    {
         "FT8 Monitor",
         "FT8 RX  |  8-GFSK  |  RX only",
         "FT8 is receive-only",
@@ -344,7 +359,7 @@ constexpr std::array<ModemDescriptor, 18> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 18>& modemCatalog() {
+const std::array<ModemDescriptor, 19>& modemCatalog() {
     return kModems;
 }
 
@@ -360,8 +375,10 @@ double modemHalfSpan(const ModemDescriptor& modem, double rttyShift) {
 
 std::unique_ptr<ReceiveModem> createReceiveModem(
         const ModemDescriptor& modem, const ModemSettings& settings) {
-    if (modem.family == ModemFamily::Ft8) {
-        return std::make_unique<modems::ft8::ReceiveModem>(settings.sampleRate);
+    if (modem.family == ModemFamily::Ft8 || modem.family == ModemFamily::Ft4) {
+        return std::make_unique<modems::ft8::ReceiveModem>(
+            settings.sampleRate, modem.family == ModemFamily::Ft4
+                ? modems::ft8::Protocol::Ft4 : modems::ft8::Protocol::Ft8);
     }
     if (modem.family == ModemFamily::Wspr) {
         return std::make_unique<modems::wspr::ReceiveModem>(settings.sampleRate);

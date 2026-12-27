@@ -6,8 +6,8 @@ to exchange audio with a radio or virtual audio device.
 
 ## Supported modes
 
-Select a mode with `F12`; RX and TX are configured independently. FT8 Monitor
-and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
+Select a mode with `F12`; RX and TX are configured independently. FT8 Monitor,
+FT4 Monitor, and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
 
 | Mode | Rate and characteristics |
 | --- | --- |
@@ -28,6 +28,7 @@ and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
 | Contestia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | MT63-1000L | 64 carriers, 1000 Hz bandwidth, long interleave; experimental FEC |
 | FT8 Monitor | 8-GFSK; decodes standard FT8 messages across 200-3000 Hz |
+| FT4 Monitor | 4-GFSK; experimental receive-only FT4, 200-3000 Hz |
 | WSPR-2 Monitor | 4-FSK; experimental two-minute WSPR reception, 1250-1750 Hz |
 
 See the mode notes below for implementation and interoperability limitations.
@@ -42,9 +43,18 @@ especially with nearby signals or non-flat noise; `--` means unavailable.
 Each sufficiently captured slot has a header, even with no decodes. Its
 `last decodes` count is the number of decoded lines in the preceding slot; the
 count is omitted if that slot was not observed.
-FT8 and WSPR slot headers include the configured dial frequency when
-available, labeled `VFO CFG`, or a polled flrig reading labeled `VFO A` or `VFO B`.
-Their bracketed markers appear in magenta on supported color terminals.
+FT4 Monitor decodes each 7.5-second UTC slot after it ends, using the same
+bundled decoder. Select it with `F12`; for example, use 14.080 MHz USB for
+20 m FT4. Keep the computer clock synchronized and start listening before the
+slot begins. It searches the full audio passband rather than the tuning cursor,
+and does not transmit. FT4 SNR is not yet estimated and appears as `--`.
+The implementation has synthetic audio coverage and decoded a WSJT-X sample
+recording, but has not yet been compared with WSJT-X or tested on air;
+weak-signal performance may differ.
+
+FT8, FT4 and WSPR slot headers include the configured dial frequency when
+available, labeled `VFO CFG`, or a polled flrig reading labeled `VFO A` or
+`VFO B`. Their bracketed markers appear in magenta on supported color terminals.
 
 WSPR-2 Monitor scans for signals whose lowest tone is between 1250 and
 1750 Hz and shows decoded messages after each even-minute UTC slot ends.
@@ -152,8 +162,8 @@ are never overwritten.
 
 Press `Ctrl+L` in RX to enter a WAV path and decode it instead of live input.
 At EOF, press `F2` to return to the selected live input. Choose the receive
-mode before opening the file. WAV playback is not yet supported for the FT8
-or WSPR-2 slot monitors because recording UTC timing is not available.
+mode before opening the file. WAV playback is not yet supported for the FT8,
+FT4 or WSPR-2 slot monitors because recording UTC timing is not available.
 
 Press `Ctrl+L` in TX to load a WAV while stopped, then `F2` or `Ctrl+T` to
 transmit it. `F2` stops playback; load the file again to replay it. WAV TX
@@ -178,7 +188,7 @@ continues until stopped with `Ctrl+E` or the application exits.
 
 ## PSK Reporter
 
-RX can optionally upload live FT8 and WSPR-2 reception spots to
+RX can optionally upload live FT8, FT4 and WSPR-2 reception spots to
 [PSK Reporter](https://pskreporter.info/). Reporting is **off by default**.
 Set your receiver callsign, Maidenhead grid, and the radio's USB dial
 frequency in Hz (or configure flrig as described below), then explicitly
@@ -190,9 +200,9 @@ enable it. For example, replacing the callsign and grid with your own:
 
 These settings and the enabled state are saved on normal exit. Use
 `./run-rx.sh --no-pskreporter` to disable reporting. `PSKR ON` appears in the
-RX title when enabled. The receiver reports only FT8 and WSPR-2 decodes, not
+RX title when enabled. The receiver reports only FT8, FT4 and WSPR-2 decodes, not
 other modes. FT8 spots include the displayed approximate SNR when available;
-WSPR-2 spots omit SNR. FT8 free-text,
+FT4 and WSPR-2 spots omit SNR. FT8 and FT4 free-text,
 nonstandard message types, and unresolved callsigns are not reported.
 The callsign, locator and dial frequency can instead be inherited from the
 shared configuration described below; command-line values become RX overrides.
@@ -201,7 +211,8 @@ Without flrig, the `VFO CFG` row shows the manually configured dial frequency
 in every RX mode, or `N/A` when none is set. Restart RX with an updated
 `--dial-hz` whenever you change frequency, or spots will be wrong. For WSPR-2
 on 20 m, for example, use `--dial-hz 14095600`. With flrig configured, RX
-shows the selected VFO and radio mode instead; see [flrig VFO input](#flrig-vfo-input).
+shows the selected VFO and radio mode instead; see
+[flrig VFO input](#flrig-vfo-input).
 
 Spots are sent to `report.pskreporter.info` over UDP port 4739 in batches
 approximately five minutes apart, or sooner if a packet fills. Duplicate
@@ -217,7 +228,7 @@ publicly. Accurate system time is required.
 
 On color-capable terminals, received text is rendered in CRT green, with
 distinct colors for receiver state, signal detection, controls, and status.
-Bracketed FT8 and WSPR-2 timestamps and frequencies are magenta, and RSID
+Bracketed FT8, FT4 and WSPR-2 timestamps and frequencies are magenta, and RSID
 reports are yellow.
 The interface remains readable in monochrome terminals.
 Tuning values are highlighted in green; TX output level changes to amber near
@@ -231,7 +242,7 @@ near-full-scale peaks, not necessarily confirmed distortion.
 - `F2`: Start or stop audio capture
 - `F3`: Clear decoded text
 - `F4`: Select an audio input device (stops capture; use `F2` to restart)
-- `Ctrl+L`: Open a WAV file for RX (except FT8/WSPR-2)
+- `Ctrl+L`: Open a WAV file for RX (except FT8/FT4/WSPR-2)
 - `Ctrl+E`: Start or stop WAV recording
 - `F5`: Cycle baud rates in regular RTTY (45.45, 50, 75)
 - `F6`: Toggle reverse polarity in RTTY or RTTY WX
@@ -365,8 +376,8 @@ Logging is manual and does not transmit or stop TX. The date and time are UTC
 at the moment the review is opened, not a measured QSO start time.
 
 The frequency assumes **USB**, including for RTTY: the manual dial or selected
-flrig VFO frequency plus the TX audio center, rounded to the nearest hertz. Confirm
-this matches your radio. Without flrig, if no dial frequency is configured,
+flrig VFO frequency plus the TX audio center, rounded to the nearest hertz.
+Confirm this matches your radio. Without flrig, if no dial frequency is configured,
 the frequency is omitted. For example, set the shared manual value in
 `~/.modemy/common.conf` and restart TX:
 
@@ -765,15 +776,16 @@ Set `flrig_vfo="B"` to read VFO B instead of the default `flrig_vfo="A"`.
 This selects which VFO Modemy reads; it does not switch the radio's active VFO.
 Shared settings apply to both apps unless overridden in `rx.conf` or `tx.conf`.
 Ensure the selected VFO is the one actually used for reception and transmission,
-especially when operating split.
+especially when operating split. Verify its displayed frequency against the
+radio: some flrig radio drivers may report a cached VFO B value.
 
 With an endpoint set, Modemy polls the selected VFO frequency and radio mode
 (for example USB, LSB, or AM) in the background. The selected flrig frequency
 takes precedence over the manual value, including RX `--dial-hz`; the manual
 setting is not overwritten. Both RX and TX display the VFO and radio mode;
 an unavailable mode is shown as `Rig: N/A` without discarding a valid frequency.
-TX also shows the configured VFO when using manual input. On narrow TX terminals the VFO
-appears beside the output device. A disconnected, offline, invalid, or expired
+TX also shows the configured VFO when using manual input. On narrow TX terminals
+the VFO appears beside the output device. A disconnected, offline, invalid, or expired
 reading shows `FLRIG N/A` with an error; it never falls back to the manual
 value. TX refuses QSO logging while the reading is unavailable, and asks for
 a new review if it changes before confirmation. flrig's reported VFO still
@@ -781,13 +793,14 @@ needs to match the actual radio and USB operation.
 The displayed radio mode is informational: logging and PSK Reporter still
 calculate RF frequency assuming USB, even if flrig reports another mode.
 
-FT8/WSPR decoding happens after a slot ends. Modemy uses the polling history
+FT8/FT4/WSPR decoding happens after a slot ends. Modemy uses the polling history
 to associate a stable VFO with that slot and skips a spot and omits the slot
 frequency if readings are missing or change. A brief change between polls
 cannot be detected. Slot output may wait briefly for a reading after the slot.
 XML-RPC is unencrypted and unauthenticated: use localhost or a trusted
-network. VFO A readouts have been checked against a running flrig with a
-connected radio using test audio; VFO B and mode readings need radio testing.
+network. RX and TX A/B frequency and mode readouts were checked against a
+running flrig using test audio; this does not independently verify flrig's
+readings against the radio. On-air and logging tests are still useful.
 
 Existing version 1-5 settings continue to load with squelch off; version 6
 retains its wideband squelch setting and threshold. Older settings default PSK

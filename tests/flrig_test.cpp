@@ -341,6 +341,7 @@ int main(int argc, char** argv) {
         return 1;
     server.mode = 1;
     if (!check(waitUntil([&] { return !vfo.frequency(); }), "Offline rig returned a VFO")
+            || !check(!vfo.mode(), "Offline rig returned a stale mode")
             || !check(!vfo.error().empty(), "Offline rig did not report an error")) return 1;
     server.mode = 2;
     std::this_thread::sleep_for(1500ms);
@@ -359,6 +360,9 @@ int main(int argc, char** argv) {
                    "VFO B frequency or mode failed")
                 || !check(bServer.aRequests == 0 && bServer.bRequests >= 2,
                           "VFO B read queried VFO A")) return 1;
+        bServer.rigModeB = 2;
+        if (!check(waitUntil([&] { return vfoB.mode() == "AM"; }),
+                   "VFO B mode change missed")) return 1;
     }
     return 0;
 }

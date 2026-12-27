@@ -201,12 +201,14 @@ bool testLoopback() {
                                    std::chrono::seconds(5));
         reporter.submit({"K3XYZ", "", "FT8", 1200, 1700000030}, 7074000);
         reporter.submit({"K4XYZ", "", "WSPR", 1500, 1700000030}, 14095600);
+        reporter.submit({"K6XYZ", "", "FT4", 1000, 1700000037}, 14080000);
         reporter.submit({"K5XYZ", "", "FT8", 1000, 1700000030}, 0);
         const auto unsent = reporter.stop();
         const auto packet = receive();
         correct = unsent == 0 && !packet.empty() && verifyPacket(packet, {
             {"K3XYZ", "", "FT8", 7075200, 1700000030, std::nullopt},
-            {"K4XYZ", "", "WSPR", 14097100, 1700000030, std::nullopt}
+            {"K4XYZ", "", "WSPR", 14097100, 1700000030, std::nullopt},
+            {"K6XYZ", "", "FT4", 14081000, 1700000037, std::nullopt}
         }, "FN42");
     }
     close(fd);
