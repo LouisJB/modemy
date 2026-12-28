@@ -13,11 +13,13 @@ controls, configuration, mode details, and interoperability limitations.
   SCAMPFSK, DominoEX11, THOR16/22, Olivia 8/250 and 8/500, Contestia 8/250 and
   8/500, and MT63-1000L. Some modes remain experimental; see below.
 - RX-only FT8 monitor across 200-3000 Hz, with approximate SNR and
-  previous-slot decode counts.
-- Experimental RX-only FT4 monitor across 200-3000 Hz, with 7.5-second slots.
+  previous-slot decode counts; FT8 RX has been used on air.
+- RX-only FT4 monitor across 200-3000 Hz, with 7.5-second slots; FT4 RX has
+  been tested on air.
 - Experimental RX-only WSPR-2 monitor with UTC-aligned slot decoding.
 - Optional PSK Reporter uploads for FT8, FT4 and WSPR-2, including approximate FT8
-  SNR when available. Live delivery has not been independently verified.
+  SNR when available. FT8 and FT4 reporting has been checked with a real radio;
+  live WSPR-2 delivery has not been independently verified.
 - Audio device selection, RX level and waterfall displays, and adjustable TX
   audio level.
 - RX/TX WAV recording and WAV playback, with RX file input and PTT-aware TX.
@@ -37,12 +39,13 @@ controls, configuration, mode details, and interoperability limitations.
 ## Limitations and ongoing work
 
 - MFSK, BPSK, THOR16, Olivia, and Contestia have been tested with fldigi in
-  both directions and appear to work. Further weak-signal, noisy-channel, and
-  radio testing is useful; Olivia and Contestia remain experimental.
+  both directions and appear to work. Olivia has also been used on air.
+  Further weak-signal, noisy-channel, and radio testing is useful; Contestia
+  remains experimental.
 - PSK125R has been tested with fldigi in both directions and has fldigi-derived
   FEC-vector coverage. Acquisition, AFC, noisy-channel, and radio behavior need
   further testing.
-- SCAMPFSK has had preliminary testing and has synthetic audio and
+- SCAMPFSK remains experimental: it has had preliminary testing and synthetic audio and
   reference-vector coverage; it needs more interoperability and radio testing.
   Other SCAMP variants and TX RSID are not supported; the TX app reports and
   skips RSID for SCAMPFSK.
@@ -59,15 +62,15 @@ controls, configuration, mode details, and interoperability limitations.
 - RTS PTT has worked in a user radio test, but behavior depends on the radio,
   serial device, and driver. See the README for operating precautions.
 - flrig VFO input has fake-server tests; A/B frequency and mode readouts were
-  checked against a running flrig using test audio, not independently against
-  the radio. On-air operation and logging need further radio testing. Some
-  flrig drivers may return cached VFO B values; polling also cannot detect
-  every brief frequency change between reads.
+  checked against a running flrig using test audio. RX, TX and PTT worked in a
+  real-radio setup, with displayed VFO frequency and mode matching the radio.
+  Further rig and logging tests are useful. Some flrig drivers may return cached
+  VFO B values; polling also cannot detect every brief frequency change between reads.
 - Audio input is mono at 48 kHz. Windows support is not currently provided.
 - FT8 currently decodes after each receive slot and does not provide the full
   weak-signal and compound-callsign recovery of WSJT-X.
-- FT4 has synthetic-audio coverage and decoded a WSJT-X sample recording;
-  comparative and on-air testing are still needed. It does not estimate SNR.
+- FT4 has synthetic-audio coverage, decoded a WSJT-X sample recording, and has
+  been tested on air; comparative testing is still useful. It does not estimate SNR.
 - WSPR-2 has synthetic audio coverage and has decoded signals received from a
   radio. An initial WSJT-X comparison produced matching decoded results, with
   frequency-reporting differences of

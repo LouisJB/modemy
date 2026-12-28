@@ -22,13 +22,13 @@ FT4 Monitor, and WSPR-2 Monitor are receive-only and appear only in the RX mode 
 | DominoEX11 | 18-tone IFK+, approximately 10.77 baud; no FEC |
 | THOR16 | 18-tone IFK+, 15.625 baud; convolutional FEC |
 | THOR22 | 18-tone IFK+, approximately 21.53 baud; convolutional FEC |
-| Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
-| Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
+| Olivia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; FEC |
+| Olivia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; FEC |
 | Contestia 8/250 | 8 tones, 250 Hz bandwidth, 31.25 baud; experimental FEC |
 | Contestia 8/500 | 8 tones, 500 Hz bandwidth, 62.5 baud; experimental FEC |
 | MT63-1000L | 64 carriers, 1000 Hz bandwidth, long interleave; experimental FEC |
 | FT8 Monitor | 8-GFSK; decodes standard FT8 messages across 200-3000 Hz |
-| FT4 Monitor | 4-GFSK; experimental receive-only FT4, 200-3000 Hz |
+| FT4 Monitor | 4-GFSK; receive-only FT4, 200-3000 Hz |
 | WSPR-2 Monitor | 4-FSK; experimental two-minute WSPR reception, 1250-1750 Hz |
 
 See the mode notes below for implementation and interoperability limitations.
@@ -43,14 +43,18 @@ especially with nearby signals or non-flat noise; `--` means unavailable.
 Each sufficiently captured slot has a header, even with no decodes. Its
 `last decodes` count is the number of decoded lines in the preceding slot; the
 count is omitted if that slot was not observed.
+FT8 RX has been used on air. Keep the computer clock synchronized and start
+listening before the slot begins; performance can differ from WSJT-X,
+particularly for weak signals and unresolved callsigns.
+
 FT4 Monitor decodes each 7.5-second UTC slot after it ends, using the same
 bundled decoder. Select it with `F12`; for example, use 14.080 MHz USB for
 20 m FT4. Keep the computer clock synchronized and start listening before the
 slot begins. It searches the full audio passband rather than the tuning cursor,
 and does not transmit. FT4 SNR is not yet estimated and appears as `--`.
-The implementation has synthetic audio coverage and decoded a WSJT-X sample
-recording, but has not yet been compared with WSJT-X or tested on air;
-weak-signal performance may differ.
+FT4 RX has been tested on air. It also has synthetic audio coverage and decoded
+a WSJT-X sample recording; comparative testing with WSJT-X remains useful,
+and weak-signal performance may differ.
 
 FT8, FT4 and WSPR slot headers include the configured dial frequency when
 available, labeled `VFO CFG`, or a polled flrig reading labeled `VFO A` or
@@ -201,8 +205,9 @@ enable it. For example, replacing the callsign and grid with your own:
 These settings and the enabled state are saved on normal exit. Use
 `./run-rx.sh --no-pskreporter` to disable reporting. `PSKR ON` appears in the
 RX title when enabled. The receiver reports only FT8, FT4 and WSPR-2 decodes, not
-other modes. FT8 spots include the displayed approximate SNR when available;
-FT4 and WSPR-2 spots omit SNR. FT8 and FT4 free-text,
+other modes. FT8 and FT4 reporting has been checked with a real radio. FT8
+spots include the displayed approximate SNR when available; FT4 and WSPR-2
+spots omit SNR. FT8 and FT4 free-text,
 nonstandard message types, and unresolved callsigns are not reported.
 The callsign, locator and dial frequency can instead be inherited from the
 shared configuration described below; command-line values become RX overrides.
@@ -626,16 +631,16 @@ testing is useful.
 
 ### Olivia
 
-Olivia 8/250 and 8/500 are experimental clean-signal RX/TX implementations
-with eight tones. 8/250 uses 31.25 baud and three ASCII characters per
+Olivia 8/250 and 8/500 are eight-tone RX/TX implementations. 8/250 uses
+31.25 baud and three ASCII characters per
 2.048-second FEC block; 8/500 uses 62.5 baud and a 1.024-second block.
 Partial blocks are padded, so text may appear in bursts after a few seconds.
 The receiver searches for block synchronization near the selected center
 frequency; it has no AFC or clock-drift tracking and is not yet optimized for
 weak or noisy signals. Start RX before TX to avoid missing the first block.
 The block coder was checked against a public-domain Olivia 16/500 recording.
-Olivia has been tested with fldigi in both directions and appears to work;
-further weak-signal and radio testing is needed.
+Olivia has been tested with fldigi in both directions and used on air;
+further weak-signal and varied radio-condition testing is useful.
 
 ### Contestia
 
@@ -799,8 +804,9 @@ frequency if readings are missing or change. A brief change between polls
 cannot be detected. Slot output may wait briefly for a reading after the slot.
 XML-RPC is unencrypted and unauthenticated: use localhost or a trusted
 network. RX and TX A/B frequency and mode readouts were checked against a
-running flrig using test audio; this does not independently verify flrig's
-readings against the radio. On-air and logging tests are still useful.
+running flrig using test audio. In a real-radio setup, RX, TX and PTT worked,
+and the displayed VFO frequency and mode matched the radio. This does not
+verify every VFO or rig driver; further logging and radio tests are useful.
 
 Existing version 1-5 settings continue to load with squelch off; version 6
 retains its wideband squelch setting and threshold. Older settings default PSK

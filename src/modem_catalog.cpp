@@ -186,8 +186,8 @@ constexpr std::array<ModemDescriptor, 19> kModems = {{
     },
     {
         "SCAMPFSK",
-        "SCAMPFSK RX  |  2-FSK  |  FEC",
-        "SCAMPFSK TX  |  2-FSK + FEC  |  audio only",
+        "SCAMPFSK RX  |  2-FSK  |  FEC  |  experimental",
+        "SCAMPFSK TX  |  2-FSK + FEC  |  experimental",
         "33.33 baud; 66.67 Hz shift",
         "SCAMP frames + Golay FEC",
         "BW",
@@ -214,8 +214,8 @@ constexpr std::array<ModemDescriptor, 19> kModems = {{
     },
     {
         "Olivia 8/250",
-        "Olivia 8/250 RX  |  experimental",
-        "Olivia 8/250 TX  |  experimental",
+        "Olivia 8/250 RX  |  FEC",
+        "Olivia 8/250 TX  |  FEC",
         "8 tones; 31.25 Hz spacing",
         "Walsh FEC; block synchronization",
         "BW",
@@ -228,8 +228,8 @@ constexpr std::array<ModemDescriptor, 19> kModems = {{
     },
     {
         "Olivia 8/500",
-        "Olivia 8/500 RX  |  experimental",
-        "Olivia 8/500 TX  |  experimental",
+        "Olivia 8/500 RX  |  FEC",
+        "Olivia 8/500 TX  |  FEC",
         "8 tones; 62.5 Hz spacing",
         "Walsh FEC; block synchronization",
         "BW",
