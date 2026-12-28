@@ -16,7 +16,42 @@ enum class RxMarker { None, Ft8, Rsid };
 struct RxTextCell {
     char character;
     RxMarker marker;
+    bool ownCallsign = false;
 };
+
+inline bool isCallsignCharacter(char character) {
+    const auto value = static_cast<unsigned char>(character);
+    return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z')
+        || (value >= '0' && value <= '9');
+}
+
+inline std::vector<bool> ownCallsignCharacters(std::string_view text,
+                                                std::string_view callSign) {
+    std::vector<bool> matches(text.size(), false);
+    if (callSign.empty() || callSign.size() > text.size()) return matches;
+    const auto equalIgnoringCase = [](char left, char right) {
+        const auto fold = [](char character) {
+            return character >= 'a' && character <= 'z'
+                ? static_cast<char>(character - 'a' + 'A') : character;
+        };
+        return fold(left) == fold(right);
+    };
+    for (std::size_t start = 0; start + callSign.size() <= text.size(); ++start) {
+        if ((start > 0 && isCallsignCharacter(text[start - 1]))
+                || (start + callSign.size() < text.size()
+                    && isCallsignCharacter(text[start + callSign.size()]))) {
+            continue;
+        }
+        if (!std::equal(callSign.begin(), callSign.end(), text.begin() + start,
+                        equalIgnoringCase)) {
+            continue;
+        }
+        std::fill(matches.begin() + start,
+                  matches.begin() + start + callSign.size(), true);
+        start += callSign.size() - 1;
+    }
+    return matches;
+}
 
 inline RxMarker rxMarker(std::string_view text) {
     if (text.size() < 3 || text.front() != '[' || text.back() != ']'
@@ -102,22 +137,24 @@ inline void appendConfiguredVfoToSlotHeader(std::string& text, std::uint64_t dia
 }
 
 inline std::vector<std::vector<RxTextCell>> wrappedRxLines(
-        std::string_view text, std::size_t viewEnd, bool cursor, int width) {
+        std::string_view text, std::size_t viewEnd, bool cursor, int width,
+        std::string_view ownCallSign = {}) {
     std::vector<std::vector<RxTextCell>> lines(1);
     if (width <= 0) {
         return lines;
     }
     viewEnd = std::min(viewEnd, text.size());
+    const auto ownCallsign = ownCallsignCharacters(text, ownCallSign);
     RxMarker marker = RxMarker::None;
     std::size_t markerEnd = 0;
-    const auto append = [&](char ch, RxMarker cellMarker) {
+    const auto append = [&](char ch, RxMarker cellMarker, bool ownCallsignCell) {
         if (ch == '\n') {
             lines.emplace_back();
         } else if (ch != '\r') {
             if (lines.back().size() >= static_cast<std::size_t>(width)) {
                 lines.emplace_back();
             }
-            lines.back().push_back({ch, cellMarker});
+            lines.back().push_back({ch, cellMarker, ownCallsignCell});
         }
     };
     for (std::size_t i = 0; i < viewEnd; ++i) {
@@ -133,10 +170,10 @@ inline std::vector<std::vector<RxTextCell>> wrappedRxLines(
                 }
             }
         }
-        append(text[i], marker);
+        append(text[i], marker, ownCallsign[i]);
     }
     if (cursor) {
-        append('|', RxMarker::None);
+        append('|', RxMarker::None, false);
     }
     return lines;
 }

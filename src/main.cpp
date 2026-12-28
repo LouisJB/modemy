@@ -1063,7 +1063,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         attroff(style(kPairWarning, A_BOLD));
     }
     const auto lines = rtty::tui::wrappedRxLines(
-        current.text, viewEnd, current.followLive, textWidth);
+        current.text, viewEnd, current.followLive, textWidth, callSign);
     const std::size_t visibleCount = static_cast<std::size_t>(
         std::max(0, textBottom - textTop));
     const std::size_t firstLine = lines.size() > visibleCount
@@ -1075,11 +1075,14 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         }
         for (std::size_t column = 0; column < lines[i].size();) {
             const auto marker = lines[i][column].marker;
+            const bool ownCallsign = lines[i][column].ownCallsign;
             const short pair = marker == rtty::tui::RxMarker::Ft8 ? palette.slotMarkerPair
-                : marker == rtty::tui::RxMarker::Rsid ? kPairWarning : kPairRx;
+                : marker == rtty::tui::RxMarker::Rsid ? kPairWarning
+                : ownCallsign ? kPairInfo : kPairRx;
             const std::size_t start = column;
             std::string text;
-            while (column < lines[i].size() && lines[i][column].marker == marker) {
+            while (column < lines[i].size() && lines[i][column].marker == marker
+                    && lines[i][column].ownCallsign == ownCallsign) {
                 text.push_back(lines[i][column++].character);
             }
             attron(style(pair, A_BOLD));

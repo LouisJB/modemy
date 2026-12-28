@@ -232,7 +232,10 @@ publicly. Accurate system time is required.
 ## Receiver controls
 
 On color-capable terminals, received text is rendered in CRT green, with
-distinct colors for receiver state, signal detection, controls, and status.
+the configured station callsign highlighted in cyan and distinct colors for
+receiver state, signal detection, controls, and status. Callsign matching is
+case-insensitive and ignores surrounding punctuation; the highlight is omitted
+when no callsign is configured.
 Bracketed FT8, FT4 and WSPR-2 timestamps and frequencies are magenta, and RSID
 reports are yellow.
 The interface remains readable in monochrome terminals.

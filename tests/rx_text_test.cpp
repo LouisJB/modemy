@@ -1,5 +1,6 @@
 #include "rtty/rx_text.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <string>
 
@@ -131,6 +132,31 @@ int main() {
         std::cerr << "Wrapped text or cursor changed\n";
         return 1;
     }
+    const std::string callText = "CQ n1dq de W9XYZ; XN1DQ N1DQ/P";
+    const auto callLines = rtty::tui::wrappedRxLines(
+        callText, callText.size(), false, 12, "N1DQ");
+    const auto isHighlighted = [&](std::size_t index) {
+        std::size_t offset = 0;
+        for (const auto& line : callLines) {
+            if (index < offset + line.size()) return line[index - offset].ownCallsign;
+            offset += line.size();
+        }
+        return false;
+    };
+    if (!isHighlighted(3) || !isHighlighted(6) || isHighlighted(7)
+            || isHighlighted(20) || !isHighlighted(24)
+            || !isHighlighted(25) || !isHighlighted(26) || !isHighlighted(27)
+            || isHighlighted(28)) {
+        std::cerr << "Own callsign matching failed across wrapped RX text\n";
+        return 1;
+    }
+    const auto noCallsign = rtty::tui::wrappedRxLines(
+        callText, callText.size(), false, 80);
+    if (std::any_of(noCallsign.front().begin(), noCallsign.front().end(),
+                    [](const auto& cell) { return cell.ownCallsign; })) {
+        std::cerr << "RX text highlighted a callsign when none was configured\n";
+        return 1;
+    }
     const auto partial = rtty::tui::wrappedRxLines(text, 5, false, 20);
     if (partial[0].size() != 5 || partial[0].back().marker != RxMarker::Ft8) {
         std::cerr << "Scrollback lost the style of a partially visible marker\n";
@@ -140,6 +166,17 @@ int main() {
     if (slotLines.empty() || slotLines.front().front().marker != RxMarker::Ft8
             || slotLines[3].front().marker != RxMarker::Ft8) {
         std::cerr << "Configured slot header lost its marker while wrapping\n";
+        return 1;
+    }
+    const std::string markedCall = "[12:34:56 UTC FT8]\nCQ N1DQ FN42\n"
+        "[RSID found: MFSK16 @ 2215.4 Hz]";
+    const auto markedCallLines = rtty::tui::wrappedRxLines(
+        markedCall, markedCall.size(), false, 80, "N1DQ");
+    if (markedCallLines[0][0].marker != RxMarker::Ft8
+            || !markedCallLines[1][3].ownCallsign
+            || markedCallLines[2][0].marker != RxMarker::Rsid
+            || markedCallLines[2][0].ownCallsign) {
+        std::cerr << "Callsign highlighting overrode FT8 or RSID marker styles\n";
         return 1;
     }
     return 0;
