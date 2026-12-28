@@ -11,6 +11,7 @@
 #include "rtty/transmit_buffer.hpp"
 #include "rtty/transmit_timer.hpp"
 #include "rtty/wav.hpp"
+#include "rtty/version.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -465,7 +466,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     };
 
     attron(style(kPairTitle, A_BOLD));
-    const std::string title(modem.transmitTitle);
+    const std::string title = std::string(modem.transmitTitle) + "  |  " + rtty::kAppVersion;
     std::string timer = elapsed
         ? "TX " + std::to_string(elapsed->count()) + "s" : "";
     if (elapsed && totMinutes > 0.0) {

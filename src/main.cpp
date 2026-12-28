@@ -20,6 +20,7 @@
 #include "rtty/flrig.hpp"
 #include "rtty/waterfall.hpp"
 #include "rtty/wav.hpp"
+#include "rtty/version.hpp"
 
 #include <curses.h>
 #include <portaudio.h>
@@ -743,7 +744,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
     };
     const attr_t titleStyle = style(kPairTitle, A_BOLD);
     attron(titleStyle);
-    std::string title(modem.receiveTitle);
+    std::string title = std::string(modem.receiveTitle) + "  |  " + rtty::kAppVersion;
     const auto titleWidth = static_cast<std::size_t>(std::max(0, columns - 4));
     if (reporter != nullptr) {
         const std::string indicator = reporter->active() ? " [PSKR ON]" : " [PSKR OFF]";
