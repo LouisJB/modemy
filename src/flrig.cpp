@@ -161,24 +161,27 @@ std::optional<std::uint64_t> FlrigVfo::lastFrequency() const {
 std::optional<std::uint64_t> FlrigVfo::frequencyForSlot(std::int64_t start, int seconds) const {
     const auto begin = std::chrono::system_clock::time_point(std::chrono::seconds(start));
     const auto end = begin + std::chrono::seconds(seconds);
-    std::unique_lock<std::mutex> lock(mutex_);
-    ready_.wait_for(lock, std::chrono::milliseconds(2500), [&] {
-        return stopping_ || (!samples_.empty() && samples_.back().time >= end);
-    });
-    if (seconds <= 0 || samples_.empty()) return std::nullopt;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (seconds <= 0 || samples_.empty()) {
+        return std::nullopt;
+    }
     auto it = std::upper_bound(samples_.begin(), samples_.end(), begin,
         [](const auto& time, const Sample& sample) { return time < sample.time; });
-    if (it == samples_.begin()) return std::nullopt;
+    if (it == samples_.begin()) {
+        return std::nullopt;
+    }
     --it;
-    if (it->frequency == 0 || begin - it->time > kMaxAge) return std::nullopt;
+    if (it->frequency == 0 || begin - it->time > kMaxAge) {
+        return std::nullopt;
+    }
     const auto hz = it->frequency;
     auto last = it->time;
-    for (++it; it != samples_.end() && it->time <= end; ++it) {
+    // The slot end is exclusive; a TX-side shift at the boundary belongs to the next slot.
+    for (++it; it != samples_.end() && it->time < end; ++it) {
         if (it->frequency != hz || it->time - last > kMaxAge) return std::nullopt;
         last = it->time;
     }
-    if (it == samples_.end() || it->time - last > kMaxAge || it->frequency != hz)
-        return std::nullopt;
+    if (end - last > kMaxAge) return std::nullopt;
     return hz;
 }
 
@@ -218,6 +221,7 @@ void FlrigVfo::run() {
         std::string modeFailure;
         std::optional<std::uint64_t> hz;
         std::optional<std::string> rigMode;
+        auto sampleTime = std::chrono::system_clock::now();
         std::chrono::system_clock::time_point modeTime{};
         CURL* curl = curl_easy_init();
         if (curl == nullptr) {
@@ -254,6 +258,7 @@ void FlrigVfo::run() {
                     }
                     const auto value = request(curl, vfo_ == FlrigVfoId::A
                         ? "rig.get_vfoA" : "rig.get_vfoB", failure);
+                    sampleTime = std::chrono::system_clock::now();
                     if (value) {
                         std::uint64_t frequency = 0;
                         const auto parsed = std::from_chars(
@@ -275,8 +280,9 @@ void FlrigVfo::run() {
         }
         std::unique_lock<std::mutex> lock(mutex_);
         const auto now = std::chrono::system_clock::now();
-        if (!samples_.empty() && now < samples_.back().time) samples_.clear();
-        samples_.push_back({now, hz.value_or(0)});
+        if (!hz) sampleTime = now;
+        if (!samples_.empty() && sampleTime < samples_.back().time) samples_.clear();
+        samples_.push_back({sampleTime, hz.value_or(0)});
         while (!samples_.empty() && now - samples_.front().time > kHistory)
             samples_.pop_front();
         error_ = std::move(failure);

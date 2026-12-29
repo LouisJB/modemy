@@ -809,9 +809,11 @@ The displayed radio mode is informational: logging and PSK Reporter still
 calculate RF frequency assuming USB, even if flrig reports another mode.
 
 FT8/FT4/WSPR decoding happens after a slot ends. Modemy uses the polling history
-to associate a stable VFO with that slot and skips a spot and omits the slot
-frequency if readings are missing or change. A brief change between polls
-cannot be detected. Slot output may wait briefly for a reading after the slot.
+within the slot to associate a stable VFO with it; a frequency change detected
+at or after the slot boundary does not invalidate that preceding slot. It skips
+a spot and omits the slot frequency if readings within the slot are missing or
+change. A brief change between polls cannot be detected. Slot output may wait
+briefly for decoding to finish, but does not require a poll after the slot.
 XML-RPC is unencrypted and unauthenticated: use localhost or a trusted
 network. RX and TX A/B frequency and mode readouts were checked against a
 running flrig using test audio. In a real-radio setup, RX, TX and PTT worked,

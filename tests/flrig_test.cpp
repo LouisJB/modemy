@@ -50,6 +50,8 @@ public:
     std::atomic<int> rigModeA{0};
     std::atomic<int> rigModeB{1};
     std::atomic<bool> modeFault{false};
+    std::atomic<std::int64_t> switchAt{0};
+    std::atomic<std::uint64_t> switchHz{0};
     std::atomic<unsigned> aRequests{0};
     std::atomic<unsigned> bRequests{0};
     std::atomic<bool> badRequest{false};
@@ -98,9 +100,17 @@ private:
                 std::this_thread::sleep_for(2s);
             } else {
                 const int selectedMode = modeA ? rigModeA.load() : rigModeB.load();
+                std::uint64_t vfoFrequency = vfoA ? hz.load() : hzB.load();
+                const auto switchTime = switchAt.load();
+                if (vfoA && switchTime != 0
+                        && std::chrono::system_clock::now()
+                            >= std::chrono::system_clock::time_point(
+                                std::chrono::seconds(switchTime))) {
+                    vfoFrequency = switchHz.load();
+                }
                 const std::string value = xcvr ? (currentMode == 1 ? "" : "FAKE")
                     : (modeA || modeB) ? (selectedMode == 0 ? "USB" : selectedMode == 1 ? "LSB" : "AM")
-                    : std::to_string(vfoA ? hz.load() : hzB.load());
+                    : std::to_string(vfoFrequency);
                 const std::string content = currentMode == 4 ? "<string>" + value + "</string>"
                     : currentMode == 5 ? "<int>123</int>" : value;
                 const std::string body = currentMode == 2 || (modeFault && (modeA || modeB))
@@ -341,6 +351,22 @@ int main(int argc, char** argv) {
     if (!check(waitUntil([&] { return vfo.frequency() == 7074000; }), "VFO change missed")
             || !check(!vfo.frequencyForSlot(start, 4), "Changed slot was accepted"))
         return 1;
+    std::this_thread::sleep_for(4s);
+    const auto boundaryEnd = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count() + 3;
+    const auto boundaryStart = boundaryEnd - 4;
+    server.switchHz = 14074000;
+    server.switchAt = boundaryEnd;
+    std::this_thread::sleep_until(std::chrono::system_clock::time_point(
+        std::chrono::seconds(boundaryEnd)) + 100ms);
+    if (!check(vfo.frequencyForSlot(boundaryStart, 4) == 7074000,
+               "Post-slot VFO change invalidated the preceding slot")) return 1;
+    if (!check(waitUntil([&] { return vfo.frequency() == 14074000; }),
+               "Post-slot VFO change was not polled")) return 1;
+    server.switchAt = 0;
+    server.hz = 7074000;
+    if (!check(waitUntil([&] { return vfo.frequency() == 7074000; }),
+               "VFO recovery after post-slot change failed")) return 1;
     server.mode = 1;
     if (!check(waitUntil([&] { return !vfo.frequency(); }), "Offline rig returned a VFO")
             || !check(!vfo.mode(), "Offline rig returned a stale mode")
