@@ -140,7 +140,14 @@ target_compile_options(app_settings PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(app_settings PUBLIC PkgConfig::CURL PkgConfig::LIBXML2 Threads::Threads)
 
 add_library(psk_reporter src/psk_reporter.cpp)
-target_include_directories(psk_reporter PUBLIC include)
+set(MODEMY_BUILD_INFO ${CMAKE_CURRENT_BINARY_DIR}/generated/rtty/build_info.hpp)
+add_custom_target(build_info
+    COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+        -DOUTPUT=${MODEMY_BUILD_INFO} -P ${CMAKE_CURRENT_SOURCE_DIR}/build_info.cmake
+    BYPRODUCTS ${MODEMY_BUILD_INFO}
+    VERBATIM)
+add_dependencies(psk_reporter build_info)
+target_include_directories(psk_reporter PUBLIC include ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_compile_options(psk_reporter PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(psk_reporter PUBLIC Threads::Threads)
 

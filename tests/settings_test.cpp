@@ -42,6 +42,7 @@ bool testSettings(const std::filesystem::path& directory) {
     original.callSign = "KD2YCK";
     original.reporterLocator = "FN42ab";
     original.reporterDialHz = 14074000;
+    original.reporterAntenna = "EFHW 10m \"sloper\"";
     original.flrigEndpoint = "localhost:12345";
     original.flrigVfo = rtty::FlrigVfoId::B;
     original.pskReporterEnabled = true;
@@ -73,6 +74,7 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.callSign == original.callSign
                       && loaded.reporterLocator == original.reporterLocator
                       && loaded.reporterDialHz == original.reporterDialHz
+                      && loaded.reporterAntenna == original.reporterAntenna
                       && loaded.flrigEndpoint == original.flrigEndpoint
                       && loaded.flrigVfo == original.flrigVfo
                       && loaded.pskReporterEnabled

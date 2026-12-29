@@ -20,6 +20,8 @@ struct ReporterConfig {
     std::string locator;
     std::uint64_t dialHz = 0;
     bool dynamicDial = false;
+    std::string antenna = {};
+    std::string rig = {};
 };
 
 struct ReporterSpot {
@@ -31,6 +33,7 @@ struct ReporterSpot {
     std::optional<std::int8_t> snrDb = std::nullopt;
 };
 
+std::string reporterSoftware();
 bool validReporterConfig(const ReporterConfig& config, std::string& error);
 bool validReporterCallsign(const std::string& callsign);
 bool validReporterLocator(const std::string& locator);
@@ -49,6 +52,8 @@ public:
 
     void submit(const DecodedSpot& spot);
     void submit(const DecodedSpot& spot, std::uint64_t dialHz);
+    // While monitoring, the receiver is announced even when there are no spots.
+    void setStation(bool monitoring, const std::string& rig);
     std::size_t stop();
     bool active() const;
     std::string error() const;
@@ -65,6 +70,7 @@ private:
     std::deque<ReporterSpot> queue_;
     std::map<std::string, std::chrono::steady_clock::time_point> recent_;
     std::string error_;
+    bool monitoring_ = false;
     bool stopping_ = false;
     std::thread worker_;
 };

@@ -326,6 +326,7 @@ void printUsage(const char* executable) {
         << "  --record-wav PATH    Record RX audio to a new WAV file\n"
         << "  --call-sign CALL     Receiver callsign for PSK Reporter\n"
         << "  --grid LOCATOR       Receiver Maidenhead locator\n"
+        << "  --antenna TEXT       Antenna description for PSK Reporter\n"
         << "  --dial-hz HZ         Radio USB dial frequency in Hz\n"
         << "  --pskreporter        Enable FT8/FT4/WSPR PSK Reporter uploads\n"
         << "  --no-pskreporter     Disable PSK Reporter uploads\n"
@@ -368,6 +369,8 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
             } else if (argument == "--grid" && i + 1 < argc) {
                 settings.reporterLocator = argv[++i];
                 settings.overrides.insert("reporter_locator");
+            } else if (argument == "--antenna" && i + 1 < argc) {
+                settings.reporterAntenna = argv[++i];
             } else if (argument == "--dial-hz" && i + 1 < argc) {
                 const std::string value = argv[++i];
                 std::size_t end = 0;
@@ -1183,7 +1186,7 @@ int main(int argc, char** argv) {
     }
     const rtty::ReporterConfig reporterConfig{
         settings.callSign, settings.reporterLocator, settings.reporterDialHz,
-        !settings.flrigEndpoint.empty()};
+        !settings.flrigEndpoint.empty(), settings.reporterAntenna};
     std::string reporterError;
     if (settings.pskReporterEnabled
             && !rtty::validReporterConfig(reporterConfig, reporterError)) {
@@ -1449,6 +1452,15 @@ int main(int argc, char** argv) {
                  || modem.family == rtty::ModemFamily::Contestia)
                 && static_cast<rtty::modems::olivia::ReceiveModem&>(
                        *decoder).synchronized());
+        if (reporter != nullptr) {
+            std::string rig;
+            if (flrig) {
+                const auto name = flrig->transceiver();
+                rig = name.empty() ? "FLRig" : "FLRig " + name;
+            }
+            reporter->setStation(capture->active() && capture->wavPath().empty()
+                                     && isSlotMonitor(modem.family), rig);
+        }
         drawUi(shared, *capture, selectedDevice, modem, signalLocked,
                baudRate,
                activeCenter,

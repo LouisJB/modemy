@@ -233,6 +233,14 @@ shares your callsign, locator, decoded stations, frequencies, times, and
 available FT8 SNR estimates
 publicly. Accurate system time is required.
 
+While RX is listening to live audio in FT8, FT4 or WSPR-2, it also announces
+your station as a monitor every five minutes, even with nothing to report (the
+first announcement follows five minutes after startup). Each upload identifies
+the software as `Modemy (version-commit)`. With flrig configured, the rig is
+sent as `FLRig` plus the transceiver name. To include an antenna description,
+use `--antenna EFHW` or set `reporter_antenna="EFHW"` in `rx.conf` (at most 64
+bytes). The antenna and rig descriptions are also public.
+
 ## Receiver controls
 
 On color-capable terminals, received text is rendered in CRT green, with
@@ -735,7 +743,8 @@ psk_reporter_enabled=0
 spaces should be quoted.
 `squelch_mode` is `wideband`, `band`, or `relative`.
 Properties may be reordered, and `#` starts a comment. All properties are
-required except the shared properties listed below; invalid, missing required,
+required except the shared properties listed below and the optional
+`reporter_antenna`; invalid, missing required,
 duplicate, or unknown properties are reported instead of being silently
 ignored. Edit the file while the application is closed: a normal exit replaces
 it with the current settings, so custom comments and property ordering are not

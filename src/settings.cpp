@@ -1,6 +1,7 @@
 #include "rtty/settings.hpp"
 #include "rtty/flrig.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cctype>
@@ -21,6 +22,12 @@
 
 namespace rtty {
 namespace {
+
+bool validReporterAntenna(const std::string& text) {
+    return text.size() <= 64 && std::none_of(text.begin(), text.end(), [](unsigned char ch) {
+        return ch < 0x20 || ch == 0x7f;
+    });
+}
 
 bool validPttPort(const std::string& path) {
     return path.find('\0') == std::string::npos
@@ -289,6 +296,8 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> std::quoted(settings.reporterLocator);
         } else if (version >= 11 && key == "reporter_dial_hz") {
             input >> settings.reporterDialHz;
+        } else if (version >= 12 && key == "reporter_antenna") {
+            input >> std::quoted(settings.reporterAntenna);
         } else if (version >= 12 && key == "flrig_endpoint") {
             input >> std::quoted(settings.flrigEndpoint);
         } else if (version >= 12 && key == "flrig_vfo") {
@@ -443,6 +452,7 @@ static bool loadSettingsImpl(const std::filesystem::path& path, AppSettings& set
             || loaded.reporterLocator.size() > 6
             || loaded.reporterLocator.find_first_of("\n\r\t") != std::string::npos
             || loaded.reporterDialHz > UINT32_MAX - 3000U
+            || !validReporterAntenna(loaded.reporterAntenna)
             || !validFlrigEndpoint(loaded.flrigEndpoint)
             || !validPttPort(loaded.pttPort)) {
         error = "Invalid settings values in " + path.string();
@@ -483,6 +493,10 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
             || settings.reporterLocator.find_first_of("\n\r\t") != std::string::npos
             || settings.reporterDialHz > UINT32_MAX - 3000U) {
         error = "Invalid PSK Reporter locator or dial frequency";
+        return false;
+    }
+    if (!validReporterAntenna(settings.reporterAntenna)) {
+        error = "Antenna description must be at most 64 bytes without control characters";
         return false;
     }
     if (!validFlrigEndpoint(settings.flrigEndpoint)) {
@@ -566,6 +580,8 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
     if (writeShared("reporter_dial_hz", settings.reporterDialHz
             != settings.common.reporterDialHz.value_or(defaults.reporterDialHz)))
         output << "reporter_dial_hz=" << settings.reporterDialHz << '\n';
+    if (!settings.reporterAntenna.empty())
+        output << "reporter_antenna=" << std::quoted(settings.reporterAntenna) << '\n';
     if (writeShared("flrig_endpoint", settings.flrigEndpoint
             != settings.common.flrigEndpoint.value_or(defaults.flrigEndpoint)))
         output << "flrig_endpoint=" << std::quoted(settings.flrigEndpoint) << '\n';

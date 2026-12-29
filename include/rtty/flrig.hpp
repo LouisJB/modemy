@@ -27,6 +27,7 @@ public:
     std::optional<std::uint64_t> frequencyForSlot(std::int64_t start, int seconds) const;
     std::optional<std::string> mode() const;
     std::string modeError() const;
+    std::string transceiver() const;
     FlrigVfoId vfo() const { return vfo_; }
     std::string error() const;
 
@@ -44,6 +45,7 @@ private:
     std::deque<Sample> samples_;
     std::string error_ = "Connecting to flrig";
     std::optional<std::string> mode_;
+    std::string transceiver_;
     std::string modeError_ = "Connecting to flrig";
     std::chrono::system_clock::time_point modeTime_{};
     bool stopping_ = false;

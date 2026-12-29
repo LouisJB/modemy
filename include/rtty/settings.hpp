@@ -44,6 +44,7 @@ struct AppSettings {
     std::string callSign;
     std::string reporterLocator;
     std::uint64_t reporterDialHz = 0;
+    std::string reporterAntenna;
     std::string flrigEndpoint;
     FlrigVfoId flrigVfo = FlrigVfoId::A;
     bool pskReporterEnabled = false;

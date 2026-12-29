@@ -203,6 +203,11 @@ std::optional<std::string> FlrigVfo::mode() const {
     return mode_;
 }
 
+std::string FlrigVfo::transceiver() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return transceiver_;
+}
+
 std::string FlrigVfo::modeError() const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!error_.empty()) return error_;
@@ -220,6 +225,7 @@ void FlrigVfo::run() {
         std::string modeFailure;
         std::optional<std::uint64_t> hz;
         std::optional<std::string> rigMode;
+        std::string rigName;
         auto sampleTime = std::chrono::system_clock::now();
         std::chrono::system_clock::time_point modeTime{};
         CURL* curl = curl_easy_init();
@@ -268,7 +274,10 @@ void FlrigVfo::run() {
                                 + (vfo_ == FlrigVfoId::A ? "A" : "B") + " frequency";
                         } else {
                             const auto after = request(curl, "rig.get_xcvr", failure);
-                            if (after && *after == *before) hz = frequency;
+                            if (after && *after == *before) {
+                                hz = frequency;
+                                rigName = *before;
+                            }
                             else if (after) failure = "flrig transceiver changed or went offline";
                         }
                     }
@@ -288,6 +297,7 @@ void FlrigVfo::run() {
         mode_ = hz ? std::move(rigMode) : std::nullopt;
         modeError_ = hz ? std::move(modeFailure) : error_;
         modeTime_ = modeTime;
+        if (!rigName.empty()) transceiver_ = std::move(rigName);
         ready_.notify_all();
         if (ready_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_; })) return;
     }

@@ -32,13 +32,20 @@ std::string readString(const std::vector<std::uint8_t>& packet, std::size_t& off
 
 bool verifyPacket(const std::vector<std::uint8_t>& packet,
                   const std::vector<rtty::ReporterSpot>& spots,
-                  const std::string& receiverLocator = "FN42HN") {
+                  const std::string& receiverLocator = "FN42HN",
+                  const std::vector<std::string>& station = {}) {
     if (packet.size() < 16 || read16(packet, 0) != 10
             || read16(packet, 2) != packet.size()) return false;
     std::size_t offset = 16;
-    if (read16(packet, offset) != 3 || read16(packet, offset + 2) != 36
-            || read16(packet, offset + 4) != 0x9992) return false;
-    offset += 36;
+    const std::size_t fields = 3 + station.size();
+    const std::size_t templateLength = (10 + 8 * fields + 3) / 4 * 4;
+    if (read16(packet, offset) != 3 || read16(packet, offset + 2) != templateLength
+            || read16(packet, offset + 4) != 0x9992
+            || read16(packet, offset + 6) != fields) return false;
+    if (!station.empty() && (read16(packet, offset + 34) != 0x8009
+            || read16(packet, offset + 42) != 0x800d
+            || read32(packet, offset + 46) != 30351)) return false;
+    offset += templateLength;
     const auto hasSnr = [&spots](bool present) {
         return std::any_of(spots.begin(), spots.end(), [present](const auto& spot) {
             return spot.snrDb.has_value() == present;
@@ -63,7 +70,9 @@ bool verifyPacket(const std::vector<std::uint8_t>& packet,
     const auto receiverLength = read16(packet, offset + 2);
     offset += 4;
     if (readString(packet, offset) != "N1DQ" || readString(packet, offset) != receiverLocator
-            || readString(packet, offset) != "Modemy 0.1.0") return false;
+            || readString(packet, offset) != rtty::reporterSoftware()) return false;
+    for (const auto& text : station)
+        if (readString(packet, offset) != text) return false;
     offset = receiverSet + receiverLength;
     std::vector<std::string> seen;
     while (offset < packet.size()) {
@@ -214,10 +223,50 @@ bool testLoopback() {
     close(fd);
     return correct;
 }
+
+bool testAnnouncement() {
+    const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t addressSize = sizeof(address);
+    if (bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0
+            || getsockname(fd, reinterpret_cast<sockaddr*>(&address), &addressSize) != 0) {
+        close(fd);
+        return false;
+    }
+    const auto receive = [fd](int timeout) {
+        pollfd descriptor{fd, POLLIN, 0};
+        if (poll(&descriptor, 1, timeout) != 1) return std::vector<std::uint8_t>{};
+        std::vector<std::uint8_t> data(1200);
+        const auto count = recv(fd, data.data(), data.size(), 0);
+        data.resize(count < 0 ? 0 : static_cast<std::size_t>(count));
+        return data;
+    };
+    bool correct = false;
+    {
+        rtty::PskReporter reporter({"N1DQ", "FN42", 14074000, false, "EFHW"}, "127.0.0.1",
+                                   std::to_string(ntohs(address.sin_port)),
+                                   std::chrono::seconds(1));
+        const bool silent = receive(1300).empty();
+        reporter.setStation(true, "FLRig IC-7300");
+        const auto packet = receive(3000);
+        correct = silent && !packet.empty()
+            && verifyPacket(packet, {}, "FN42", {"EFHW", "FLRig IC-7300"});
+        // An announcement must not cause pending spots to be dropped on exit.
+        reporter.submit({"W1ABC", "FN42", "FT8", 1000, 1700000000});
+        correct = correct && reporter.stop() == 0 && verifyPacket(receive(3000), {
+            {"W1ABC", "FN42", "FT8", 14075000, 1700000000, std::nullopt}
+        }, "FN42", {"EFHW", "FLRig IC-7300"});
+    }
+    close(fd);
+    return correct;
+}
 }
 
 int main() {
-    if (!testValidation() || !testPacket() || !testLoopback()) {
+    if (!testValidation() || !testPacket() || !testLoopback() || !testAnnouncement()) {
         std::cerr << "PSK Reporter validation, IPFIX packet, or loopback failed\n";
         return 1;
     }

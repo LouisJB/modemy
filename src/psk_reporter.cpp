@@ -1,5 +1,8 @@
 #include "rtty/psk_reporter.hpp"
 
+#include "rtty/build_info.hpp"
+#include "rtty/version.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -18,6 +21,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr std::size_t kPacketLimit = 1200;
 constexpr std::size_t kQueueLimit = 1000;
+constexpr std::size_t kStationTextLimit = 64;
 
 std::string upper(std::string text) {
     for (char& ch : text)
@@ -54,9 +58,10 @@ std::size_t recordSize(const ReporterSpot& spot) {
 
 std::size_t packetBaseSize(const ReporterConfig& config) {
     const std::size_t receiver = 4 + 1 + config.callsign.size()
-        + 1 + config.locator.size() + 1 + std::strlen("Modemy 0.1.0");
-    // Reserve room for both sender templates, sets, and their padding.
-    return 16 + 36 + 52 + 60 + ((receiver + 3) & ~std::size_t(3)) + 8 + 6;
+        + 1 + config.locator.size() + 1 + reporterSoftware().size()
+        + 1 + config.antenna.size() + 1 + config.rig.size();
+    // Reserve room for all templates, sets, and their padding.
+    return 16 + 52 + 52 + 60 + ((receiver + 3) & ~std::size_t(3)) + 8 + 6;
 }
 
 int openReporterSocket(const std::string& host, const std::string& service,
@@ -110,8 +115,14 @@ bool validReporterLocator(const std::string& locator) {
                                   && grid[5] >= 'A' && grid[5] <= 'X'));
 }
 
+std::string reporterSoftware() {
+    return std::string("Modemy (") + kAppVersion + "-" + kBuildCommit + ")";
+}
+
 bool validReporterConfig(const ReporterConfig& config, std::string& error) {
-    if (!validReporterCallsign(config.callsign)) {
+    if (config.antenna.size() > kStationTextLimit || config.rig.size() > kStationTextLimit) {
+        error = "PSK Reporter antenna and rig text must be at most 64 bytes";
+    } else if (!validReporterCallsign(config.callsign)) {
         error = "PSK Reporter requires a valid receiver callsign";
     } else if (!validReporterLocator(config.locator)) {
         error = "PSK Reporter requires a 4- or 6-character Maidenhead locator";
@@ -128,12 +139,14 @@ bool validReporterConfig(const ReporterConfig& config, std::string& error) {
 std::vector<std::uint8_t> reporterPacket(const ReporterConfig& config,
         const std::vector<ReporterSpot>& spots, std::uint32_t timestamp,
         std::uint32_t sequence, std::uint32_t sessionId) {
-    static constexpr std::array<std::uint8_t, 36> receiverTemplate{{
-        0x00,0x03,0x00,0x24,0x99,0x92,0x00,0x03,0x00,0x01,
-        0x80,0x02,0xff,0xff,0x00,0x00,0x76,0x8f,
-        0x80,0x04,0xff,0xff,0x00,0x00,0x76,0x8f,
-        0x80,0x08,0xff,0xff,0x00,0x00,0x76,0x8f,0x00,0x00
-    }};
+    // Receiver attributes: callsign, locator, software, then optional antenna and rig.
+    std::vector<std::pair<std::uint16_t, std::string>> receiver{
+        {0x8002, upper(config.callsign)},
+        {0x8004, upper(config.locator)},
+        {0x8008, reporterSoftware()}
+    };
+    if (!config.antenna.empty()) receiver.emplace_back(0x8009, config.antenna);
+    if (!config.rig.empty()) receiver.emplace_back(0x800d, config.rig);
     static constexpr std::array<std::uint8_t, 52> senderTemplate{{
         0x00,0x02,0x00,0x34,0x99,0x93,0x00,0x06,
         0x80,0x01,0xff,0xff,0x00,0x00,0x76,0x8f,
@@ -156,7 +169,13 @@ std::vector<std::uint8_t> reporterPacket(const ReporterConfig& config,
     std::vector<std::uint8_t> out;
     add16(out, 10); add16(out, 0);
     add32(out, timestamp); add32(out, sequence); add32(out, sessionId);
-    out.insert(out.end(), receiverTemplate.begin(), receiverTemplate.end());
+    auto start = out.size();
+    add16(out, 3); add16(out, 0);
+    add16(out, 0x9992); add16(out, static_cast<std::uint16_t>(receiver.size())); add16(out, 1);
+    for (const auto& field : receiver) {
+        add16(out, field.first); add16(out, 0xffff); add32(out, 30351);
+    }
+    finishSet(out, start);
     const auto hasSnr = [&spots](bool present) {
         return std::any_of(spots.begin(), spots.end(), [present](const auto& spot) {
             return spot.snrDb.has_value() == present;
@@ -164,11 +183,9 @@ std::vector<std::uint8_t> reporterPacket(const ReporterConfig& config,
     };
     if (hasSnr(false)) out.insert(out.end(), senderTemplate.begin(), senderTemplate.end());
     if (hasSnr(true)) out.insert(out.end(), senderSnrTemplate.begin(), senderSnrTemplate.end());
-    auto start = out.size();
+    start = out.size();
     add16(out, 0x9992); add16(out, 0);
-    addString(out, upper(config.callsign));
-    addString(out, upper(config.locator));
-    addString(out, "Modemy 0.1.0");
+    for (const auto& field : receiver) addString(out, field.second);
     finishSet(out, start);
     for (const bool withSnr : {false, true}) {
         if (!hasSnr(withSnr)) continue;
@@ -262,6 +279,12 @@ void PskReporter::submit(const DecodedSpot& spot, std::uint64_t dialHz) {
     ready_.notify_one();
 }
 
+void PskReporter::setStation(bool monitoring, const std::string& rig) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    monitoring_ = monitoring;
+    config_.rig = rig.substr(0, kStationTextLimit);
+}
+
 std::string PskReporter::error() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return error_;
@@ -281,6 +304,7 @@ void PskReporter::run() {
     bool hasSent = false;
     for (;;) {
         std::vector<ReporterSpot> batch;
+        ReporterConfig station;
         bool exiting = false;
         {
             std::unique_lock<std::mutex> lock(mutex_);
@@ -296,11 +320,12 @@ void PskReporter::run() {
                 exiting = true;
             }
             allowFull = true;
-            if (queue_.empty()) {
+            if (queue_.empty() && !monitoring_) {
                 deadline = Clock::now() + interval_;
                 continue;
             }
-            std::size_t size = packetBaseSize(config_);
+            station = config_;
+            std::size_t size = packetBaseSize(station);
             for (const auto& spot : queue_) {
                 if (size + recordSize(spot) + 3 > kPacketLimit) break;
                 size += recordSize(spot);
@@ -314,7 +339,7 @@ void PskReporter::run() {
         if (fd >= 0 && (now <= 0 || static_cast<std::uint64_t>(now) > UINT32_MAX))
             error = "PSK Reporter system time is out of range";
         if (fd >= 0 && error.empty()) {
-            const auto packet = reporterPacket(config_, batch, static_cast<std::uint32_t>(now),
+            const auto packet = reporterPacket(station, batch, static_cast<std::uint32_t>(now),
                                                sequence, sessionId);
             const auto count = send(fd, packet.data(), packet.size(), 0);
             if (count < 0 || static_cast<std::size_t>(count) != packet.size())
@@ -329,7 +354,8 @@ void PskReporter::run() {
                     queue_.pop_front();
                 }
                 sequence += static_cast<std::uint32_t>(batch.size());
-                hasSent = true;
+                // Announcements alone must not block flushing spots on exit.
+                if (!batch.empty()) hasSent = true;
                 error_.clear();
             } else {
                 error_ = error;
