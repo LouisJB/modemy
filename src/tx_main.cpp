@@ -8,6 +8,7 @@
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
 #include "rtty/flrig.hpp"
+#include "rtty/meter.hpp"
 #include "rtty/transmit_buffer.hpp"
 #include "rtty/transmit_timer.hpp"
 #include "rtty/wav.hpp"
@@ -578,6 +579,28 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     attron(style(outputLevelPair, A_BOLD));
     mvprintw(3, 61, "%.0f%%", outputLevel * 100.0F);
     attroff(style(outputLevelPair, A_BOLD));
+    bool highSwr = false;
+    if (flrig && columns >= 78) {
+        const auto meter = active ? flrig->meter() : std::nullopt;
+        std::string text = "--";
+        int segments = 0;
+        short meterPair = kPairActive;
+        if (meter) {
+            const auto reading = rtty::swrReading(meter->value);
+            text = reading.label;
+            segments = reading.segments;
+            highSwr = reading.level == rtty::MeterLevel::Danger;
+            if (reading.level != rtty::MeterLevel::Normal)
+                meterPair = highSwr ? kPairError : kPairWarning;
+        }
+        attron(style(kPairInfo, A_BOLD));
+        mvaddstr(3, 68, "SWR");
+        attroff(style(kPairInfo, A_BOLD));
+        attron(style(meterPair, A_BOLD));
+        const std::string line = columns >= 92 ? rtty::meterBar(segments) + " " + text : text;
+        mvaddnstr(3, 72, line.c_str(), columns - 73);
+        attroff(style(meterPair, A_BOLD));
+    }
     mvprintw(4, 11, "%zu / %zu characters", view.text.size(), kMaximumTextLength);
     mvprintw(4, 40, "PTT %s", playback.pttFault() ? "ERROR"
              : (playback.pttKeyed() ? "KEYED" : (pttPort.empty() ? "OFF" : "RTS")));
@@ -674,7 +697,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     const std::string flrigError = flrig && !hz
         ? (lastHz ? "FLRIG STALE: " : "FLRIG N/A: ") + flrig->error()
         : flrig && !rigMode ? "Rig mode N/A: " + flrig->modeError() : "";
-    const std::string status = !playbackError.empty() ? playbackError
+    const std::string status = highSwr ? "HIGH SWR (3:1 or more): check the antenna"
+        : !playbackError.empty() ? playbackError
         : (!logError.empty() ? logError
         : (!templateError.empty() ? templateError
         : (playback.underflowed()
@@ -992,6 +1016,7 @@ int main(int argc, char** argv) {
             textBuffer.compactWritten(playback.writtenCharacters());
         }
         auto textView = textBuffer.view(playback.writtenCharacters());
+        if (flrig) flrig->setTransmitting(playback.active());
         const auto& modem = modems[static_cast<std::size_t>(selectedModem)];
         const double activeBaudRate = modem.adjustableBaud
             ? baudRate : modem.fixedBaudRate;

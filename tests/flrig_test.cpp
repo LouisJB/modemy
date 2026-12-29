@@ -1,4 +1,5 @@
 #include "rtty/flrig.hpp"
+#include "rtty/meter.hpp"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -50,6 +51,10 @@ public:
     std::atomic<int> rigModeA{0};
     std::atomic<int> rigModeB{1};
     std::atomic<bool> modeFault{false};
+    std::atomic<int> ptt{0};
+    std::atomic<int> smeter{58};
+    std::atomic<int> swr{24};
+    std::atomic<bool> meterFault{false};
     std::atomic<std::int64_t> switchAt{0};
     std::atomic<std::uint64_t> switchHz{0};
     std::atomic<unsigned> aRequests{0};
@@ -93,7 +98,15 @@ private:
                 != std::string::npos;
             if (vfoA || modeA) ++aRequests;
             if (vfoB || modeB) ++bRequests;
-            if (input.find("POST /RPC2 ") != 0 || (!xcvr && !vfoA && !vfoB && !modeA && !modeB))
+            const bool getPtt = input.find("<methodName>rig.get_ptt</methodName>")
+                != std::string::npos;
+            const bool getSmeter = input.find("<methodName>rig.get_smeter</methodName>")
+                != std::string::npos;
+            const bool getSwr = input.find("<methodName>rig.get_swrmeter</methodName>")
+                != std::string::npos;
+            const bool meter = getPtt || getSmeter || getSwr;
+            if (input.find("POST /RPC2 ") != 0
+                    || (!xcvr && !vfoA && !vfoB && !modeA && !modeB && !meter))
                 badRequest = true;
             const auto currentMode = mode.load();
             if (currentMode == 3) {
@@ -112,8 +125,12 @@ private:
                     : (modeA || modeB) ? (selectedMode == 0 ? "USB" : selectedMode == 1 ? "LSB" : "AM")
                     : std::to_string(vfoFrequency);
                 const std::string content = currentMode == 4 ? "<string>" + value + "</string>"
-                    : currentMode == 5 ? "<int>123</int>" : value;
+                    : currentMode == 5 ? "<int>123</int>"
+                    : getPtt ? "<i4>" + std::to_string(ptt.load()) + "</i4>"
+                    : getSmeter ? std::to_string(smeter.load())
+                    : getSwr ? std::to_string(swr.load()) : value;
                 const std::string body = currentMode == 2 || (modeFault && (modeA || modeB))
+                        || (meterFault && meter)
                     ? "<methodResponse><fault/></methodResponse>"
                     : "<?xml version=\"1.0\"?><methodResponse><params><param><value>"
                         + content + "</value></param></params></methodResponse>";
@@ -224,7 +241,7 @@ bool testUi(const char* rxExecutable, const char* txExecutable) {
     {
         Terminal rx(rxExecutable, home);
         success = rx.waitFor("VFO A") && rx.waitFor("14.074000 MHz")
-            && rx.waitFor("Rig: USB") && rx.quit();
+            && rx.waitFor("Rig: USB") && rx.waitFor("S9+10dB") && rx.quit();
     }
     if (success) {
         Terminal tx(txExecutable, home);
@@ -323,6 +340,32 @@ int main(int argc, char** argv) {
     if (!check(waitUntil([&] { return vfo.frequency() == 14074000; }), "Initial VFO failed"))
         return 1;
     if (!check(vfo.mode() == "USB", "VFO A mode not returned")) return 1;
+    const auto meterIs = [&](bool transmitting, int value) {
+        const auto meter = vfo.meter();
+        return meter && meter->transmitting == transmitting && meter->value == value;
+    };
+    if (!check(waitUntil([&] { return meterIs(false, 58); }), "S-meter not read")) return 1;
+    server.ptt = 1;
+    if (!check(waitUntil([&] { return meterIs(true, 24); }), "SWR not read on PTT")) return 1;
+    server.ptt = 0;
+    if (!check(waitUntil([&] { return meterIs(false, 58); }), "S-meter not restored")) return 1;
+    vfo.setTransmitting(true);
+    if (!check(!vfo.meter(), "S-meter value shown as SWR")
+            || !check(waitUntil([&] { return meterIs(true, 24); }),
+                      "SWR not read for local transmit")) return 1;
+    vfo.setTransmitting(false);
+    server.meterFault = true;
+    if (!check(waitUntil([&] { return !vfo.meter(); }), "Meter fault kept a reading")
+            || !check(vfo.frequency() == 14074000 && vfo.error().empty(),
+                      "Meter fault invalidated VFO")) return 1;
+    server.meterFault = false;
+    if (!check(rtty::sMeterReading(50).label == "S9"
+            && rtty::sMeterReading(58).label == "S9+10dB"
+            && rtty::swrReading(0).label == "1.0"
+            && rtty::swrReading(24).level == rtty::MeterLevel::Warning
+            && rtty::swrReading(48).label == "3.0"
+            && rtty::swrReading(48).level == rtty::MeterLevel::Danger
+            && rtty::swrReading(100).label == ">3", "Meter scaling failed")) return 1;
     server.rigModeA = 2;
     if (!check(waitUntil([&] { return vfo.mode() == "AM"; }), "Mode change missed")) return 1;
     server.modeFault = true;

@@ -15,6 +15,11 @@ bool validFlrigEndpoint(const std::string& endpoint);
 
 enum class FlrigVfoId { A, B };
 
+struct FlrigMeter {
+    bool transmitting;  // value is SWR when true, otherwise the S-meter
+    int value;          // 0-100
+};
+
 class FlrigVfo {
 public:
     explicit FlrigVfo(std::string endpoint, FlrigVfoId vfo = FlrigVfoId::A);
@@ -28,6 +33,9 @@ public:
     std::optional<std::string> mode() const;
     std::string modeError() const;
     std::string transceiver() const;
+    std::optional<FlrigMeter> meter() const;
+    // Forces SWR polling when PTT is keyed outside flrig's knowledge.
+    void setTransmitting(bool transmitting);
     FlrigVfoId vfo() const { return vfo_; }
     std::string error() const;
 
@@ -48,6 +56,9 @@ private:
     std::string transceiver_;
     std::string modeError_ = "Connecting to flrig";
     std::chrono::system_clock::time_point modeTime_{};
+    std::optional<FlrigMeter> meter_;
+    std::chrono::system_clock::time_point meterTime_{};
+    bool transmitting_ = false;
     bool stopping_ = false;
     std::thread worker_;
 };

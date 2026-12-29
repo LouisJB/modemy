@@ -18,6 +18,7 @@
 #include "rtty/rx_tuning.hpp"
 #include "rtty/settings.hpp"
 #include "rtty/flrig.hpp"
+#include "rtty/meter.hpp"
 #include "rtty/waterfall.hpp"
 #include "rtty/wav.hpp"
 #include "rtty/version.hpp"
@@ -839,6 +840,26 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         attron(style(kPairError, A_BOLD));
         mvaddstr(1, 48, "CLIP");
         attroff(style(kPairError, A_BOLD));
+    }
+
+    if (flrig && columns >= 66) {
+        const auto meter = flrig->meter();
+        std::string text = "--";
+        int segments = 0;
+        if (meter && meter->transmitting) {
+            text = "TX";
+        } else if (meter) {
+            const auto reading = rtty::sMeterReading(meter->value);
+            text = reading.label;
+            segments = reading.segments;
+        }
+        attron(style(kPairInfo, A_BOLD));
+        mvaddstr(1, 54, "S");
+        attroff(style(kPairInfo, A_BOLD));
+        attron(style(kPairActive, A_BOLD));
+        const std::string line = columns >= 79 ? rtty::meterBar(segments) + " " + text : text;
+        mvaddnstr(1, 56, line.c_str(), columns - 57);
+        attroff(style(kPairActive, A_BOLD));
     }
 
     attron(style(kPairInfo, A_BOLD));

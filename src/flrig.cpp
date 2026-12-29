@@ -36,7 +36,7 @@ xmlNode* element(xmlNode* node, const char* name) {
     return nullptr;
 }
 
-std::optional<std::string> parseResponse(const std::string& response) {
+std::optional<std::string> parseResponse(const std::string& response, bool integer) {
     xmlDoc* document = xmlReadMemory(response.data(), static_cast<int>(response.size()),
                                     "flrig.xml", nullptr,
                                     XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
@@ -53,7 +53,10 @@ std::optional<std::string> parseResponse(const std::string& response) {
     if (value != nullptr) {
         for (xmlNode* child = value->children; child != nullptr; child = child->next) {
             if (child->type != XML_ELEMENT_NODE) continue;
-            if (string != nullptr || !xmlStrEqual(child->name, BAD_CAST "string")) {
+            const bool accepted = integer
+                ? xmlStrEqual(child->name, BAD_CAST "i4") || xmlStrEqual(child->name, BAD_CAST "int")
+                : xmlStrEqual(child->name, BAD_CAST "string");
+            if (string != nullptr || !accepted) {
                 invalidType = true;
                 break;
             }
@@ -71,7 +74,8 @@ std::optional<std::string> parseResponse(const std::string& response) {
     return result;
 }
 
-std::optional<std::string> request(CURL* curl, const char* method, std::string& failure) {
+std::optional<std::string> request(CURL* curl, const char* method, std::string& failure,
+                                   bool integer = false) {
     std::string response;
     const std::string body = std::string("<?xml version=\"1.0\"?><methodCall><methodName>")
         + method + "</methodName><params/></methodCall>";
@@ -86,11 +90,29 @@ std::optional<std::string> request(CURL* curl, const char* method, std::string& 
     else if (status != 200)
         failure = std::string(method) + ": HTTP error " + std::to_string(status);
     else {
-        auto value = parseResponse(response);
+        auto value = parseResponse(response, integer);
         if (value) return value;
         failure = std::string(method) + ": invalid XML-RPC response";
     }
     return std::nullopt;
+}
+
+std::optional<FlrigMeter> readMeter(CURL* curl, bool transmitting) {
+    std::string ignored;
+    // Short timeout so a slow meter cannot age out the VFO samples.
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 500L);
+    if (!transmitting) {
+        const auto ptt = request(curl, "rig.get_ptt", ignored, true);
+        if (!ptt || (*ptt != "0" && *ptt != "1")) return std::nullopt;
+        transmitting = *ptt == "1";
+    }
+    const auto text = request(curl, transmitting ? "rig.get_swrmeter" : "rig.get_smeter", ignored);
+    if (!text) return std::nullopt;
+    int value = 0;
+    const auto parsed = std::from_chars(text->data(), text->data() + text->size(), value);
+    if (parsed.ec != std::errc{} || parsed.ptr != text->data() + text->size()
+            || value < 0 || value > 100) return std::nullopt;
+    return FlrigMeter{transmitting, value};
 }
 
 struct CurlGlobal {
@@ -208,6 +230,20 @@ std::string FlrigVfo::transceiver() const {
     return transceiver_;
 }
 
+std::optional<FlrigMeter> FlrigVfo::meter() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = std::chrono::system_clock::now();
+    if (!error_.empty() || !meter_ || now < meterTime_ || now - meterTime_ > kMaxAge
+            || (transmitting_ && !meter_->transmitting))
+        return std::nullopt;
+    return meter_;
+}
+
+void FlrigVfo::setTransmitting(bool transmitting) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    transmitting_ = transmitting;
+}
+
 std::string FlrigVfo::modeError() const {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!error_.empty()) return error_;
@@ -228,6 +264,12 @@ void FlrigVfo::run() {
         std::string rigName;
         auto sampleTime = std::chrono::system_clock::now();
         std::chrono::system_clock::time_point modeTime{};
+        std::optional<FlrigMeter> meter;
+        bool transmitting = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            transmitting = transmitting_;
+        }
         CURL* curl = curl_easy_init();
         if (curl == nullptr) {
             failure = "Cannot initialize flrig request";
@@ -277,6 +319,7 @@ void FlrigVfo::run() {
                             if (after && *after == *before) {
                                 hz = frequency;
                                 rigName = *before;
+                                meter = readMeter(curl, transmitting);
                             }
                             else if (after) failure = "flrig transceiver changed or went offline";
                         }
@@ -297,6 +340,8 @@ void FlrigVfo::run() {
         mode_ = hz ? std::move(rigMode) : std::nullopt;
         modeError_ = hz ? std::move(modeFailure) : error_;
         modeTime_ = modeTime;
+        meter_ = meter;
+        meterTime_ = now;
         if (!rigName.empty()) transceiver_ = std::move(rigName);
         ready_.notify_all();
         if (ready_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_; })) return;

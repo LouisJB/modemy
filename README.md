@@ -830,6 +830,21 @@ running flrig using test audio. In a real-radio setup, RX, TX and PTT worked,
 and the displayed VFO frequency and mode matched the radio. This does not
 verify every VFO or rig driver; further logging and radio tests are useful.
 
+#### S-meter and SWR meter
+
+With flrig configured, RX shows the rig's S-meter (`S`) beside the RMS meter,
+and TX shows the SWR beside the output level while it is transmitting. Both are
+read about once a second, so they lag the radio and can miss short peaks.
+Narrow terminals show only the value. TX turns the SWR yellow from 2:1, and red
+with a status-line warning from 3:1. This is a display only: it **does not stop
+or reduce transmission**, so keep watching the radio's own meter and protection.
+
+flrig reports zero when a rig driver cannot read a meter, which appears as `S0`
+or an SWR of `1.0`. Before relying on either, check that they move and agree
+with your radio. RX shows `TX` instead of the S-meter when flrig sees the rig
+transmitting; this depends on flrig's PTT setup. These meters have only been
+tested against a simulated flrig, not a real radio.
+
 Existing version 1-5 settings continue to load with squelch off; version 6
 retains its wideband squelch setting and threshold. Older settings default PSK
 Reporter to off and are rewritten as version 12 on the next normal exit.
