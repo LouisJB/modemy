@@ -281,8 +281,10 @@ void PskReporter::submit(const DecodedSpot& spot, std::uint64_t dialHz) {
 
 void PskReporter::setStation(bool monitoring, const std::string& rig) {
     std::lock_guard<std::mutex> lock(mutex_);
-    monitoring_ = monitoring;
     config_.rig = rig.substr(0, kStationTextLimit);
+    if (monitoring == monitoring_) return;
+    monitoring_ = monitoring;
+    ready_.notify_one();
 }
 
 std::string PskReporter::error() const {
@@ -300,6 +302,9 @@ void PskReporter::run() {
     std::uint32_t sequence = 0;
     const auto sessionId = static_cast<std::uint32_t>(std::random_device{}());
     auto deadline = Clock::now() + interval_;
+    // Announce early (30s by default) rather than waiting a whole interval.
+    const auto announceAt = Clock::now() + interval_ / 10;
+    bool announced = false;
     bool allowFull = true;
     bool hasSent = false;
     for (;;) {
@@ -313,8 +318,17 @@ void PskReporter::run() {
                 for (const auto& spot : queue_) size += recordSize(spot);
                 return size >= kPacketLimit - 40;
             };
-            ready_.wait_until(lock, deadline,
-                [this, &full, &allowFull] { return stopping_ || (allowFull && full()); });
+            const auto announceDue = [this, &announced, announceAt] {
+                return !announced && monitoring_ && Clock::now() >= announceAt;
+            };
+            const auto wake = !announced && Clock::now() < announceAt
+                ? std::min(announceAt, deadline) : deadline;
+            ready_.wait_until(lock, wake, [this, &full, &announceDue, &allowFull] {
+                return stopping_ || announceDue() || (allowFull && full());
+            });
+            const bool announce = !stopping_ && announceDue();
+            if (!stopping_ && !announce && Clock::now() < deadline
+                    && !(allowFull && full())) continue;
             if (stopping_) {
                 if (queue_.empty() || (hasSent && Clock::now() < deadline)) break;
                 exiting = true;
@@ -325,9 +339,11 @@ void PskReporter::run() {
                 continue;
             }
             station = config_;
+            // One startup attempt; the announcement carries no spots.
+            announced = announced || announce || !queue_.empty();
             std::size_t size = packetBaseSize(station);
             for (const auto& spot : queue_) {
-                if (size + recordSize(spot) + 3 > kPacketLimit) break;
+                if (announce || size + recordSize(spot) + 3 > kPacketLimit) break;
                 size += recordSize(spot);
                 batch.push_back(spot);
             }

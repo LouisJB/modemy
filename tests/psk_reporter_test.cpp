@@ -248,17 +248,27 @@ bool testAnnouncement() {
     {
         rtty::PskReporter reporter({"N1DQ", "FN42", 14074000, false, "EFHW"}, "127.0.0.1",
                                    std::to_string(ntohs(address.sin_port)),
-                                   std::chrono::seconds(1));
-        const bool silent = receive(1300).empty();
+                                   std::chrono::seconds(20));
         reporter.setStation(true, "FLRig IC-7300");
-        const auto packet = receive(3000);
-        correct = silent && !packet.empty()
+        reporter.submit({"W1ABC", "FN42", "FT8", 1000, 1700000000});
+        // Announced at a tenth of the interval, without waiting for the first batch.
+        const auto packet = receive(5000);
+        correct = !packet.empty()
             && verifyPacket(packet, {}, "FN42", {"EFHW", "FLRig IC-7300"});
         // An announcement must not cause pending spots to be dropped on exit.
-        reporter.submit({"W1ABC", "FN42", "FT8", 1000, 1700000000});
         correct = correct && reporter.stop() == 0 && verifyPacket(receive(3000), {
             {"W1ABC", "FN42", "FT8", 14075000, 1700000000, std::nullopt}
         }, "FN42", {"EFHW", "FLRig IC-7300"});
+    }
+    if (correct) {
+        // Switching to a monitored mode after startup announces immediately.
+        rtty::PskReporter reporter({"N1DQ", "FN42", 14074000}, "127.0.0.1",
+                                   std::to_string(ntohs(address.sin_port)),
+                                   std::chrono::seconds(10));
+        correct = receive(1500).empty();
+        reporter.setStation(true, "");
+        const auto packet = receive(3000);
+        correct = correct && !packet.empty() && verifyPacket(packet, {}, "FN42");
     }
     close(fd);
     return correct;

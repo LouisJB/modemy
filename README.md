@@ -234,8 +234,9 @@ available FT8 SNR estimates
 publicly. Accurate system time is required.
 
 While RX is listening to live audio in FT8, FT4 or WSPR-2, it also announces
-your station as a monitor every five minutes, even with nothing to report (the
-first announcement follows five minutes after startup). Each upload identifies
+your station as a monitor, even with nothing to report: first about 30 seconds
+after startup (or when you first start monitoring, if later), then every five
+minutes while there are no spots to send. Each upload identifies
 the software as `Modemy (version-commit)`. With flrig configured, the rig is
 sent as `FLRig` plus the transceiver name. To include an antenna description,
 use `--antenna EFHW` or set `reporter_antenna="EFHW"` in `rx.conf` (at most 64
