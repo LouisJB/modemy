@@ -16,7 +16,10 @@ int main() {
         {"[12:34:15 UTC FT4 VFO A 14.080000 MHz (last decodes: 1)]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz]", RxMarker::Ft8},
+        {"[12:34:56 UTC FT8 VFO CFG N/A]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO A 14.074000 MHz]", RxMarker::Ft8},
+        {"[12:34:56 UTC FT8 VFO A NOW 14.074000 MHz]", RxMarker::Ft8},
+        {"[12:34:56 UTC FT4 VFO B N/A (last decodes: 0)]", RxMarker::Ft8},
         {"[12:34:56 UTC WSPR-2 VFO B 7.040000 MHz]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 (last decodes: 0)]", RxMarker::Ft8},
         {"[12:34:56 UTC FT8 VFO CFG 14.074000 MHz (last decodes: 12)]", RxMarker::Ft8},
@@ -43,10 +46,29 @@ int main() {
 
     std::string slotText = "[12:34:56 UTC FT8]";
     rtty::tui::appendConfiguredVfoToSlotHeader(slotText, 0);
-    if (slotText != "[12:34:56 UTC FT8]") {
-        std::cerr << "Unconfigured VFO changed the slot header\n";
+    rtty::tui::appendConfiguredVfoToSlotHeader(slotText, 0);
+    if (slotText != "[12:34:56 UTC FT8 VFO CFG N/A]"
+            || rtty::tui::rxMarker(slotText) != RxMarker::Ft8) {
+        std::cerr << "Unavailable configured VFO was not shown in the slot header\n";
         return 1;
     }
+    std::string unavailableRig = "[12:34:56 UTC FT8 (last decodes: 2)]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(
+        unavailableRig, 0, true, rtty::FlrigVfoId::B);
+    if (unavailableRig != "[12:34:56 UTC FT8 VFO B N/A (last decodes: 2)]"
+            || rtty::tui::rxMarker(unavailableRig) != RxMarker::Ft8) {
+        std::cerr << "Unavailable flrig VFO was not identified in the slot header\n";
+        return 1;
+    }
+    std::string currentRig = "[12:34:56 UTC FT8]";
+    rtty::tui::appendConfiguredVfoToSlotHeader(
+        currentRig, 14074000, true, rtty::FlrigVfoId::A, true);
+    if (currentRig != "[12:34:56 UTC FT8 VFO A NOW 14.074000 MHz]"
+            || rtty::tui::rxMarker(currentRig) != RxMarker::Ft8) {
+        std::cerr << "Current flrig VFO fallback was not identified in the slot header\n";
+        return 1;
+    }
+    slotText = "[12:34:56 UTC FT8]";
     rtty::tui::appendConfiguredVfoToSlotHeader(slotText, 14074000);
     rtty::tui::appendConfiguredVfoToSlotHeader(slotText, 14074000);
     slotText += "\n[1000 Hz] CQ W1ABC FN42\n[12:36:00 UTC WSPR-2]";

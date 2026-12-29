@@ -148,7 +148,10 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
                            rtty::PskReporter* reporter, std::uint64_t dialHz,
                            rtty::FlrigVfo* flrig) {
     auto slotDialHz = std::make_shared<std::uint64_t>(dialHz);
-    modem.setTextCallback([&shared, &squelch, &descriptor, slotDialHz, flrig](char character) {
+    auto displayDialHz = std::make_shared<std::uint64_t>(dialHz);
+    auto displayIsCurrent = std::make_shared<bool>(false);
+    modem.setTextCallback([&shared, &squelch, &descriptor, displayDialHz,
+                           displayIsCurrent, flrig](char character) {
         if (!isSlotMonitor(descriptor.family)
                 && !squelch.allowsText()) {
             return;
@@ -169,8 +172,8 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
         shared.decodedText.push_back(character);
         if (character == ']' && isSlotMonitor(descriptor.family)) {
             rtty::tui::appendConfiguredVfoToSlotHeader(
-                shared.decodedText, *slotDialHz, flrig != nullptr,
-                flrig ? flrig->vfo() : rtty::FlrigVfoId::A);
+                shared.decodedText, *displayDialHz, flrig != nullptr,
+                flrig ? flrig->vfo() : rtty::FlrigVfoId::A, *displayIsCurrent);
         }
         if (shared.decodedText.size() > kMaximumTextLength) {
             const std::size_t removed =
@@ -198,9 +201,19 @@ void configureReceiveModem(rtty::ReceiveModem& modem,
         // FT4's 7.5-second interval is conservatively covered by eight whole seconds.
         const int seconds = descriptor.family == rtty::ModemFamily::Ft8 ? 15
             : descriptor.family == rtty::ModemFamily::Ft4 ? 8 : 120;
-        const auto slotCallback = [flrig, slotDialHz, seconds](std::int64_t start) {
-            if (flrig != nullptr)
-                *slotDialHz = flrig->frequencyForSlot(start, seconds).value_or(0);
+        const auto slotCallback = [flrig, slotDialHz, displayDialHz,
+                                   displayIsCurrent, seconds](std::int64_t start) {
+            if (flrig != nullptr) {
+                const auto slotFrequency = flrig->frequencyForSlot(start, seconds);
+                *slotDialHz = slotFrequency.value_or(0);
+                *displayDialHz = slotFrequency.value_or(0);
+                *displayIsCurrent = false;
+                if (!slotFrequency) {
+                    const auto currentFrequency = flrig->frequency();
+                    *displayDialHz = currentFrequency.value_or(0);
+                    *displayIsCurrent = currentFrequency.has_value();
+                }
+            }
         };
         const auto spotCallback = [reporter, slotDialHz, &shared](const rtty::DecodedSpot& spot) {
             if (reporter == nullptr) return;

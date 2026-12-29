@@ -82,18 +82,24 @@ inline RxMarker rxMarker(std::string_view text) {
             const std::string_view prefix = rest.substr(0, 7) == " VFO A "
                 ? " VFO A " : rest.substr(0, 7) == " VFO B "
                 ? " VFO B " : " VFO CFG ";
-            constexpr std::string_view ending = " MHz";
             if (rest.substr(0, prefix.size()) == prefix) {
-                const auto frequencyEnd = rest.find(ending, prefix.size());
-                if (frequencyEnd == std::string_view::npos) return RxMarker::None;
-                const auto frequency = rest.substr(prefix.size(), frequencyEnd - prefix.size());
-                const auto decimal = frequency.find('.');
-                if (decimal == std::string_view::npos || decimal == 0
-                        || frequency.size() - decimal - 1 != 6
-                        || !std::all_of(frequency.begin(), frequency.begin() + decimal, digit)
-                        || !std::all_of(frequency.begin() + decimal + 1, frequency.end(), digit))
-                    return RxMarker::None;
-                rest.remove_prefix(frequencyEnd + ending.size());
+                rest.remove_prefix(prefix.size());
+                if (rest.substr(0, 3) == "N/A") {
+                    rest.remove_prefix(3);
+                } else {
+                    if (rest.substr(0, 4) == "NOW ") rest.remove_prefix(4);
+                    constexpr std::string_view ending = " MHz";
+                    const auto frequencyEnd = rest.find(ending);
+                    if (frequencyEnd == std::string_view::npos) return RxMarker::None;
+                    const auto frequency = rest.substr(0, frequencyEnd);
+                    const auto decimal = frequency.find('.');
+                    if (decimal == std::string_view::npos || decimal == 0
+                            || frequency.size() - decimal - 1 != 6
+                            || !std::all_of(frequency.begin(), frequency.begin() + decimal, digit)
+                            || !std::all_of(frequency.begin() + decimal + 1, frequency.end(), digit))
+                        return RxMarker::None;
+                    rest.remove_prefix(frequencyEnd + ending.size());
+                }
             }
             if (rest == "]") return RxMarker::Ft8;
             constexpr std::string_view countPrefix = " (last decodes: ";
@@ -113,8 +119,9 @@ inline RxMarker rxMarker(std::string_view text) {
 
 inline void appendConfiguredVfoToSlotHeader(std::string& text, std::uint64_t dialHz,
                                             bool flrig = false,
-                                            FlrigVfoId vfo = FlrigVfoId::A) {
-    if (dialHz == 0 || text.empty() || text.back() != ']') return;
+                                            FlrigVfoId vfo = FlrigVfoId::A,
+                                            bool currentFrequency = false) {
+    if (text.empty() || text.back() != ']') return;
     const auto start = text.rfind('[');
     if (start == std::string::npos || (start != 0 && text[start - 1] != '\n')) return;
     const std::string_view header(text.data() + start, text.size() - start);
@@ -127,11 +134,16 @@ inline void appendConfiguredVfoToSlotHeader(std::string& text, std::uint64_t dia
             || header.find(" VFO CFG ") != std::string_view::npos
             || header.find(" VFO A ") != std::string_view::npos
             || header.find(" VFO B ") != std::string_view::npos) return;
-    const auto fractional = std::to_string(dialHz % 1000000);
-    const std::string label = std::string(flrig
-        ? (vfo == FlrigVfoId::A ? " VFO A " : " VFO B ") : " VFO CFG ")
-        + std::to_string(dialHz / 1000000)
-        + "." + std::string(6 - fractional.size(), '0') + fractional + " MHz";
+    std::string label = flrig
+        ? (vfo == FlrigVfoId::A ? " VFO A " : " VFO B ") : " VFO CFG ";
+    if (dialHz == 0) {
+        label += "N/A";
+    } else {
+        if (currentFrequency) label += "NOW ";
+        const auto fractional = std::to_string(dialHz % 1000000);
+        label += std::to_string(dialHz / 1000000)
+            + "." + std::string(6 - fractional.size(), '0') + fractional + " MHz";
+    }
     const auto count = header.find(" (last decodes: ");
     text.insert(count == std::string_view::npos ? text.size() - 1 : start + count, label);
 }

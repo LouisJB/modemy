@@ -58,7 +58,11 @@ and weak-signal performance may differ.
 
 FT8, FT4 and WSPR slot headers include the configured dial frequency when
 available, labeled `VFO CFG`, or a polled flrig reading labeled `VFO A` or
-`VFO B`. Their bracketed markers appear in magenta on supported color terminals.
+`VFO B`. If flrig history cannot confirm a stable frequency for a slot, the
+header shows its current reading as `VFO A NOW ...` or `VFO B NOW ...`; `NOW`
+distinguishes that live value from a frequency verified across the slot. The
+header shows `VFO ... N/A` when no frequency reading is available.
+Their bracketed markers appear in magenta on supported color terminals.
 
 WSPR-2 Monitor scans for signals whose lowest tone is between 1250 and
 1750 Hz and shows decoded messages after each even-minute UTC slot ends.
