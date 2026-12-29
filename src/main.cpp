@@ -861,8 +861,22 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         ? deviceLabel(selectedDevice) : "WAV: " + wavPath;
     mvaddnstr(2, 11, inputLabel.c_str(),
               std::max(0, columns - 13));
+    attroff(style(kPairActive, A_BOLD));
+    const auto lastRigDialHz = flrig && dialHz == 0 ? flrig->lastFrequency()
+        : std::nullopt;
+    const short dialPair = flrig && dialHz == 0 ? kPairError : kPairActive;
+    attron(style(dialPair, A_BOLD));
     if (dialHz == 0) {
-        const std::string label = flrig ? "FLRIG N/A: " + flrig->error() : "N/A";
+        std::string label;
+        if (lastRigDialHz) {
+            std::ostringstream staleLabel;
+            staleLabel << std::fixed << std::setprecision(6)
+                << static_cast<double>(*lastRigDialHz) / 1000000.0
+                << " MHz STALE: " << flrig->error();
+            label = staleLabel.str();
+        } else {
+            label = flrig ? "FLRIG N/A: " + flrig->error() : "N/A";
+        }
         mvaddnstr(3, 11, label.c_str(), std::max(0, columns - 13));
     } else {
         std::ostringstream label;
@@ -875,7 +889,7 @@ void drawUi(const SharedState& state, const rtty::AudioCapture& capture,
         }
         mvaddnstr(3, 11, label.str().c_str(), std::max(0, columns - 13));
     }
-    attroff(style(kPairActive, A_BOLD));
+    attroff(style(dialPair, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(4, 11, "Baud");
     mvaddstr(4, 23, "Center");

@@ -233,7 +233,7 @@ bool testUi(const char* rxExecutable, const char* txExecutable) {
             && tx.waitFor("flrig VFO changed or unavailable");
         server.mode = 1;
         tx.clear();
-        success = success && tx.waitFor("FLRIG N/A") && tx.send("\004")
+        success = success && tx.waitFor("VFO A 14074000 Hz STALE") && tx.send("\004")
             && tx.waitFor("Cannot log QSO: flrig VFO A unavailable")
             && tx.waitFor("flrig transceiver is offline") && tx.quit();
     }
@@ -326,7 +326,9 @@ int main(int argc, char** argv) {
     if (!check(vfo.frequency() == 14074000, "Typed XML-RPC string failed")) return 1;
     server.mode = 5;
     if (!check(waitUntil([&] { return !vfo.frequency(); }),
-               "Unexpected XML-RPC value type accepted")) return 1;
+               "Unexpected XML-RPC value type accepted")
+            || !check(vfo.lastFrequency() == 14074000,
+               "Last successful VFO frequency was not retained")) return 1;
     server.mode = 0;
     if (!check(waitUntil([&] { return vfo.frequency() == 14074000; }),
                "Recovery after invalid XML-RPC type failed")) return 1;

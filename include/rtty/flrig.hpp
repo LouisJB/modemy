@@ -23,6 +23,7 @@ public:
     FlrigVfo& operator=(const FlrigVfo&) = delete;
 
     std::optional<std::uint64_t> frequency() const;
+    std::optional<std::uint64_t> lastFrequency() const;
     std::optional<std::uint64_t> frequencyForSlot(std::int64_t start, int seconds) const;
     std::optional<std::string> mode() const;
     std::string modeError() const;

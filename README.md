@@ -798,9 +798,12 @@ setting is not overwritten. Both RX and TX display the VFO and radio mode;
 an unavailable mode is shown as `Rig: N/A` without discarding a valid frequency.
 TX also shows the configured VFO when using manual input. On narrow TX terminals
 the VFO appears beside the output device. A disconnected, offline, invalid, or expired
-reading shows `FLRIG N/A` with an error; it never falls back to the manual
-value. TX refuses QSO logging while the reading is unavailable, and asks for
-a new review if it changes before confirmation. flrig's reported VFO still
+reading retains the last successful frequency in red with a `STALE` label
+and an error; if no successful reading exists, it shows `FLRIG N/A`. It never
+falls back to the manual value. Stale frequencies are display-only and are
+not used for slot attribution, PSK Reporter, or QSO logging. TX refuses QSO
+logging while the reading is unavailable, and asks for a new review if it
+changes before confirmation. flrig's reported VFO still
 needs to match the actual radio and USB operation.
 The displayed radio mode is informational: logging and PSK Reporter still
 calculate RF frequency assuming USB, even if flrig reports another mode.

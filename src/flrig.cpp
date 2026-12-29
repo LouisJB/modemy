@@ -150,6 +150,14 @@ std::optional<std::uint64_t> FlrigVfo::frequency() const {
     return samples_.back().frequency;
 }
 
+std::optional<std::uint64_t> FlrigVfo::lastFrequency() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto sample = std::find_if(samples_.rbegin(), samples_.rend(),
+        [](const Sample& value) { return value.frequency != 0; });
+    return sample == samples_.rend()
+        ? std::nullopt : std::optional<std::uint64_t>(sample->frequency);
+}
+
 std::optional<std::uint64_t> FlrigVfo::frequencyForSlot(std::int64_t start, int seconds) const {
     const auto begin = std::chrono::system_clock::time_point(std::chrono::seconds(start));
     const auto end = begin + std::chrono::seconds(seconds);

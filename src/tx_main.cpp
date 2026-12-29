@@ -514,17 +514,26 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         + (contactCallsign.empty() ? std::string("-") : contactCallsign);
     const auto hz = flrig ? flrig->frequency()
         : (manualDialHz != 0 ? std::optional<std::uint64_t>(manualDialHz) : std::nullopt);
+    const auto lastHz = flrig && !hz ? flrig->lastFrequency() : std::nullopt;
     const auto rigMode = flrig ? flrig->mode() : std::nullopt;
     const std::string vfoLabel = flrig
         ? (hz ? std::string(flrig->vfo() == rtty::FlrigVfoId::A ? "VFO A " : "VFO B ")
                     + std::to_string(*hz) + " Hz  Rig: " + rigMode.value_or("N/A")
-              : "FLRIG N/A")
+              : lastHz ? std::string(flrig->vfo() == rtty::FlrigVfoId::A
+                    ? "VFO A " : "VFO B ") + std::to_string(*lastHz) + " Hz STALE"
+                       : "FLRIG N/A")
         : (hz ? "VFO CFG " + std::to_string(*hz) + " Hz" : "VFO CFG N/A");
+    const short vfoPair = flrig && !hz ? kPairError : kPairInfo;
     const bool vfoOnHeader = columns >= 54 + static_cast<int>(vfoLabel.size());
     mvaddnstr(1, 27, contactLabel.c_str(),
               std::max(0, (vfoOnHeader ? 51 : columns - 2) - 27));
-    if (vfoOnHeader)
+    if (vfoOnHeader) {
+        attroff(style(kPairInfo, A_BOLD));
+        attron(style(vfoPair, A_BOLD));
         mvaddnstr(1, 52, vfoLabel.c_str(), std::max(0, columns - 54));
+        attroff(style(vfoPair, A_BOLD));
+        attron(style(kPairInfo, A_BOLD));
+    }
     attroff(style(kPairInfo, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(2, 2, "OUTPUT");
@@ -535,8 +544,13 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     const int vfoColumn = std::max(11, columns - 2 - static_cast<int>(vfoLabel.size()));
     mvaddnstr(2, 11, deviceLabel(selectedDevice).c_str(), std::max(0,
               (vfoOnHeader ? columns - 2 : vfoColumn - 1) - 11));
-    if (!vfoOnHeader)
+    if (!vfoOnHeader) {
+        attroff(style(kPairActive, A_BOLD));
+        attron(style(vfoPair, A_BOLD));
         mvaddnstr(2, vfoColumn, vfoLabel.c_str(), std::max(0, columns - vfoColumn - 2));
+        attroff(style(vfoPair, A_BOLD));
+        attron(style(kPairActive, A_BOLD));
+    }
     attroff(style(kPairActive, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
     mvaddstr(3, 11, "Baud");
@@ -657,7 +671,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
-    const std::string flrigError = flrig && !hz ? "FLRIG N/A: " + flrig->error()
+    const std::string flrigError = flrig && !hz
+        ? (lastHz ? "FLRIG STALE: " : "FLRIG N/A: ") + flrig->error()
         : flrig && !rigMode ? "Rig mode N/A: " + flrig->modeError() : "";
     const std::string status = !playbackError.empty() ? playbackError
         : (!logError.empty() ? logError
