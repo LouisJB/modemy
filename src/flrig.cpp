@@ -165,18 +165,14 @@ std::optional<std::uint64_t> FlrigVfo::frequencyForSlot(std::int64_t start, int 
     if (seconds <= 0 || samples_.empty()) {
         return std::nullopt;
     }
-    auto it = std::upper_bound(samples_.begin(), samples_.end(), begin,
-        [](const auto& time, const Sample& sample) { return time < sample.time; });
-    if (it == samples_.begin()) {
-        return std::nullopt;
-    }
-    --it;
-    if (it->frequency == 0 || begin - it->time > kMaxAge) {
+    auto it = std::lower_bound(samples_.begin(), samples_.end(), begin,
+        [](const Sample& sample, const auto& time) { return sample.time < time; });
+    if (it == samples_.end() || it->time - begin > kMaxAge || it->frequency == 0) {
         return std::nullopt;
     }
     const auto hz = it->frequency;
     auto last = it->time;
-    // The slot end is exclusive; a TX-side shift at the boundary belongs to the next slot.
+    // The first in-slot reading owns the slot; the prior slot may have a different VFO.
     for (++it; it != samples_.end() && it->time < end; ++it) {
         if (it->frequency != hz || it->time - last > kMaxAge) return std::nullopt;
         last = it->time;
