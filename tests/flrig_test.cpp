@@ -366,13 +366,13 @@ int main(int argc, char** argv) {
     const auto transmitSlotStart = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count() + 3;
     server.switchHz = 7074000;
-    server.switchAt = transmitSlotStart;
+    server.switchAt = transmitSlotStart + 1;
     std::this_thread::sleep_until(std::chrono::system_clock::time_point(
         std::chrono::seconds(transmitSlotStart + 4)) + 100ms);
     if (!check(vfo.frequencyForSlot(transmitSlotStart, 4) == 7074000,
-               "VFO change at slot start invalidated the new slot")) return 1;
+               "Early TX VFO change invalidated the slot")) return 1;
     if (!check(waitUntil([&] { return vfo.frequency() == 7074000; }),
-               "VFO change at slot start was not polled")) return 1;
+               "Early TX VFO change was not polled")) return 1;
     server.switchAt = 0;
     server.hz = 7074000;
     if (!check(waitUntil([&] { return vfo.frequency() == 7074000; }),

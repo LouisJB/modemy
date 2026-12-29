@@ -165,19 +165,22 @@ std::optional<std::uint64_t> FlrigVfo::frequencyForSlot(std::int64_t start, int 
     if (seconds <= 0 || samples_.empty()) {
         return std::nullopt;
     }
-    auto it = std::lower_bound(samples_.begin(), samples_.end(), begin,
+    const auto edgeTolerance = std::chrono::seconds(std::min(2, seconds / 4));
+    const auto coreBegin = begin + edgeTolerance;
+    const auto coreEnd = end - edgeTolerance;
+    auto it = std::lower_bound(samples_.begin(), samples_.end(), coreBegin,
         [](const Sample& sample, const auto& time) { return sample.time < time; });
-    if (it == samples_.end() || it->time - begin > kMaxAge || it->frequency == 0) {
+    if (it == samples_.end() || it->time - coreBegin > kMaxAge || it->frequency == 0) {
         return std::nullopt;
     }
     const auto hz = it->frequency;
     auto last = it->time;
-    // The first in-slot reading owns the slot; the prior slot may have a different VFO.
-    for (++it; it != samples_.end() && it->time < end; ++it) {
+    // Ignore short edge transitions between RX and TX; attribute the stable slot interior.
+    for (++it; it != samples_.end() && it->time < coreEnd; ++it) {
         if (it->frequency != hz || it->time - last > kMaxAge) return std::nullopt;
         last = it->time;
     }
-    if (end - last > kMaxAge) return std::nullopt;
+    if (coreEnd - last > kMaxAge) return std::nullopt;
     return hz;
 }
 
