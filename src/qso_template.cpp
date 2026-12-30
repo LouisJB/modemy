@@ -7,50 +7,52 @@ namespace rtty {
 namespace {
 constexpr std::string_view kDefaultTemplate =
     "btu $otherCallsign de $myCallsign k";
+constexpr std::string_view kDefaultSignoff =
+    "73 $otherCallsign de $myCallsign sk";
 constexpr std::size_t kMaximumTemplateSize = 8192;
 
 bool variableCharacter(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
         || (c >= '0' && c <= '9') || c == '_';
 }
-}
-
-bool renderClosingTemplate(const std::filesystem::path& path,
-                           const std::string& myCallsign,
-                           const std::string& otherCallsign,
-                           std::string& text, std::string& error) {
+bool renderTemplate(const std::filesystem::path& path,
+                    const std::string& myCallsign,
+                    const std::string& otherCallsign,
+                    std::string& text, std::string& error, bool signoff) {
+    const std::string name = signoff ? "sign-off" : "closing";
+    const std::string title = signoff ? "Sign-off" : "Closing";
     text.clear();
     error.clear();
     if (myCallsign.empty()) {
-        error = "Configure your callsign before using the closing template";
+        error = "Configure your callsign before using the " + name + " template";
         return false;
     }
 
     std::error_code ec;
     const auto status = std::filesystem::symlink_status(path, ec);
     if (ec && ec != std::errc::no_such_file_or_directory) {
-        error = "Cannot inspect closing template: " + ec.message();
+        error = "Cannot inspect " + name + " template: " + ec.message();
         return false;
     }
     std::string source;
     if (!std::filesystem::exists(status)) {
-        source = kDefaultTemplate;
+        source = signoff ? kDefaultSignoff : kDefaultTemplate;
     } else {
         std::ifstream input(path, std::ios::binary);
         if (!input) {
-            error = "Cannot open closing template: " + path.string();
+            error = "Cannot open " + name + " template: " + path.string();
             return false;
         }
         char ch;
         while (input.get(ch)) {
             if (source.size() == kMaximumTemplateSize) {
-                error = "Closing template exceeds 8192 bytes";
+                error = title + " template exceeds 8192 bytes";
                 return false;
             }
             source.push_back(ch);
         }
         if (!input.eof()) {
-            error = "Cannot read closing template: " + path.string();
+            error = "Cannot read " + name + " template: " + path.string();
             return false;
         }
         if (!source.empty() && source.back() == '\n') {
@@ -59,7 +61,7 @@ bool renderClosingTemplate(const std::filesystem::path& path,
         }
     }
     if (source.empty()) {
-        error = "Closing template is empty";
+        error = title + " template is empty";
         return false;
     }
 
@@ -73,7 +75,7 @@ bool renderClosingTemplate(const std::filesystem::path& path,
                 text.push_back(static_cast<char>(ch));
                 ++i;
             } else {
-                error = "Closing template must contain printable ASCII or newlines";
+                error = title + " template must contain printable ASCII or newlines";
                 text.clear();
                 return false;
             }
@@ -81,10 +83,10 @@ bool renderClosingTemplate(const std::filesystem::path& path,
         }
         const auto start = ++i;
         while (i < source.size() && variableCharacter(source[i])) ++i;
-        const std::string_view name(source.data() + start, i - start);
-        if (name == "myCallsign") {
+        const std::string_view variable(source.data() + start, i - start);
+        if (variable == "myCallsign") {
             text += myCallsign;
-        } else if (name == "otherCallsign") {
+        } else if (variable == "otherCallsign") {
             text += otherCallsign;
             if (otherCallsign.empty()) {
                 if (i < source.size() && source[i] == ' '
@@ -97,21 +99,36 @@ bool renderClosingTemplate(const std::filesystem::path& path,
                 }
             }
         } else {
-            error = "Unknown closing template variable: $" + std::string(name);
+            error = "Unknown " + name + " template variable: $" + std::string(variable);
             text.clear();
             return false;
         }
     }
     if (text.size() > kMaximumTemplateSize) {
-        error = "Expanded closing template exceeds 8192 characters";
+        error = "Expanded " + name + " template exceeds 8192 characters";
         text.clear();
         return false;
     }
     if (text.empty()) {
-        error = "Closing template expands to empty text";
+        error = title + " template expands to empty text";
         return false;
     }
     return true;
+}
+}
+
+bool renderClosingTemplate(const std::filesystem::path& path,
+                           const std::string& myCallsign,
+                           const std::string& otherCallsign,
+                           std::string& text, std::string& error) {
+    return renderTemplate(path, myCallsign, otherCallsign, text, error, false);
+}
+
+bool renderSignoffTemplate(const std::filesystem::path& path,
+                           const std::string& myCallsign,
+                           const std::string& otherCallsign,
+                           std::string& text, std::string& error) {
+    return renderTemplate(path, myCallsign, otherCallsign, text, error, true);
 }
 
 }  // namespace rtty

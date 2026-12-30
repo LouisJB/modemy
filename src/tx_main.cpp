@@ -56,6 +56,7 @@ constexpr int kCtrlE = 5;
 constexpr int kCtrlK = 11;
 constexpr int kCtrlU = 21;
 constexpr int kCtrlP = 16;
+constexpr int kCtrlB = 2;
 constexpr int kCtrlD = 4;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
@@ -689,8 +690,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              recording ? "Ctrl+D Log Ctrl+P End Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit"
-                        : "Ctrl+D Log Ctrl+P End Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
+              recording ? "Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit"
+                        : "Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
@@ -1118,17 +1119,21 @@ int main(int argc, char** argv) {
             } else {
                 prepareLog();
             }
-        } else if (key == kCtrlP) {
+        } else if (key == kCtrlP || key == kCtrlB) {
             std::string text;
             std::string detail;
+            const bool signoff = key == kCtrlB;
+            const std::string label = signoff ? "Sign-off" : "Closing";
+            const std::string lowerLabel = signoff ? "sign-off" : "closing";
             const bool transmitting = playback.requested() || playback.active();
             if (tuneMode || wavActive || loadedWav) {
-                templateError = "Closing template requires text transmission";
+                templateError = label + " template requires text transmission";
             } else if (playback.finishing()) {
                 templateError = "Transmission is already finishing";
-            } else if (!rtty::renderClosingTemplate(
-                    directory / "qso-templates.conf", settings.callSign,
-                    contactCallsign, text, detail)) {
+            } else if (!(signoff ? rtty::renderSignoffTemplate(
+                    directory / "qso-signoff.conf", settings.callSign, contactCallsign, text, detail)
+                : rtty::renderClosingTemplate(directory / "qso-templates.conf",
+                    settings.callSign, contactCallsign, text, detail))) {
                 templateError = detail;
             } else {
                 if (!textView.text.empty() && textView.text.back() != ' '
@@ -1138,29 +1143,29 @@ int main(int argc, char** argv) {
                     text.insert(text.begin(), ' ');
                 }
                 if (textView.text.size() + text.size() > kMaximumTextLength) {
-                    templateError = "Closing template would exceed the TX buffer limit";
+                    templateError = label + " template would exceed the TX buffer limit";
                 } else {
                     auto validator = rtty::createTransmitModem(
                         modem, {kSampleRate, baudRate, centerFrequency,
                                 options.shift, reversePolarity});
                     rtty::TransmitBuffer scratch;
                     if (!appendTemplate(scratch, validator.get(), text, detail)) {
-                        templateError = "Closing template is not valid for this mode: " + detail;
+                        templateError = label + " template is not valid for this mode: " + detail;
                     } else if (transmitting && encoder == nullptr) {
-                        templateError = "Transmitter unavailable; closing template not queued";
+                        templateError = "Transmitter unavailable; " + lowerLabel + " template not queued";
                     } else if (!appendTemplate(textBuffer,
                                                transmitting ? encoder.get() : nullptr,
                                                text, detail)) {
-                        templateError = "Closing template partially queued; TX continues: " + detail;
+                        templateError = label + " template partially queued; TX continues: " + detail;
                     } else if (transmitting) {
                         if (playback.finishAfterQueue()) {
                             returnAfterQueue = true;
-                            message = "Closing template queued; finishing TX";
+                            message = label + " template queued; finishing TX";
                         } else {
-                            templateError = "TX stopped before the closing template could finish";
+                            templateError = "TX stopped before the " + lowerLabel + " template could finish";
                         }
                     } else {
-                        message = "Closing template added to TX buffer";
+                        message = label + " template added to TX buffer";
                     }
                 }
             }

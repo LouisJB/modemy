@@ -665,6 +665,11 @@ bool testTxClosingTemplate(const char* executable, const std::filesystem::path& 
             || !tx.noTextFor("transmitting; typed text", std::chrono::milliseconds(200)))
         return false;
     tx.clearOutput();
+    if (!tx.send("\002") || !tx.waitFor("Sign-off template added to TX buffer")
+            || !tx.waitFor("73 de K1ABC sk")
+            || !tx.noTextFor("transmitting; typed text", std::chrono::milliseconds(200)))
+        return false;
+    tx.clearOutput();
     if (!tx.send("\033OR") || !tx.waitFor("TX buffer cleared")
             || !tx.send("\013") || !tx.waitFor("Enter saves")
             || !tx.send("m0abc/p\n") || !tx.waitFor("M0ABC/P")
@@ -672,6 +677,24 @@ bool testTxClosingTemplate(const char* executable, const std::filesystem::path& 
             || !tx.send("\020") || !tx.waitFor("btu M0ABC/P de K1ABC k")
             || !tx.waitFor("Finishing queued text")
             || !tx.waitFor("Transmission finished; audio output closed")) return false;
+    tx.clearOutput();
+    if (!tx.send("\033OQ") || !tx.waitFor("transmitting; typed text")
+            || !tx.send("\002") || !tx.waitFor("73 M0ABC/P de K1ABC sk")
+            || !tx.waitFor("Finishing queued text")
+            || !tx.waitFor("Transmission finished; audio output closed")) return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-signoff.conf");
+        output << "thanks $otherCallsign de $myCallsign sk\n";
+    }
+    tx.clearOutput();
+    if (!tx.send("\002") || !tx.waitFor("thanks M0ABC/P de K1ABC sk")
+            || !tx.waitFor("Sign-off template added to TX buffer")) return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-signoff.conf");
+        output << "$unknown";
+    }
+    tx.clearOutput();
+    if (!tx.send("\002") || !tx.waitFor("Unknown sign-off template variable")) return false;
     {
         std::ofstream output(home / ".modemy" / "qso-templates.conf");
         output << "73 $otherCallsign de $myCallsign kn\n";

@@ -328,6 +328,7 @@ squelch if it interferes with reception.
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
 - `Ctrl+K`: Enter or edit the remote contact's callsign
 - `Ctrl+P`: Add the closing QSO template; finish TX after sending if active
+- `Ctrl+B`: Add the QSO sign-off template; finish TX after sending if active
 - `Ctrl+D`: Review and append a QSO to the ADIF log
 - `Ctrl+L`: Load a WAV file for transmission (while stopped)
 - `Ctrl+E`: Start or stop WAV recording (while stopped)
@@ -356,7 +357,7 @@ accepted, up to 32 characters. The callsign is held only until changed or TX
 exits: it is not saved to configuration or transmitted automatically. Entry is available while
 transmitting, and F2 can still stop TX.
 
-### Closing QSO template
+### QSO templates
 
 `Ctrl+P` adds a closing message to the TX buffer. During text transmission it
 queues the message and finishes TX after the queue drains, like `Ctrl+R`. While
@@ -387,6 +388,21 @@ ignored. It accepts printable ASCII and the two variables above. Unknown
 variables, unreadable files, and characters unsupported by the selected
 modem are reported without starting or finishing TX. A space is added before
 the template when needed to separate it from existing text.
+
+`Ctrl+B` adds a separate sign-off template for the end of a QSO, with the
+same queue and finish behavior as `Ctrl+P`. Its default is
+`73 $otherCallsign de $myCallsign sk`; `sk` indicates the contact is finished.
+To customize it, create `~/.modemy/qso-signoff.conf` containing the message,
+for example:
+
+```text
+thanks $otherCallsign for the QSO
+73 de $myCallsign sk
+```
+
+The sign-off file is read each time `Ctrl+B` is pressed, with the same variables,
+validation and multiline rules as the `Ctrl+P` template. The two files are
+independent. Sign-off does not automatically log the contact; use `Ctrl+D`.
 
 ### QSO logging
 

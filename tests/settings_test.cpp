@@ -555,6 +555,33 @@ bool testClosingTemplate(const std::filesystem::path& directory) {
                       "Empty contact left extra whitespace")
             || !check(!render("", "M0ABC") && !error.empty(),
                       "Missing own callsign was accepted")) return false;
+    const auto signoffPath = directory / "qso-signoff.conf";
+    const auto renderSignoff = [&](const std::string& mine, const std::string& other) {
+        return rtty::renderSignoffTemplate(signoffPath, mine, other, text, error);
+    };
+    if (!check(renderSignoff("K1ABC", "M0ABC/P")
+                   && text == "73 M0ABC/P de K1ABC sk",
+               "Default sign-off substitution failed")
+            || !check(renderSignoff("K1ABC", "") && text == "73 de K1ABC sk",
+                      "Empty sign-off contact left extra whitespace")
+            || !check(!renderSignoff("", "M0ABC") && !error.empty(),
+                      "Sign-off accepted missing own callsign")) return false;
+    {
+        std::ofstream output(signoffPath);
+        output << "thanks $otherCallsign\nde $myCallsign 73\n";
+    }
+    if (!check(renderSignoff("K1ABC", "M0ABC")
+                   && text == "thanks M0ABC\nde K1ABC 73",
+               "Custom sign-off substitution failed")
+            || !check(render("K1ABC", "M0ABC") && text == "btu M0ABC de K1ABC k",
+                      "Sign-off customization changed closing template")) return false;
+    {
+        std::ofstream output(signoffPath);
+        output << "$unknown";
+    }
+    if (!check(!renderSignoff("K1ABC", "M0ABC")
+                   && error.find("Unknown sign-off template variable") != std::string::npos,
+               "Unknown sign-off variable was not reported")) return false;
     {
         std::ofstream output(path, std::ios::binary);
         output << "73 $otherCallsign\r\nde $myCallsign kn\r\n";
