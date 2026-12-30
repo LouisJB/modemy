@@ -43,7 +43,8 @@ bool testAdif(const std::filesystem::path& directory) {
         const char* modem;
         const char* fields;
     };
-    constexpr std::array<Mapping, 6> mappings = {{
+    constexpr std::array<Mapping, 7> mappings = {{
+        {"CW", "<MODE:2>CW"},
         {"MFSK32", "<MODE:4>MFSK <SUBMODE:6>MFSK32"},
         {"BPSK31", "<MODE:3>PSK <SUBMODE:5>PSK31"},
         {"BPSK63", "<MODE:3>PSK <SUBMODE:5>PSK63"},

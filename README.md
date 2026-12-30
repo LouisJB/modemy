@@ -8,11 +8,13 @@ to exchange audio with a radio or virtual audio device.
 
 Select a mode with `F12`; RX and TX are configured independently. FT8 Monitor,
 FT4 Monitor, and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
+CW is transmit-only and appears only in the TX mode list.
 
 | Mode | Rate and characteristics |
 | --- | --- |
 | RTTY | `F5` selects 45.45, 50, or 75 baud; default 170 Hz shift; ITA2 |
 | RTTY WX | 50 baud, 450 Hz shift; ITA2 weather preset |
+| CW | TX-only Morse audio, 20 WPM by default |
 | MFSK16 | 16 tones, 15.625 baud; FEC |
 | MFSK32 | 16 tones, 31.25 baud; FEC |
 | BPSK31 | 31.25 baud; PSK31 Varicode |
@@ -337,6 +339,7 @@ squelch if it interferes with reception.
 - `F3`: Clear the composed buffer (while stopped)
 - `F4`: Select an audio output device (while stopped)
 - `F5`: Cycle regular RTTY baud rates (45.45, 50, 75) (while stopped)
+  or CW speeds (10, 15, 20, 25, 30, 40 WPM)
 - `F6`: Toggle RTTY or RTTY WX reverse polarity (while stopped)
 - `F7` / `F8` or Left / Right arrows: Decrease/increase audio center by 10 Hz
   (while stopped)
@@ -451,6 +454,21 @@ startup; check the buffer after stopping an interrupted beacon.
 automatic safety system.** Monitor the frequency, confirm your radio and PTT
 settings, SWR, duty cycle and applicable operating rules before enabling it.
 The SWR display does not automatically stop TX.
+
+### CW transmission
+
+Select `CW` with `F12`. CW sends Morse as a keyed audio tone at the configured
+audio center; it does not key the radio's CW key input. Use an appropriate
+SSB/data setup and verify the actual RF frequency and audio levels. The
+optional RTS PTT stays keyed for the transmission, including gaps.
+
+The default speed is 20 WPM. Set a session's initial speed from 5 to 60 WPM
+with `./run-tx.sh --cw-wpm 20`, or use `F5` while stopped to cycle presets.
+The speed is not saved. Letters, digits and common Morse punctuation are
+supported; unsupported characters produce an error. Spaces and line breaks
+separate words. CW does not transmit RSID, and CW reception is not implemented.
+The QSO and beacon templates work in CW. Audio timing is tested synthetically;
+on-air interoperability has not yet been verified.
 
 ### QSO logging
 

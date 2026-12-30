@@ -124,6 +124,7 @@ struct Options {
     double shift = 170.0;
     double outputLevelPercent = 35.0;
     double totMinutes = 4.0;
+    double cwWordsPerMinute = 20.0;
     int beaconSeconds = 300;
     bool reversePolarity = false;
     bool listDevices = false;
@@ -163,6 +164,7 @@ void printUsage(const char* executable) {
         << "  --shift HZ           Tone separation (default 170)\n"
         << "  --output-level PCT   Output level from 0 to 100 (default 35)\n"
         << "  --tot-minutes MIN    TX time limit (default 4; 0 disables)\n"
+        << "  --cw-wpm WPM         CW speed from 5 to 60 WPM (default 20)\n"
         << "  --beacon-seconds SEC Beacon interval after TX (default 300; 1-86400)\n"
         << "  --play-wav PATH      Load WAV for transmission (F2 starts)\n"
         << "  --send-immediately   Start the loaded WAV immediately\n"
@@ -205,6 +207,14 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
                 options.outputLevelPercent = std::stod(argv[++i]);
             } else if (argument == "--tot-minutes" && i + 1 < argc) {
                 options.totMinutes = std::stod(argv[++i]);
+            } else if (argument == "--cw-wpm" && i + 1 < argc) {
+                const std::string value = argv[++i];
+                std::size_t parsed = 0;
+                options.cwWordsPerMinute = std::stod(value, &parsed);
+                if (parsed != value.size()) {
+                    std::cerr << "Invalid CW speed: " << value << '\n';
+                    return false;
+                }
             } else if (argument == "--beacon-seconds" && i + 1 < argc) {
                 const std::string value = argv[++i];
                 std::size_t parsed = 0;
@@ -236,6 +246,11 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
     }
     if (options.beaconSeconds < 1 || options.beaconSeconds > 86400) {
         std::cerr << "Beacon interval must be between 1 and 86400 seconds.\n";
+        return false;
+    }
+    if (!std::isfinite(options.cwWordsPerMinute)
+            || options.cwWordsPerMinute < 5.0 || options.cwWordsPerMinute > 60.0) {
+        std::cerr << "CW speed must be between 5 and 60 WPM.\n";
         return false;
     }
     if (!std::isfinite(options.baudRate)
@@ -573,7 +588,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     }
     attroff(style(kPairActive, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
-    mvaddstr(3, 11, "Baud");
+    mvaddstr(3, 11, modem.family == rtty::ModemFamily::Cw ? "WPM" : "Baud");
     mvaddstr(3, 23, "Center");
     mvaddnstr(3, 36, modem.rangeLabel.data(), 8);
     mvaddstr(3, 48, "Rev");
@@ -702,7 +717,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     attron(style(kPairControls, A_BOLD));
     const std::string controls = std::string(
         "F1/9 Up/Dn Level Ctrl+G Tune F2 Start/Stop F3 Clear F4 Dev ")
-        + (modem.adjustableBaud ? "F5 Baud " : "")
+        + (modem.family == rtty::ModemFamily::Cw ? "F5 WPM "
+            : modem.adjustableBaud ? "F5 Baud " : "")
         + (modem.adjustablePolarity ? "F6 Rev " : "")
         + "F7/8 Tune F12 Mode";
     mvaddnstr(rows - 3, 2, controls.c_str(),
@@ -892,6 +908,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     double baudRate = options.baudRate;
+    double cwWordsPerMinute = options.cwWordsPerMinute;
     double centerFrequency = options.centerFrequency;
     bool reversePolarity = options.reversePolarity;
     const std::array<double, 3> baudRates = {45.45, 50.0, 75.0};
@@ -1071,8 +1088,8 @@ int main(int argc, char** argv) {
         auto textView = textBuffer.view(playback.writtenCharacters());
         if (flrig) flrig->setTransmitting(playback.active());
         const auto& modem = modems[static_cast<std::size_t>(selectedModem)];
-        const double activeBaudRate = modem.adjustableBaud
-            ? baudRate : modem.fixedBaudRate;
+        const double activeBaudRate = modem.family == rtty::ModemFamily::Cw
+            ? cwWordsPerMinute : modem.adjustableBaud ? baudRate : modem.fixedBaudRate;
         const double activeRangeValue =
             rtty::modemRangeValue(modem, options.shift);
         drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
@@ -1124,7 +1141,7 @@ int main(int argc, char** argv) {
                 const auto& selected = modems[static_cast<std::size_t>(selectedModem)];
                 auto nextEncoder = rtty::createTransmitModem(
                     selected, {kSampleRate, baudRate, centerFrequency, options.shift,
-                               reversePolarity, settings.txRsidEnabled});
+                               reversePolarity, settings.txRsidEnabled, cwWordsPerMinute});
                 rtty::TransmitBuffer nextBuffer;
                 if (!appendTemplate(nextBuffer, nullptr, text, detail)
                         || !nextBuffer.queuePending(*nextEncoder, detail)) {
@@ -1270,7 +1287,7 @@ int main(int argc, char** argv) {
                 } else {
                     auto validator = rtty::createTransmitModem(
                         modem, {kSampleRate, baudRate, centerFrequency,
-                                options.shift, reversePolarity});
+                                options.shift, reversePolarity, false, cwWordsPerMinute});
                     rtty::TransmitBuffer scratch;
                     if (!appendTemplate(scratch, validator.get(), text, detail)) {
                         templateError = label + " template is not valid for this mode: " + detail;
@@ -1348,7 +1365,8 @@ int main(int argc, char** argv) {
                                 >= kSampleRate / 2.0) {
                         message = "Selected modem tone range is outside audio limits";
                     } else {
-                        selectedModem = selection;
+                        selectedModem = static_cast<int>(
+                            transmitModemIndexes[static_cast<std::size_t>(selection)]);
                         message = std::string(selected.name) + " selected";
                     }
                 }
@@ -1424,7 +1442,7 @@ int main(int argc, char** argv) {
                 auto nextEncoder = rtty::createTransmitModem(
                     selected, {kSampleRate, baudRate, centerFrequency,
                                options.shift, reversePolarity,
-                               settings.txRsidEnabled});
+                               settings.txRsidEnabled, cwWordsPerMinute});
                 std::string encodeError;
                 if (!textBuffer.queuePending(*nextEncoder, encodeError)) {
                     message = "Cannot transmit buffer: " + encodeError;
@@ -1470,7 +1488,16 @@ int main(int argc, char** argv) {
                 }
             }
         } else if (key == KEY_F(5)) {
-            if (!modem.adjustableBaud) {
+            if (modem.family == rtty::ModemFamily::Cw) {
+                if (playback.requested() || playback.active()) {
+                    message = "Stop transmission before changing CW speed";
+                } else {
+                    constexpr std::array<double, 6> speeds = {10, 15, 20, 25, 30, 40};
+                    const auto next = std::upper_bound(speeds.begin(), speeds.end(), cwWordsPerMinute);
+                    cwWordsPerMinute = next == speeds.end() ? speeds.front() : *next;
+                    message = "CW speed set to " + std::to_string(static_cast<int>(cwWordsPerMinute)) + " WPM";
+                }
+            } else if (!modem.adjustableBaud) {
                 message = std::string(modem.name) + " uses its fixed "
                     + std::to_string(modem.fixedBaudRate) + " baud rate";
             } else if ((playback.requested() || playback.active()) && !tuneMode) {
@@ -1544,6 +1571,7 @@ int main(int argc, char** argv) {
                     if (textView.text.back() == '\n' || textView.text.back() == '\r') {
                         message = "Backspace cannot cross a transmitted line break";
                     } else if (modem.family == rtty::ModemFamily::Rtty
+                            || modem.family == rtty::ModemFamily::Cw
                             || modem.family == rtty::ModemFamily::Olivia
                             || modem.family == rtty::ModemFamily::Contestia
                             || modem.family == rtty::ModemFamily::Mt63) {

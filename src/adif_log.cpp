@@ -21,7 +21,7 @@ struct Mode {
     std::string_view submode;
 };
 
-constexpr std::array<Mode, 16> kModes = {{
+constexpr std::array<Mode, 17> kModes = {{
     {"RTTY", "RTTY", ""}, {"RTTY WX", "RTTY", ""},
     {"MFSK16", "MFSK", "MFSK16"}, {"MFSK32", "MFSK", "MFSK32"},
     {"BPSK31", "PSK", "PSK31"}, {"BPSK63", "PSK", "PSK63"},
@@ -30,7 +30,7 @@ constexpr std::array<Mode, 16> kModes = {{
     {"Olivia 8/250", "OLIVIA", ""}, {"Olivia 8/500", "OLIVIA", ""},
     {"Contestia 8/250", "CONTESTI", ""}, {"Contestia 8/500", "CONTESTI", ""},
     {"THOR16", "THOR", "THOR16"}, {"THOR22", "THOR", "THOR22"},
-    {"MT63-1000L", "MT63", ""}
+    {"MT63-1000L", "MT63", ""}, {"CW", "CW", ""}
 }};
 
 void field(std::string& record, std::string_view name, std::string_view value) {

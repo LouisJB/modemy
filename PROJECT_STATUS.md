@@ -33,6 +33,8 @@ controls, configuration, mode details, and interoperability limitations.
   [README](README.md#qso-templates).
 - Session-enabled periodic TX beacon (`Ctrl+X`) with an editable template and
   configurable interval; see the [README](README.md#beacon-transmission).
+- TX-only CW keyed audio with adjustable WPM and beacon support; on-air CW
+  interoperability remains unverified.
 - Manual ADIF contact logging in TX (`Ctrl+D`), with a review screen and
   USB-assumed frequency calculated from the manual or flrig dial and TX audio center.
 - Optional TX RSID for supported modes, plus tuned-center RX detection and

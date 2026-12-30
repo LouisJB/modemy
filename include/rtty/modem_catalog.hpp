@@ -21,7 +21,8 @@ enum class ModemFamily {
     Scamp,
     Ft8,
     Ft4,
-    Wspr
+    Wspr,
+    Cw
 };
 
 struct ModemDescriptor {
@@ -38,6 +39,7 @@ struct ModemDescriptor {
     double fixedRangeValue;
     double fixedHalfSpan;
     bool transmitSupported = true;
+    bool receiveSupported = true;
 };
 
 struct ModemSettings {
@@ -47,9 +49,10 @@ struct ModemSettings {
     double shift;
     bool reversePolarity;
     bool transmitRsidEnabled = false;
+    double cwWordsPerMinute = 20.0;
 };
 
-const std::array<ModemDescriptor, 19>& modemCatalog();
+const std::array<ModemDescriptor, 20>& modemCatalog();
 double modemRangeValue(const ModemDescriptor& modem, double rttyShift);
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
 std::unique_ptr<ReceiveModem> createReceiveModem(

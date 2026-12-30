@@ -84,7 +84,8 @@ bool testAssignments() {
         return false;
     }
     for (const auto& modem : modems) {
-        if (!modem.transmitSupported || modem.family == rtty::ModemFamily::Scamp) continue;
+        if (!modem.transmitSupported || modem.family == rtty::ModemFamily::Scamp
+                || modem.family == rtty::ModemFamily::Cw) continue;
         const auto code = rtty::rsid::codeForMode(
             modem.name, modem.adjustableBaud ? 45.45 : modem.fixedBaudRate);
         if (!code || !rtty::rsid::modeForCode(*code)) {

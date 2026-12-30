@@ -235,6 +235,8 @@ bool testCharacterCompletionBoundary(const rtty::ModemDescriptor& modem) {
             + rtty::modems::psk::kPsk125rInterleaverDepth + 6;
         sampleCount = static_cast<std::size_t>(
             std::llround(2.0 * inputBits * kSampleRate / modem.fixedBaudRate));
+    } else if (modem.family == rtty::ModemFamily::Cw) {
+        sampleCount = static_cast<std::size_t>(std::llround(4.0 * kSampleRate * 1.2 / 20.0));
     } else if (modem.family == rtty::ModemFamily::Scamp) {
         sampleCount = static_cast<std::size_t>(
             std::llround(120.0 * kSampleRate / modem.fixedBaudRate));
@@ -499,7 +501,7 @@ int main() {
         if (!modem.transmitSupported) continue;
         if (!testTransmitProgress(modem)
                 || !testCharacterCompletionBoundary(modem)
-                || !testResumeTransmission(modem)) {
+                || (modem.receiveSupported && !testResumeTransmission(modem))) {
             return 1;
         }
     }

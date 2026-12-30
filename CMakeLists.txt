@@ -62,6 +62,10 @@ add_library(modem_rtty
 target_include_directories(modem_rtty PUBLIC include)
 target_compile_options(modem_rtty PRIVATE -Wall -Wextra -Wpedantic)
 
+add_library(modem_cw src/modems/cw/transmit.cpp)
+target_include_directories(modem_cw PUBLIC include)
+target_compile_options(modem_cw PRIVATE -Wall -Wextra -Wpedantic)
+
 add_library(modem_mfsk
     src/modems/mfsk/receive.cpp
     src/modems/mfsk/transmit.cpp
@@ -125,7 +129,7 @@ add_library(modem_catalog src/modem_catalog.cpp)
 target_include_directories(modem_catalog PUBLIC include)
 target_compile_options(modem_catalog PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(modem_catalog PUBLIC
-    modem_rtty modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia modem_mt63 modem_scamp
+    modem_rtty modem_cw modem_mfsk modem_psk modem_dominoex modem_thor modem_olivia modem_mt63 modem_scamp
     modem_ft8 modem_wspr
 )
 
@@ -211,6 +215,11 @@ add_executable(rx_tuning_test tests/rx_tuning_test.cpp)
 target_include_directories(rx_tuning_test PRIVATE include ${CURSES_INCLUDE_DIRS})
 target_compile_options(rx_tuning_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME rx_tuning_test COMMAND rx_tuning_test)
+
+add_executable(cw_modem_test tests/cw_modem_test.cpp)
+target_link_libraries(cw_modem_test PRIVATE modem_catalog)
+target_compile_options(cw_modem_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME cw_modem_test COMMAND cw_modem_test)
 
 add_executable(audio_spectrum_test
     src/audio_spectrum.cpp
@@ -392,6 +401,10 @@ set_tests_properties(tx_closing_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_beacon_ui_test
     COMMAND rx_startup_test --tx-beacon $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_beacon_ui_test PROPERTIES TIMEOUT 30)
+add_test(NAME cw_ui_test
+    COMMAND rx_startup_test --cw-ui
+        $<TARGET_FILE:rx_startup_fixture> $<TARGET_FILE:tx_tuning_fixture>)
+set_tests_properties(cw_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_adif_ui_test
     COMMAND rx_startup_test --tx-log $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_adif_ui_test PROPERTIES TIMEOUT 30)

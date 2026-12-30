@@ -1303,6 +1303,10 @@ int main(int argc, char** argv) {
             return 1;
         }
         selectedModem = static_cast<int>(found - modems.begin());
+        if (!found->receiveSupported) {
+            selectedModem = 0;
+            shared.message = std::string(found->name) + " is TX-only; RX uses RTTY";
+        }
     }
     const auto& initialModem = modems[static_cast<std::size_t>(selectedModem)];
     if (!options.wavPath.empty() && isSlotMonitor(initialModem.family)) {
@@ -1792,11 +1796,18 @@ int main(int argc, char** argv) {
         case KEY_F(12):
             {
                 std::vector<std::string> modemNames;
-                for (const auto& entry : modems) {
-                    modemNames.emplace_back(entry.name);
+                std::vector<std::size_t> receiveModemIndexes;
+                int selectedPosition = 0;
+                for (std::size_t index = 0; index < modems.size(); ++index) {
+                    if (!modems[index].receiveSupported) continue;
+                    if (index == static_cast<std::size_t>(selectedModem))
+                        selectedPosition = static_cast<int>(receiveModemIndexes.size());
+                    modemNames.emplace_back(modems[index].name);
+                    receiveModemIndexes.push_back(index);
                 }
-                const int selection =
-                    rtty::tui::chooseModem(modemNames, selectedModem);
+                const int position = rtty::tui::chooseModem(modemNames, selectedPosition);
+                const int selection = position < 0 ? -1
+                    : static_cast<int>(receiveModemIndexes[static_cast<std::size_t>(position)]);
                 if (selection >= 0 && selection != selectedModem) {
                     if (capture->requested() && !capture->wavPath().empty()) {
                         std::lock_guard<std::mutex> lock(shared.mutex);

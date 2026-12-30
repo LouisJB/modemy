@@ -827,6 +827,43 @@ bool testTxBeacon(const char* executable, const std::filesystem::path& home) {
     return invalid.waitFor("Invalid beacon interval") && invalid.exitsWith(2);
 }
 
+bool testCwUi(const char* rxExecutable, const char* txExecutable,
+              const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"K1ABC\"\n";
+        std::ofstream beacon(home / ".modemy" / "qso-beacon.conf");
+        beacon << "E $myCallsign\n";
+    }
+    {
+        Receiver tx(txExecutable, home, true, false, true, false, "xterm", nullptr,
+                    "--cw-wpm", "30");
+        if (!tx.waitFor("Type a message") || !tx.send("\033[24~")
+                || !tx.waitFor("Select modem") || !tx.send("\033OA\n")
+                || !tx.waitFor("CW selected") || !tx.waitFor("CW TX")
+                || !tx.send("\033[15~") || !tx.waitFor("40 WPM")
+                || !tx.send("SOS\033OQ") || !tx.waitFor("transmitting; typed text")
+                || !tx.send("\022") || !tx.waitFor("Transmission finished; audio output closed")
+                || !tx.send("\030") || !tx.waitFor("E K1ABC")
+                || !tx.waitFor("Beacon sent; waiting 300 seconds")
+                || !tx.send("\030") || !tx.waitFor("disabled")
+                || !tx.send("\033[21~") || !tx.exitsWith(0)) return false;
+    }
+    {
+        Receiver restored(txExecutable, home, true);
+        if (!restored.waitFor("CW TX") || !restored.send("\033[21~")
+                || !restored.exitsWith(0)) return false;
+    }
+    {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"K1ABC\"\nmodem=\"CW\"\n";
+    }
+    Receiver rx(rxExecutable, home, true);
+    return rx.waitFor("RTTY RX") && rx.waitFor("CW is TX-only; RX uses RTTY")
+        && rx.send("\033[21~") && rx.exitsWith(0);
+}
+
 bool testTxContact(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home);
     {
@@ -1339,6 +1376,7 @@ bool testWavUi(const char* executable, const std::filesystem::path& directory, b
 
 int main(int argc, char** argv) {
     const bool testCommon = argc == 4 && std::string(argv[1]) == "--common-config";
+    const bool testCw = argc == 4 && std::string(argv[1]) == "--cw-ui";
     const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
     const bool testContact = argc == 3 && std::string(argv[1]) == "--tx-contact";
     const bool testClosing = argc == 3 && std::string(argv[1]) == "--tx-closing";
@@ -1351,7 +1389,7 @@ int main(int argc, char** argv) {
     const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
     if (argc != 2 && !testTx && !testContact && !testClosing && !testBeacon && !testLogging
             && !testDisplay && !testTxWav && !testRxWav
-            && !testRxReporting && !testCommon && !testWaterfall) {
+            && !testRxReporting && !testCommon && !testCw && !testWaterfall) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
         return 1;
     }
@@ -1363,6 +1401,7 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path directory(pattern);
     const bool success = testCommon ? testCommonConfig(argv[2], argv[3], directory / "common")
+        : testCw ? testCwUi(argv[2], argv[3], directory / "cw")
         : testWaterfall ? testWaterfallStyles(argv[2], directory / "waterfall-styles")
         : testTx ? testTxTuning(argv[2], directory / "tx")
         : testContact ? testTxContact(argv[2], directory / "tx-contact")
