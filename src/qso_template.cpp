@@ -11,6 +11,7 @@ constexpr std::string_view kDefaultSignoff =
     "73 $otherCallsign de $myCallsign sk";
 constexpr std::string_view kDefaultCq =
     "cq cq cq\ncq cq cq\n\nde $myCallsign $myCallsign pse k";
+constexpr std::string_view kDefaultBeacon = "beacon de $myCallsign $myCallsign";
 constexpr std::size_t kMaximumTemplateSize = 8192;
 
 struct TemplateKind {
@@ -22,6 +23,7 @@ struct TemplateKind {
 constexpr TemplateKind kClosing{kDefaultTemplate, "closing", "Closing"};
 constexpr TemplateKind kSignoff{kDefaultSignoff, "sign-off", "Sign-off"};
 constexpr TemplateKind kCq{kDefaultCq, "CQ", "CQ"};
+constexpr TemplateKind kBeacon{kDefaultBeacon, "beacon", "Beacon"};
 
 bool variableCharacter(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -148,6 +150,13 @@ bool renderCqTemplate(const std::filesystem::path& path,
                       const std::string& otherCallsign,
                       std::string& text, std::string& error) {
     return renderTemplate(path, myCallsign, otherCallsign, text, error, kCq);
+}
+
+bool renderBeaconTemplate(const std::filesystem::path& path,
+                          const std::string& myCallsign,
+                          const std::string& otherCallsign,
+                          std::string& text, std::string& error) {
+    return renderTemplate(path, myCallsign, otherCallsign, text, error, kBeacon);
 }
 
 }  // namespace rtty

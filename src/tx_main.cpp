@@ -59,6 +59,7 @@ constexpr int kCtrlP = 16;
 constexpr int kCtrlB = 2;
 constexpr int kCtrlA = 1;
 constexpr int kCtrlD = 4;
+constexpr int kCtrlX = 24;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
 constexpr short kPairActive = 3;
@@ -123,6 +124,7 @@ struct Options {
     double shift = 170.0;
     double outputLevelPercent = 35.0;
     double totMinutes = 4.0;
+    int beaconSeconds = 300;
     bool reversePolarity = false;
     bool listDevices = false;
     bool help = false;
@@ -161,6 +163,7 @@ void printUsage(const char* executable) {
         << "  --shift HZ           Tone separation (default 170)\n"
         << "  --output-level PCT   Output level from 0 to 100 (default 35)\n"
         << "  --tot-minutes MIN    TX time limit (default 4; 0 disables)\n"
+        << "  --beacon-seconds SEC Beacon interval after TX (default 300; 1-86400)\n"
         << "  --play-wav PATH      Load WAV for transmission (F2 starts)\n"
         << "  --send-immediately   Start the loaded WAV immediately\n"
         << "  --record-wav PATH    Record TX audio to a new WAV file\n"
@@ -202,6 +205,14 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
                 options.outputLevelPercent = std::stod(argv[++i]);
             } else if (argument == "--tot-minutes" && i + 1 < argc) {
                 options.totMinutes = std::stod(argv[++i]);
+            } else if (argument == "--beacon-seconds" && i + 1 < argc) {
+                const std::string value = argv[++i];
+                std::size_t parsed = 0;
+                options.beaconSeconds = std::stoi(value, &parsed);
+                if (parsed != value.size()) {
+                    std::cerr << "Invalid beacon interval: " << value << '\n';
+                    return false;
+                }
             } else if (argument == "--play-wav" && i + 1 < argc) {
                 options.wavPath = argv[++i];
             } else if (argument == "--record-wav" && i + 1 < argc) {
@@ -221,6 +232,10 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
 
     if (options.sendImmediately && options.wavPath.empty()) {
         std::cerr << "--send-immediately requires --play-wav.\n";
+        return false;
+    }
+    if (options.beaconSeconds < 1 || options.beaconSeconds > 86400) {
+        std::cerr << "Beacon interval must be between 1 and 86400 seconds.\n";
         return false;
     }
     if (!std::isfinite(options.baudRate)
@@ -452,7 +467,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             bool txRsidEnabled, bool rsidSkipped,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
-            const std::string& message, bool tuneMode, double totMinutes,
+            const std::string& message, bool tuneMode, double totMinutes, bool beaconEnabled,
             const std::string& callSign, bool wavLoaded, bool wavActive,
             bool recording, const std::string& contactCallsign,
             bool editingContact, const std::string& contactDraft,
@@ -504,7 +519,9 @@ void drawUi(const rtty::TransmitBuffer::View& view,
 
     const bool active = playback.active();
     const bool opening = playback.requested() && !active;
-    const char* state = tuneMode ? (active ? "TUNING" : "OPENING TUNE")
+    const char* state = beaconEnabled
+        ? (active ? "BEACON TX" : opening ? "BEACON OPENING" : "BEACON WAIT")
+        : tuneMode ? (active ? "TUNING" : "OPENING TUNE")
         : active ? "TRANSMITTING"
         : (opening ? "OPENING" : "STOPPED");
     const short statePair = active ? kPairActive
@@ -691,8 +708,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              recording ? "Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit"
-                        : "Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
+              recording ? "Ctrl+X Beacon Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+E Stop recording F10 Quit"
+                        : "Ctrl+X Beacon Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
@@ -710,7 +727,10 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             : (playback.finishing()
                 ? "Finishing queued text; TX audio will close"
                 : (active
-                    ? (wavActive ? "Audio output open - transmitting WAV"
+                    ? (beaconEnabled
+                            ? (rsidSkipped ? "Beacon transmitting; RSID unavailable"
+                                           : "Beacon transmitting; Ctrl+X or F2 stops")
+                        : wavActive ? "Audio output open - transmitting WAV"
                         : (rsidSkipped && !tuneMode)
                             ? "Audio output open - transmitting; RSID unavailable"
                         : "Audio output open - transmitting; typed text is sent live")
@@ -909,6 +929,9 @@ int main(int argc, char** argv) {
     bool returnAfterQueue = false;
     bool tuneMode = false;
     bool wavActive = false;
+    bool beaconEnabled = false;
+    bool beaconSending = false;
+    std::optional<rtty::TransmitTimer::Clock::time_point> beaconNext;
     bool rsidSkipped = false;
     std::string contactCallsign;
     std::string contactDraft;
@@ -961,7 +984,20 @@ int main(int argc, char** argv) {
             const std::string wavError = wav != nullptr ? wav->error() : std::string{};
             encoder.reset();
             serialPtt.reset();
-            if (!wavError.empty()) {
+            if (beaconSending) {
+                beaconSending = false;
+                if (!playback.error().empty() || playback.underflowed()) {
+                    beaconEnabled = false;
+                    beaconNext.reset();
+                    message = playback.error().empty()
+                        ? "Beacon disabled: audio underrun" : "Beacon disabled: " + playback.error();
+                } else {
+                    textBuffer.clear();
+                    beaconNext = rtty::TransmitTimer::Clock::now()
+                        + std::chrono::seconds(options.beaconSeconds);
+                    message = "Beacon sent; waiting " + std::to_string(options.beaconSeconds) + " seconds";
+                }
+            } else if (!wavError.empty()) {
                 message = "WAV input failed: " + wavError;
             } else if (wavActive && playback.error().empty()) {
                 message = "WAV transmission finished";
@@ -987,6 +1023,18 @@ int main(int argc, char** argv) {
     if (options.sendImmediately) startWav();
     while (!quit) {
         settleFinishedPlayback();
+        if (beaconSending && (!playback.error().empty() || playback.underflowed())) {
+            playback.stop();
+            textBuffer.endTransmission(playback.writtenCharacters());
+            encoder.reset();
+            serialPtt.reset();
+            beaconEnabled = false;
+            beaconSending = false;
+            beaconNext.reset();
+            returnAfterQueue = false;
+            message = playback.error().empty()
+                ? "Beacon disabled: audio underrun" : "Beacon disabled: " + playback.error();
+        }
         const auto timerNow = rtty::TransmitTimer::Clock::now();
         if (playback.active() || playback.pttKeyed()) {
             if (!totStarted) {
@@ -1009,6 +1057,9 @@ int main(int argc, char** argv) {
                 }
                 returnAfterQueue = false;
                 totStarted.reset();
+                beaconEnabled = false;
+                beaconSending = false;
+                beaconNext.reset();
                 message = "Time-on-transmit limit reached; TX stopped";
             }
         } else if (!playback.requested()) {
@@ -1030,7 +1081,7 @@ int main(int argc, char** argv) {
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
-               message, tuneMode, options.totMinutes, settings.callSign,
+               message, tuneMode, options.totMinutes, beaconEnabled, settings.callSign,
                loadedWav != nullptr, wavActive, recorder.active(), contactCallsign,
                editingContact, contactDraft, contactError, templateError,
                logPreview, logError, flrig.get(), settings.reporterDialHz);
@@ -1040,6 +1091,62 @@ int main(int argc, char** argv) {
         if (key != ERR) {
             templateError.clear();
             if (!logPreview) logError.clear();
+        }
+        if (beaconEnabled) {
+            if (key == kCtrlX || key == KEY_F(2)) {
+                beaconEnabled = false;
+                beaconNext.reset();
+                if (beaconSending) {
+                    playback.stop();
+                    textBuffer.endTransmission(playback.writtenCharacters());
+                    encoder.reset();
+                    serialPtt.reset();
+                    beaconSending = false;
+                    returnAfterQueue = false;
+                }
+                message = playback.error().empty() ? "Beacon disabled" : playback.error();
+                continue;
+            }
+            if (key != ERR && key != KEY_F(10)) {
+                templateError = "Disable beacon with Ctrl+X or F2 before other actions";
+                continue;
+            }
+            if (key == ERR && beaconNext && rtty::TransmitTimer::Clock::now() >= *beaconNext) {
+                std::string text;
+                std::string detail;
+                if (!rtty::renderBeaconTemplate(directory / "qso-beacon.conf",
+                        settings.callSign, contactCallsign, text, detail)) {
+                    beaconEnabled = false;
+                    beaconNext.reset();
+                    message = "Beacon disabled: " + detail;
+                    continue;
+                }
+                const auto& selected = modems[static_cast<std::size_t>(selectedModem)];
+                auto nextEncoder = rtty::createTransmitModem(
+                    selected, {kSampleRate, baudRate, centerFrequency, options.shift,
+                               reversePolarity, settings.txRsidEnabled});
+                rtty::TransmitBuffer nextBuffer;
+                if (!appendTemplate(nextBuffer, nullptr, text, detail)
+                        || !nextBuffer.queuePending(*nextEncoder, detail)) {
+                    beaconEnabled = false;
+                    beaconNext.reset();
+                    message = "Beacon disabled: invalid message for this mode: " + detail;
+                    continue;
+                }
+                nextEncoder->finishAfterQueue();
+                textBuffer = std::move(nextBuffer);
+                encoder = std::move(nextEncoder);
+                if (!pttPort.empty()) serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+                rsidSkipped = settings.txRsidEnabled
+                    && !rtty::rsid::codeForMode(selected.name,
+                        selected.adjustableBaud ? baudRate : selected.fixedBaudRate);
+                beaconNext.reset();
+                beaconSending = true;
+                returnAfterQueue = true;
+                playback.start(selectedDevice, *encoder, serialPtt.get());
+                message = "Opening audio output for beacon";
+                continue;
+            }
         }
         const int tuningStep = rtty::tui::tuningStep(key);
         const bool stopKey = (playback.requested() || playback.active())
@@ -1104,6 +1211,18 @@ int main(int argc, char** argv) {
         }
         if (key == KEY_F(10)) {
             quit = true;
+        } else if (key == kCtrlX) {
+            if (playback.requested() || playback.active() || encoder || tuneMode || loadedWav) {
+                message = "Stop TX and unload WAV before enabling beacon";
+            } else if (!textView.text.empty()) {
+                message = "Clear the TX buffer before enabling beacon";
+            } else if (playback.pttFault()) {
+                message = "Cannot enable beacon: " + playback.error();
+            } else {
+                beaconEnabled = true;
+                beaconNext = rtty::TransmitTimer::Clock::now();
+                message = "Beacon enabled; starting TX";
+            }
         } else if (key == kCtrlK) {
             contactDraft = contactCallsign;
             contactError.clear();

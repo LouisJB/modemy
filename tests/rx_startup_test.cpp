@@ -748,6 +748,85 @@ bool testTxClosingTemplate(const char* executable, const std::filesystem::path& 
         && missing.send("\033[21~") && missing.exitsWith(0);
 }
 
+bool testTxBeacon(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"K1ABC\"\n";
+    }
+    Receiver tx(executable, home, true, false, true, false, "xterm", nullptr,
+                "--beacon-seconds", "1", "--baud", "75");
+    if (!tx.waitFor("Type a message") || !tx.send("HELLO\030")
+            || !tx.waitFor("Clear the TX buffer before enabling beacon")
+            || !tx.send("\033OR") || !tx.waitFor("TX buffer cleared")
+            || !tx.send("\030") || !tx.waitFor("beacon de K1ABC K1ABC")
+            || !tx.waitFor("Beacon sent; waiting 1 seconds")) return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-beacon.conf");
+        output << "cq de $myCallsign k\n";
+    }
+    tx.clearOutput();
+    if (!tx.noTextFor("BEACON TX", std::chrono::milliseconds(750))
+            || !tx.waitFor("BEACON TX")
+            || !tx.waitFor("cq de K1ABC k")) return false;
+    tx.clearOutput();
+    if (!tx.send("\033OQ") || !tx.waitFor("disabled")
+            || !tx.noTextFor("BEACON TX", std::chrono::milliseconds(1300)))
+        return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-beacon.conf");
+        output << "$unknown";
+    }
+    tx.clearOutput();
+    if (!tx.send("\033OR") || !tx.waitFor("TX buffer cleared")
+            || !tx.send("\030") || !tx.waitFor("Unknown beacon template variable")
+            || !tx.noTextFor("BEACON TX", std::chrono::milliseconds(1300))
+            || !tx.send("\033[21~") || !tx.exitsWith(0)) return false;
+    Receiver restart(executable, home, true, false, true, false, "xterm", nullptr,
+                     "--beacon-seconds", "1");
+    if (!restart.waitFor("Type a message")
+            || !restart.noTextFor("BEACON TX", std::chrono::milliseconds(1300))
+            || !restart.send("\033[21~") || !restart.exitsWith(0)) return false;
+
+    const auto limitHome = home / "limit";
+    std::filesystem::create_directories(limitHome / ".modemy");
+    {
+        std::ofstream common(limitHome / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"K1ABC\"\n";
+    }
+    Receiver limited(executable, limitHome, true, false, true, false, "xterm", nullptr,
+                     "--beacon-seconds", "1", "--tot-minutes", "0.0001");
+    if (!limited.waitFor("Type a message") || !limited.send("\030")
+            || !limited.waitFor("Time-on-transmit limit reached")) return false;
+    limited.clearOutput();
+    if (!limited.noTextFor("BEACON TX", std::chrono::milliseconds(1300))
+            || !limited.send("\033[21~") || !limited.exitsWith(0)) return false;
+
+    const auto pttHome = home / "ptt-error";
+    std::filesystem::create_directories(pttHome / ".modemy");
+    {
+        std::ofstream common(pttHome / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"K1ABC\"\n";
+        std::ofstream config(pttHome / ".modemy" / "tx.conf");
+        config << "modemy 6\ndevice_index=0\ndevice_label=\"Output only (Fake Audio)\"\n"
+                  "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                  "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                  "afc_enabled=0\nptt_port=\"/dev/modemy-nonexistent-ptt\"\n"
+                  "squelch_enabled=0\nsquelch_threshold_dbfs=-40\n";
+    }
+    Receiver pttFailure(executable, pttHome, true, false, true, false, "xterm", nullptr,
+                        "--beacon-seconds", "1");
+    if (!pttFailure.waitFor("Type a message") || !pttFailure.send("\030")
+            || !pttFailure.waitFor("Cannot open PTT port")) return false;
+    pttFailure.clearOutput();
+    if (!pttFailure.noTextFor("BEACON TX", std::chrono::milliseconds(1300))
+            || !pttFailure.send("\033[21~") || !pttFailure.exitsWith(0)) return false;
+
+    Receiver invalid(executable, home, true, false, false, false, "xterm", nullptr,
+                     "--beacon-seconds", "1x");
+    return invalid.waitFor("Invalid beacon interval") && invalid.exitsWith(2);
+}
+
 bool testTxContact(const char* executable, const std::filesystem::path& home) {
     std::filesystem::create_directories(home);
     {
@@ -1263,13 +1342,14 @@ int main(int argc, char** argv) {
     const bool testTx = argc == 3 && std::string(argv[1]) == "--tx-tuning";
     const bool testContact = argc == 3 && std::string(argv[1]) == "--tx-contact";
     const bool testClosing = argc == 3 && std::string(argv[1]) == "--tx-closing";
+    const bool testBeacon = argc == 3 && std::string(argv[1]) == "--tx-beacon";
     const bool testLogging = argc == 3 && std::string(argv[1]) == "--tx-log";
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
     const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
     const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
-    if (argc != 2 && !testTx && !testContact && !testClosing && !testLogging
+    if (argc != 2 && !testTx && !testContact && !testClosing && !testBeacon && !testLogging
             && !testDisplay && !testTxWav && !testRxWav
             && !testRxReporting && !testCommon && !testWaterfall) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
@@ -1287,6 +1367,7 @@ int main(int argc, char** argv) {
         : testTx ? testTxTuning(argv[2], directory / "tx")
         : testContact ? testTxContact(argv[2], directory / "tx-contact")
         : testClosing ? testTxClosingTemplate(argv[2], directory / "tx-closing")
+        : testBeacon ? testTxBeacon(argv[2], directory / "tx-beacon")
         : testLogging ? testTxAdifLog(argv[2], directory / "tx-log")
         : testRxReporting ? testReporting(argv[2], directory / "reporting")
         : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)

@@ -31,6 +31,8 @@ controls, configuration, mode details, and interoperability limitations.
 - Editable back-to-you (`Ctrl+P`), sign-off (`Ctrl+B`) and CQ (`Ctrl+A`) QSO
   templates in TX, with callsign substitution and queued transmission finish; see the
   [README](README.md#qso-templates).
+- Session-enabled periodic TX beacon (`Ctrl+X`) with an editable template and
+  configurable interval; see the [README](README.md#beacon-transmission).
 - Manual ADIF contact logging in TX (`Ctrl+D`), with a review screen and
   USB-assumed frequency calculated from the manual or flrig dial and TX audio center.
 - Optional TX RSID for supported modes, plus tuned-center RX detection and

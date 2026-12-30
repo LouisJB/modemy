@@ -389,6 +389,9 @@ set_tests_properties(tx_contact_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_closing_ui_test
     COMMAND rx_startup_test --tx-closing $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_closing_ui_test PROPERTIES TIMEOUT 30)
+add_test(NAME tx_beacon_ui_test
+    COMMAND rx_startup_test --tx-beacon $<TARGET_FILE:tx_tuning_fixture>)
+set_tests_properties(tx_beacon_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_adif_ui_test
     COMMAND rx_startup_test --tx-log $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_adif_ui_test PROPERTIES TIMEOUT 30)

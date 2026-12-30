@@ -606,6 +606,19 @@ bool testClosingTemplate(const std::filesystem::path& directory) {
     if (!check(!renderCq("K1ABC", "")
                    && error.find("Unknown CQ template variable") != std::string::npos,
                "Unknown CQ variable was not reported")) return false;
+    const auto beaconPath = directory / "qso-beacon.conf";
+    if (!check(rtty::renderBeaconTemplate(beaconPath, "K1ABC", "", text, error)
+                   && text == "beacon de K1ABC K1ABC",
+               "Default beacon substitution failed")
+            || !check(!rtty::renderBeaconTemplate(beaconPath, "", "", text, error),
+                      "Beacon accepted missing callsign")) return false;
+    {
+        std::ofstream output(beaconPath);
+        output << "test $myCallsign\n";
+    }
+    if (!check(rtty::renderBeaconTemplate(beaconPath, "N1ABC", "", text, error)
+                   && text == "test N1ABC",
+               "Custom beacon substitution failed")) return false;
     {
         std::ofstream output(path, std::ios::binary);
         output << "73 $otherCallsign\r\nde $myCallsign kn\r\n";

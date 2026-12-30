@@ -330,6 +330,7 @@ squelch if it interferes with reception.
 - `Ctrl+P`: Add the closing QSO template; finish TX after sending if active
 - `Ctrl+B`: Add the QSO sign-off template; finish TX after sending if active
 - `Ctrl+A`: Add the CQ template; finish TX after sending if active
+- `Ctrl+X`: Enable or disable periodic beacon transmission
 - `Ctrl+D`: Review and append a QSO to the ADIF log
 - `Ctrl+L`: Load a WAV file for transmission (while stopped)
 - `Ctrl+E`: Start or stop WAV recording (while stopped)
@@ -418,6 +419,38 @@ de $myCallsign $myCallsign pse k
 To customize it, create `~/.modemy/qso-cq.conf` with the message. It is read
 each time `Ctrl+A` is pressed, using the same variables, validation and
 multiline rules as the other templates. The three files are independent.
+
+### Beacon transmission
+
+TX can periodically transmit a beacon using the selected modem, audio settings,
+RSID and optional PTT. Configure the interval in seconds when starting TX,
+for example:
+
+```sh
+./run-tx.sh --beacon-seconds 300
+```
+
+The default is 300 seconds; values from 1 to 86400 are accepted. This option
+sets the interval for that run only; it does not enable the beacon. With TX
+stopped, no WAV loaded and an empty TX buffer, press `Ctrl+X` to enable it.
+The first beacon is sent immediately; subsequent beacons wait the configured
+interval **after** the previous transmission and PTT release finish.
+
+The default message is `beacon de $myCallsign $myCallsign`. To customize it,
+create `~/.modemy/qso-beacon.conf` containing the message. It is read before
+each transmission, with the same variables and validation as the QSO templates.
+Your callsign must be configured.
+
+`BEACON` appears in the TX state while enabled. Press `Ctrl+X` or `F2` to
+disable it and stop any current beacon. Other controls are blocked until the
+beacon is disabled. A TX, PTT, template or audio error, audio underrun, or
+time-on-transmit limit disables it rather than retrying. It is always off on
+startup; check the buffer after stopping an interrupted beacon.
+
+**The beacon does not check whether the frequency is occupied and is not an
+automatic safety system.** Monitor the frequency, confirm your radio and PTT
+settings, SWR, duty cycle and applicable operating rules before enabling it.
+The SWR display does not automatically stop TX.
 
 ### QSO logging
 
