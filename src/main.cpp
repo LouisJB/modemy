@@ -246,7 +246,7 @@ bool initializeColors() {
     const short background = use_default_colors() == OK ? -1 : COLOR_BLACK;
     return init_pair(kPairTitle, COLOR_CYAN, background) == OK
         && init_pair(kPairRx, COLOR_GREEN, background) == OK
-        && init_pair(kPairInfo, COLOR_CYAN, background) == OK
+        && init_pair(kPairInfo, COLOR_YELLOW, background) == OK
         && init_pair(kPairActive, COLOR_GREEN, background) == OK
         && init_pair(kPairWarning, COLOR_YELLOW, background) == OK
         && init_pair(kPairError, COLOR_RED, background) == OK
