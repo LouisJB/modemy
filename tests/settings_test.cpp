@@ -582,6 +582,30 @@ bool testClosingTemplate(const std::filesystem::path& directory) {
     if (!check(!renderSignoff("K1ABC", "M0ABC")
                    && error.find("Unknown sign-off template variable") != std::string::npos,
                "Unknown sign-off variable was not reported")) return false;
+    const auto cqPath = directory / "qso-cq.conf";
+    const auto renderCq = [&](const std::string& mine, const std::string& other) {
+        return rtty::renderCqTemplate(cqPath, mine, other, text, error);
+    };
+    if (!check(renderCq("KD2YCK", "M0ABC")
+                   && text == "cq cq cq\ncq cq cq\n\nde KD2YCK KD2YCK pse k",
+               "Default CQ substitution failed")
+            || !check(!renderCq("", "") && error.find("callsign") != std::string::npos,
+                      "CQ accepted missing own callsign")) return false;
+    {
+        std::ofstream output(cqPath);
+        output << "cq de $myCallsign\npse k\n";
+    }
+    if (!check(renderCq("K1ABC", "") && text == "cq de K1ABC\npse k",
+               "Custom CQ substitution failed")
+            || !check(render("K1ABC", "M0ABC") && text == "btu M0ABC de K1ABC k",
+                      "CQ customization changed closing template")) return false;
+    {
+        std::ofstream output(cqPath);
+        output << "$unknown";
+    }
+    if (!check(!renderCq("K1ABC", "")
+                   && error.find("Unknown CQ template variable") != std::string::npos,
+               "Unknown CQ variable was not reported")) return false;
     {
         std::ofstream output(path, std::ios::binary);
         output << "73 $otherCallsign\r\nde $myCallsign kn\r\n";

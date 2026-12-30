@@ -9,7 +9,19 @@ constexpr std::string_view kDefaultTemplate =
     "btu $otherCallsign de $myCallsign k";
 constexpr std::string_view kDefaultSignoff =
     "73 $otherCallsign de $myCallsign sk";
+constexpr std::string_view kDefaultCq =
+    "cq cq cq\ncq cq cq\n\nde $myCallsign $myCallsign pse k";
 constexpr std::size_t kMaximumTemplateSize = 8192;
+
+struct TemplateKind {
+    std::string_view defaultText;
+    const char* name;
+    const char* title;
+};
+
+constexpr TemplateKind kClosing{kDefaultTemplate, "closing", "Closing"};
+constexpr TemplateKind kSignoff{kDefaultSignoff, "sign-off", "Sign-off"};
+constexpr TemplateKind kCq{kDefaultCq, "CQ", "CQ"};
 
 bool variableCharacter(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -18,9 +30,9 @@ bool variableCharacter(char c) {
 bool renderTemplate(const std::filesystem::path& path,
                     const std::string& myCallsign,
                     const std::string& otherCallsign,
-                    std::string& text, std::string& error, bool signoff) {
-    const std::string name = signoff ? "sign-off" : "closing";
-    const std::string title = signoff ? "Sign-off" : "Closing";
+                    std::string& text, std::string& error, const TemplateKind& kind) {
+    const std::string name = kind.name;
+    const std::string title = kind.title;
     text.clear();
     error.clear();
     if (myCallsign.empty()) {
@@ -36,7 +48,7 @@ bool renderTemplate(const std::filesystem::path& path,
     }
     std::string source;
     if (!std::filesystem::exists(status)) {
-        source = signoff ? kDefaultSignoff : kDefaultTemplate;
+        source = kind.defaultText;
     } else {
         std::ifstream input(path, std::ios::binary);
         if (!input) {
@@ -121,14 +133,21 @@ bool renderClosingTemplate(const std::filesystem::path& path,
                            const std::string& myCallsign,
                            const std::string& otherCallsign,
                            std::string& text, std::string& error) {
-    return renderTemplate(path, myCallsign, otherCallsign, text, error, false);
+    return renderTemplate(path, myCallsign, otherCallsign, text, error, kClosing);
 }
 
 bool renderSignoffTemplate(const std::filesystem::path& path,
                            const std::string& myCallsign,
                            const std::string& otherCallsign,
                            std::string& text, std::string& error) {
-    return renderTemplate(path, myCallsign, otherCallsign, text, error, true);
+    return renderTemplate(path, myCallsign, otherCallsign, text, error, kSignoff);
+}
+
+bool renderCqTemplate(const std::filesystem::path& path,
+                      const std::string& myCallsign,
+                      const std::string& otherCallsign,
+                      std::string& text, std::string& error) {
+    return renderTemplate(path, myCallsign, otherCallsign, text, error, kCq);
 }
 
 }  // namespace rtty

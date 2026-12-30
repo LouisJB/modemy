@@ -57,6 +57,7 @@ constexpr int kCtrlK = 11;
 constexpr int kCtrlU = 21;
 constexpr int kCtrlP = 16;
 constexpr int kCtrlB = 2;
+constexpr int kCtrlA = 1;
 constexpr int kCtrlD = 4;
 constexpr short kPairTitle = 1;
 constexpr short kPairInfo = 2;
@@ -690,8 +691,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              recording ? "Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit"
-                        : "Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
+              recording ? "Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Stop recording F10 Quit"
+                        : "Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
@@ -1119,18 +1120,21 @@ int main(int argc, char** argv) {
             } else {
                 prepareLog();
             }
-        } else if (key == kCtrlP || key == kCtrlB) {
+        } else if (key == kCtrlP || key == kCtrlB || key == kCtrlA) {
             std::string text;
             std::string detail;
             const bool signoff = key == kCtrlB;
-            const std::string label = signoff ? "Sign-off" : "Closing";
-            const std::string lowerLabel = signoff ? "sign-off" : "closing";
+            const bool cq = key == kCtrlA;
+            const std::string label = cq ? "CQ" : signoff ? "Sign-off" : "Closing";
+            const std::string lowerLabel = cq ? "CQ" : signoff ? "sign-off" : "closing";
             const bool transmitting = playback.requested() || playback.active();
             if (tuneMode || wavActive || loadedWav) {
                 templateError = label + " template requires text transmission";
             } else if (playback.finishing()) {
                 templateError = "Transmission is already finishing";
-            } else if (!(signoff ? rtty::renderSignoffTemplate(
+            } else if (!(cq ? rtty::renderCqTemplate(
+                    directory / "qso-cq.conf", settings.callSign, contactCallsign, text, detail)
+                : signoff ? rtty::renderSignoffTemplate(
                     directory / "qso-signoff.conf", settings.callSign, contactCallsign, text, detail)
                 : rtty::renderClosingTemplate(directory / "qso-templates.conf",
                     settings.callSign, contactCallsign, text, detail))) {

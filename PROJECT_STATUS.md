@@ -28,8 +28,8 @@ controls, configuration, mode details, and interoperability limitations.
 - RTTY tuning aid and optional AFC for RTTY and PSK, plus adjustable RX squelch.
 - Shared settings with independent RX and TX overrides, and RX text export.
 - Manual remote-contact callsign entry in TX, retained for the current session.
-- Editable back-to-you (`Ctrl+P`) and sign-off (`Ctrl+B`) QSO templates in TX,
-  with callsign substitution and queued transmission finish; see the
+- Editable back-to-you (`Ctrl+P`), sign-off (`Ctrl+B`) and CQ (`Ctrl+A`) QSO
+  templates in TX, with callsign substitution and queued transmission finish; see the
   [README](README.md#qso-templates).
 - Manual ADIF contact logging in TX (`Ctrl+D`), with a review screen and
   USB-assumed frequency calculated from the manual or flrig dial and TX audio center.

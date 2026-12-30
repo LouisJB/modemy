@@ -329,6 +329,7 @@ squelch if it interferes with reception.
 - `Ctrl+K`: Enter or edit the remote contact's callsign
 - `Ctrl+P`: Add the closing QSO template; finish TX after sending if active
 - `Ctrl+B`: Add the QSO sign-off template; finish TX after sending if active
+- `Ctrl+A`: Add the CQ template; finish TX after sending if active
 - `Ctrl+D`: Review and append a QSO to the ADIF log
 - `Ctrl+L`: Load a WAV file for transmission (while stopped)
 - `Ctrl+E`: Start or stop WAV recording (while stopped)
@@ -403,6 +404,20 @@ thanks $otherCallsign for the QSO
 The sign-off file is read each time `Ctrl+B` is pressed, with the same variables,
 validation and multiline rules as the `Ctrl+P` template. The two files are
 independent. Sign-off does not automatically log the contact; use `Ctrl+D`.
+
+`Ctrl+A` adds a CQ template, with the same queue and finish behavior as
+`Ctrl+P`. Its default is:
+
+```text
+cq cq cq
+cq cq cq
+
+de $myCallsign $myCallsign pse k
+```
+
+To customize it, create `~/.modemy/qso-cq.conf` with the message. It is read
+each time `Ctrl+A` is pressed, using the same variables, validation and
+multiline rules as the other templates. The three files are independent.
 
 ### QSO logging
 

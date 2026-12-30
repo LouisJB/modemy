@@ -670,6 +670,11 @@ bool testTxClosingTemplate(const char* executable, const std::filesystem::path& 
             || !tx.noTextFor("transmitting; typed text", std::chrono::milliseconds(200)))
         return false;
     tx.clearOutput();
+    if (!tx.send("\001") || !tx.waitFor("cq cq cq")
+            || !tx.waitFor("de K1ABC K1ABC pse k")
+            || !tx.noTextFor("transmitting; typed text", std::chrono::milliseconds(200)))
+        return false;
+    tx.clearOutput();
     if (!tx.send("\033OR") || !tx.waitFor("TX buffer cleared")
             || !tx.send("\013") || !tx.waitFor("Enter saves")
             || !tx.send("m0abc/p\n") || !tx.waitFor("M0ABC/P")
@@ -695,6 +700,22 @@ bool testTxClosingTemplate(const char* executable, const std::filesystem::path& 
     }
     tx.clearOutput();
     if (!tx.send("\002") || !tx.waitFor("Unknown sign-off template variable")) return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-cq.conf");
+        output << "cq de $myCallsign k\n";
+    }
+    tx.clearOutput();
+    if (!tx.send("\033OR") || !tx.waitFor("TX buffer cleared")
+            || !tx.send("\033OQ") || !tx.waitFor("transmitting; typed text")
+            || !tx.send("\001") || !tx.waitFor("cq de K1ABC k")
+            || !tx.waitFor("Finishing queued text")
+            || !tx.waitFor("Transmission finished; audio output closed")) return false;
+    {
+        std::ofstream output(home / ".modemy" / "qso-cq.conf");
+        output << "$unknown";
+    }
+    tx.clearOutput();
+    if (!tx.send("\001") || !tx.waitFor("Unknown CQ template variable")) return false;
     {
         std::ofstream output(home / ".modemy" / "qso-templates.conf");
         output << "73 $otherCallsign de $myCallsign kn\n";
