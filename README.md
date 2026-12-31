@@ -165,6 +165,33 @@ around the restart boundary, especially in interleaved modes.
 The top-right TX timer shows elapsed seconds while transmitting, then holds the
 final count for three seconds after the audio output closes.
 
+### Silent TX audio test
+
+To exercise the TX audio path without keying PTT, run:
+
+```sh
+./run-tx.sh --test-audio
+```
+
+The test uses the saved TX output device (or the default if none is saved),
+generates CW internally, forces the output level to zero, and runs 20 short
+open/play/close cycles. It does not open the configured PTT device, connect to
+flrig, or start a beacon. Disconnect radio audio or disable transmission as an
+additional precaution. The report identifies the device and PortAudio version,
+and shows each cycle's underruns or playback errors. Its exit status is nonzero
+if any cycle reports an underrun or error. A clean result does not guarantee
+that a normal transmission will be underrun-free.
+
+Use `--device INDEX` to select an output and optionally adjust repetitions and
+the delay between cycles, for example:
+
+```sh
+./run-tx.sh --test-audio --device 24 --test-audio-cycles 10 --test-audio-interval 60
+```
+
+Audio test cycles accept 1-1000; the interval is 0-3600 seconds. The test
+cannot be combined with WAV playback, recording, or `--list-devices`.
+
 ## WAV recording and playback
 
 RX and TX can record audio to a new WAV file with `Ctrl+E`; press it again to

@@ -1372,6 +1372,61 @@ bool testWavUi(const char* executable, const std::filesystem::path& directory, b
     return invalid.waitFor("--send-immediately requires --play-wav") && invalid.exitsWith(2);
 }
 
+bool testTxAudio(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    const auto configPath = home / ".modemy" / "tx.conf";
+    {
+        std::ofstream config(configPath);
+        config << "modemy 6\ndevice_index=0\ndevice_label=\"Output only (Fake Audio)\"\n"
+                  "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                  "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                  "afc_enabled=0\nptt_port=\"/dev/modemy-nonexistent-ptt\"\n"
+                  "squelch_enabled=0\nsquelch_threshold_dbfs=-40\n";
+    }
+    const auto original = readFile(configPath);
+    setenv("MODEMY_TEST_VERIFY_SILENCE", "1", 1);
+    {
+        Receiver test(executable, home, false, false, false, false, "xterm", nullptr,
+                      nullptr, nullptr, nullptr, nullptr,
+                      {"--test-audio", "--test-audio-cycles", "2"});
+        if (!test.waitFor("output level 0%; PTT disabled")
+                || !test.waitFor("Result: 0 of 2 cycles reported an underrun")
+                || !test.exitsWith(0) || readFile(configPath) != original) return false;
+    }
+    setenv("MODEMY_TEST_AUDIO_UNDERFLOW", "1", 1);
+    {
+        Receiver test(executable, home, false, false, false, false, "xterm", nullptr,
+                      nullptr, nullptr, nullptr, nullptr,
+                      {"--test-audio", "--test-audio-cycles", "2"});
+        if (!test.waitFor("underrun observed after approximately")
+                || !test.waitFor("Result: 1 of 2 cycles reported an underrun")
+                || !test.exitsWith(1)) return false;
+    }
+    unsetenv("MODEMY_TEST_AUDIO_UNDERFLOW");
+    setenv("MODEMY_TEST_AUDIO_WRITE_FAIL", "1", 1);
+    {
+        Receiver test(executable, home, false, false, false, false, "xterm", nullptr,
+                      nullptr, nullptr, nullptr, nullptr,
+                      {"--test-audio", "--test-audio-cycles", "2"});
+        if (!test.waitFor("ERROR: Audio playback failed") || !test.exitsWith(1)) return false;
+    }
+    unsetenv("MODEMY_TEST_AUDIO_WRITE_FAIL");
+    unsetenv("MODEMY_TEST_VERIFY_SILENCE");
+    {
+        Receiver invalid(executable, home, false, false, false, false, "xterm", nullptr,
+                         nullptr, nullptr, nullptr, nullptr,
+                         {"--test-audio", "--record-wav", (home / "test.wav").string()});
+        if (!invalid.waitFor("--test-audio cannot be combined")
+                || !invalid.exitsWith(2)
+                || std::filesystem::exists(home / "test.wav")) return false;
+    }
+    Receiver invalid(executable, home, false, false, false, false, "xterm", nullptr,
+                     nullptr, nullptr, nullptr, nullptr,
+                     {"--test-audio-cycles", "2"});
+    return invalid.waitFor("Audio test options require --test-audio")
+        && invalid.exitsWith(2);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1381,13 +1436,14 @@ int main(int argc, char** argv) {
     const bool testContact = argc == 3 && std::string(argv[1]) == "--tx-contact";
     const bool testClosing = argc == 3 && std::string(argv[1]) == "--tx-closing";
     const bool testBeacon = argc == 3 && std::string(argv[1]) == "--tx-beacon";
+    const bool testAudio = argc == 3 && std::string(argv[1]) == "--tx-audio";
     const bool testLogging = argc == 3 && std::string(argv[1]) == "--tx-log";
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
     const bool testTxWav = argc == 3 && std::string(argv[1]) == "--tx-wav";
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
     const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
-    if (argc != 2 && !testTx && !testContact && !testClosing && !testBeacon && !testLogging
+    if (argc != 2 && !testTx && !testContact && !testClosing && !testBeacon && !testAudio && !testLogging
             && !testDisplay && !testTxWav && !testRxWav
             && !testRxReporting && !testCommon && !testCw && !testWaterfall) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
@@ -1407,6 +1463,7 @@ int main(int argc, char** argv) {
         : testContact ? testTxContact(argv[2], directory / "tx-contact")
         : testClosing ? testTxClosingTemplate(argv[2], directory / "tx-closing")
         : testBeacon ? testTxBeacon(argv[2], directory / "tx-beacon")
+        : testAudio ? testTxAudio(argv[2], directory / "tx-audio")
         : testLogging ? testTxAdifLog(argv[2], directory / "tx-log")
         : testRxReporting ? testReporting(argv[2], directory / "reporting")
         : testTxWav || testRxWav ? testWavUi(argv[2], directory / "wav", testTxWav)

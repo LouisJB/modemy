@@ -1,6 +1,7 @@
 #include "rtty/audio_playback.hpp"
 #include "rtty/adif_log.hpp"
 #include "rtty/modem_catalog.hpp"
+#include "rtty/modems/cw/transmit.hpp"
 #include "rtty/rsid.hpp"
 #include "rtty/modem_menu.hpp"
 #include "rtty/path_prompt.hpp"
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <ctime>
@@ -31,6 +33,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -134,6 +137,10 @@ struct Options {
     std::string wavPath;
     std::string recordPath;
     bool sendImmediately = false;
+    bool testAudio = false;
+    bool audioTestOptionsSpecified = false;
+    int audioTestCycles = 20;
+    int audioTestInterval = 0;
 };
 
 struct OutputDevice {
@@ -159,6 +166,9 @@ void printUsage(const char* executable) {
         << "Usage: " << executable << " [options]\n"
         << "  --list-devices       List available audio output devices\n"
         << "  --device INDEX       Select a PortAudio output device\n"
+        << "  --test-audio         Test silent CW audio without PTT\n"
+        << "  --test-audio-cycles N    Audio test repetitions (default 20; 1-1000)\n"
+        << "  --test-audio-interval SEC  Pause between tests (default 0; 0-3600)\n"
         << "  --baud RATE          Baud rate (default 45.45)\n"
         << "  --center HZ          Audio center (default 2210)\n"
         << "  --shift HZ           Tone separation (default 170)\n"
@@ -185,6 +195,20 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
             }
             if (argument == "--list-devices") {
                 options.listDevices = true;
+            } else if (argument == "--test-audio") {
+                options.testAudio = true;
+            } else if ((argument == "--test-audio-cycles"
+                        || argument == "--test-audio-interval") && i + 1 < argc) {
+                const std::string value = argv[++i];
+                std::size_t parsed = 0;
+                const int number = std::stoi(value, &parsed);
+                if (parsed != value.size()) {
+                    std::cerr << "Invalid audio test value: " << value << '\n';
+                    return false;
+                }
+                options.audioTestOptionsSpecified = true;
+                if (argument == "--test-audio-cycles") options.audioTestCycles = number;
+                else options.audioTestInterval = number;
             } else if (argument == "--reverse") {
                 options.reversePolarity = true;
                 settings.overrides.insert("reverse_polarity");
@@ -240,6 +264,18 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
         return false;
     }
 
+    if ((!options.testAudio && options.audioTestOptionsSpecified)
+            || (options.testAudio && (options.listDevices || options.sendImmediately
+                                      || !options.wavPath.empty() || !options.recordPath.empty()))) {
+        std::cerr << "Audio test options require --test-audio; "
+                     "--test-audio cannot be combined with WAV or --list-devices.\n";
+        return false;
+    }
+    if (options.audioTestCycles < 1 || options.audioTestCycles > 1000
+            || options.audioTestInterval < 0 || options.audioTestInterval > 3600) {
+        std::cerr << "Audio test cycles must be 1-1000 and interval 0-3600 seconds.\n";
+        return false;
+    }
     if (options.sendImmediately && options.wavPath.empty()) {
         std::cerr << "--send-immediately requires --play-wav.\n";
         return false;
@@ -313,6 +349,65 @@ std::string deviceLabel(int index) {
         label += " (" + std::string(host->name) + ")";
     }
     return label;
+}
+
+int testAudio(int device, int cycles, int interval) {
+    using Clock = std::chrono::steady_clock;
+    std::cout << "Silent audio test: " << device << ": " << deviceLabel(device)
+              << "\nPortAudio: " << Pa_GetVersionText()
+              << "\n48000 Hz, mono; output level 0%; PTT disabled\n"
+              << "Cycles: " << cycles << "; interval: " << interval << " seconds\n"
+              << std::flush;
+    int underruns = 0;
+    rtty::AudioPlayback playback(kSampleRate);
+    if (!playback.setOutputLevel(0.0F)) {
+        std::cerr << "Could not mute audio test output\n";
+        return 1;
+    }
+    for (int cycle = 1; cycle <= cycles; ++cycle) {
+        rtty::modems::cw::TransmitModem modem(kSampleRate, 1000.0, 60.0);
+        std::string error;
+        for (char character : std::string_view("EEEE")) {
+            if (!modem.enqueueCharacter(character, error)) {
+                std::cerr << "Could not prepare audio test: " << error << '\n';
+                return 1;
+            }
+        }
+        modem.finishAfterQueue();
+        const auto started = Clock::now();
+        playback.start(device, modem);
+        std::optional<std::chrono::milliseconds> firstUnderrun;
+        while (playback.requested()) {
+            if (playback.underflowed() && !firstUnderrun) {
+                firstUnderrun = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    Clock::now() - started);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        playback.stop();
+        if (playback.underflowed() && !firstUnderrun) {
+            firstUnderrun = std::chrono::duration_cast<std::chrono::milliseconds>(
+                Clock::now() - started);
+        }
+        std::cout << "Cycle " << cycle << '/' << cycles << ": ";
+        if (!playback.error().empty()) {
+            std::cout << "ERROR: " << playback.error() << '\n';
+            return 1;
+        }
+        if (firstUnderrun) {
+            ++underruns;
+            std::cout << "underrun observed after approximately " << firstUnderrun->count()
+                      << " ms\n";
+        } else {
+            std::cout << "no underrun reported\n";
+        }
+        std::cout << std::flush;
+        if (cycle < cycles && interval > 0) {
+            std::this_thread::sleep_for(std::chrono::seconds(interval));
+        }
+    }
+    std::cout << "Result: " << underruns << " of " << cycles << " cycles reported an underrun\n";
+    return underruns == 0 ? 0 : 1;
 }
 
 int chooseDevice(const std::vector<OutputDevice>& devices, int selected) {
@@ -838,6 +933,10 @@ int main(int argc, char** argv) {
         std::cerr << "Invalid audio output device index: "
                   << selectedDevice << '\n';
         return 1;
+    }
+
+    if (options.testAudio) {
+        return testAudio(selectedDevice, options.audioTestCycles, options.audioTestInterval);
     }
 
     std::unique_ptr<rtty::FlrigVfo> flrig;

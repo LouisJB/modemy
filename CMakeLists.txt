@@ -401,6 +401,9 @@ set_tests_properties(tx_closing_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_beacon_ui_test
     COMMAND rx_startup_test --tx-beacon $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_beacon_ui_test PROPERTIES TIMEOUT 30)
+add_test(NAME tx_audio_test
+    COMMAND rx_startup_test --tx-audio $<TARGET_FILE:tx_tuning_fixture>)
+set_tests_properties(tx_audio_test PROPERTIES TIMEOUT 30)
 add_test(NAME cw_ui_test
     COMMAND rx_startup_test --cw-ui
         $<TARGET_FILE:rx_startup_fixture> $<TARGET_FILE:tx_tuning_fixture>)

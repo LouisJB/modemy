@@ -46,6 +46,7 @@ const PaHostApiInfo* Pa_GetHostApiInfo(PaHostApiIndex) {
 }
 
 const char* Pa_GetErrorText(PaError) { return "Fake audio error"; }
+const char* Pa_GetVersionText() { return "Fake PortAudio"; }
 
 PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters*,
                       const PaStreamParameters*, double, unsigned long,
@@ -59,8 +60,24 @@ PaError Pa_StopStream(PaStream*) { return paNoError; }
 PaError Pa_AbortStream(PaStream*) { return paNoError; }
 PaError Pa_CloseStream(PaStream*) { return paNoError; }
 
-PaError Pa_WriteStream(PaStream*, const void*, unsigned long) {
+PaError Pa_WriteStream(PaStream*, const void* buffer, unsigned long frames) {
+    if (std::getenv("MODEMY_TEST_VERIFY_SILENCE")) {
+        const auto* samples = static_cast<const float*>(buffer);
+        if (std::any_of(samples, samples + frames, [](float sample) {
+                return sample != 0.0F;
+            })) {
+            return paInternalError;
+        }
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if (std::getenv("MODEMY_TEST_AUDIO_WRITE_FAIL")) return paInternalError;
+    if (std::getenv("MODEMY_TEST_AUDIO_UNDERFLOW")) {
+        static bool reported = false;
+        if (!reported) {
+            reported = true;
+            return paOutputUnderflowed;
+        }
+    }
     return paNoError;
 }
 
