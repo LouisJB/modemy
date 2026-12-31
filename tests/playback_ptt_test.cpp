@@ -34,6 +34,9 @@ int underflowWriteNumber = 0;
 int writeCount = 0;
 bool failStop = false;
 bool failClose = false;
+bool waitForCancelInStart = false;
+double deviceLowLatency = 0.0;
+double outputLatency = 0.0;
 
 void record(const char* name) {
     {
@@ -53,6 +56,9 @@ void resetEvents() {
     writeCount = 0;
     failStop = false;
     failClose = false;
+    waitForCancelInStart = false;
+    deviceLowLatency = 0.0;
+    outputLatency = 0.0;
 }
 
 std::vector<std::string> eventNames() {
@@ -112,6 +118,7 @@ public:
 class FakeModem : public rtty::TransmitModem {
 public:
     bool recordCancel = false;
+    bool waitForCancelInRender = false;
     int rendersRemaining = 1;
     bool enqueueCharacter(char, std::string&) override { return true; }
     void finishAfterQueue() override {}
@@ -122,7 +129,11 @@ public:
     }
     bool render(float* samples, std::size_t count) override {
         record("render");
+        if (waitForCancelInRender) {
+            waitFor("cancel");
+        }
         std::fill(samples, samples + count, 0.0F);
+        progress_.completeDeferredCharacters(1);
         return --rendersRemaining == 0;
     }
 };
@@ -147,12 +158,14 @@ bool testNormal() {
     }
     playback.stop();
     if (!playback.error().empty() || playback.pttKeyed()
-            || !checkEvents({"open", "key", "start", "render", "write",
+            || playback.writtenCharacters() != 1
+            || outputLatency < 0.1
+            || !checkEvents({"open", "key", "render", "start", "write",
                              "stop", "close", "unkey"}, "Normal PTT")) {
         return false;
     }
     std::lock_guard<std::mutex> lock(eventMutex);
-    if (events[2].time - events[1].time < 200ms) {
+    if (events[3].time - events[1].time < 200ms) {
         std::cerr << "PTT key-up delay was less than 200 ms\n";
         return false;
     }
@@ -165,8 +178,23 @@ bool testWithoutPtt() {
     rtty::AudioPlayback playback(48000);
     playback.start(0, modem);
     return waitDone(playback) && playback.error().empty()
-        && checkEvents({"open", "start", "render", "write", "stop", "close"},
+        && checkEvents({"open", "render", "start", "write", "stop", "close"},
                        "Audio without PTT");
+}
+
+bool testDeviceLatency() {
+    resetEvents();
+    deviceLowLatency = 0.25;
+    FakeModem modem;
+    rtty::AudioPlayback playback(48000);
+    playback.start(0, modem);
+    if (!waitDone(playback)) return false;
+    playback.stop();
+    if (outputLatency != deviceLowLatency || !playback.error().empty()) {
+        std::cerr << "Device's higher output latency was not preserved\n";
+        return false;
+    }
+    return true;
 }
 
 bool testOutputUnderflow(int writeNumber) {
@@ -180,7 +208,7 @@ bool testOutputUnderflow(int writeNumber) {
     playback.start(0, modem, &ptt);
     if (!waitDone(playback) || !playback.underflowed() || !playback.error().empty()
             || playback.pttKeyed()
-            || !checkEvents({"open", "key", "start", "render", "write",
+            || !checkEvents({"open", "key", "render", "start", "write",
                              "render", "write", "render", "write", "stop",
                              "close", "unkey"},
                             "Output underflow")) {
@@ -212,7 +240,7 @@ bool testFailureAfterUnderflow() {
     playback.start(0, modem, &ptt);
     if (!waitDone(playback) || !playback.underflowed() || playback.pttKeyed()
             || playback.error().find("Audio playback failed") == std::string::npos
-            || !checkEvents({"open", "key", "start", "render", "write",
+            || !checkEvents({"open", "key", "render", "start", "write",
                              "render", "write", "stop", "close", "unkey"},
                             "Failure after underflow")) {
         std::cerr << "Fatal error after underflow did not stop playback\n";
@@ -271,8 +299,9 @@ bool testFailurePaths() {
         rtty::AudioPlayback playback(48000);
         playback.start(0, modem, &ptt);
         if (!waitDone(playback)
+                || playback.writtenCharacters() != 0
                 || playback.error().find("Could not start audio") == std::string::npos
-                || !checkEvents({"open", "key", "start", "close", "unkey"},
+                || !checkEvents({"open", "key", "render", "start", "close", "unkey"},
                                 "Audio start failure")) {
             return false;
         }
@@ -290,7 +319,7 @@ bool testFailurePaths() {
                 || playback.error().find("Audio playback failed") == std::string::npos
                 || playback.error().find("Could not stop audio") == std::string::npos
                 || playback.error().find("Could not close audio") == std::string::npos
-                || !checkEvents({"open", "key", "start", "render", "write",
+                || !checkEvents({"open", "key", "render", "start", "write",
                                  "stop", "abort", "close", "unkey"},
                                 "Audio failure")) {
             return false;
@@ -316,6 +345,40 @@ bool testCancelAndReleaseFailure() {
         if (!playback.error().empty() || playback.pttKeyed()
                 || !checkEvents({"open", "key", "cancel", "close", "unkey"},
                                 "Stop during key-up")) {
+            return false;
+        }
+    }
+    {
+        resetEvents();
+        FakePtt ptt;
+        FakeModem modem;
+        modem.recordCancel = true;
+        modem.waitForCancelInRender = true;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitFor("render")) return false;
+        playback.stop();
+        if (!playback.error().empty() || playback.pttKeyed()
+                || playback.writtenCharacters() != 0
+                || !checkEvents({"open", "key", "render", "cancel", "close", "unkey"},
+                                "Stop during initial render")) {
+            return false;
+        }
+    }
+    {
+        resetEvents();
+        waitForCancelInStart = true;
+        FakePtt ptt;
+        FakeModem modem;
+        modem.recordCancel = true;
+        rtty::AudioPlayback playback(48000);
+        playback.start(0, modem, &ptt);
+        if (!waitFor("start")) return false;
+        playback.stop();
+        if (!playback.error().empty() || playback.pttKeyed()
+                || playback.writtenCharacters() != 0
+                || !checkEvents({"open", "key", "render", "start", "cancel",
+                                 "stop", "close", "unkey"}, "Stop during audio startup")) {
             return false;
         }
     }
@@ -386,23 +449,23 @@ bool testWavPttAndRecording() {
 
 extern "C" {
 const PaDeviceInfo* Pa_GetDeviceInfo(PaDeviceIndex) {
-    static const PaDeviceInfo info = [] {
-        PaDeviceInfo value{};
-        value.maxOutputChannels = 1;
-        return value;
-    }();
+    static PaDeviceInfo info{};
+    info.maxOutputChannels = 1;
+    info.defaultLowOutputLatency = deviceLowLatency;
     return &info;
 }
 PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters*,
-                      const PaStreamParameters*, double, unsigned long,
+                      const PaStreamParameters* output, double, unsigned long,
                       PaStreamFlags, PaStreamCallback*, void*) {
     record("open");
+    outputLatency = output->suggestedLatency;
     static int dummy;
     *stream = &dummy;
     return failOpen ? paInternalError : paNoError;
 }
 PaError Pa_StartStream(PaStream*) {
     record("start");
+    if (waitForCancelInStart && !waitFor("cancel")) return paInternalError;
     return failStart ? paInternalError : paNoError;
 }
 PaError Pa_WriteStream(PaStream*, const void*, unsigned long) {
@@ -430,7 +493,7 @@ const char* Pa_GetErrorText(PaError) {
 }
 
 int main() {
-    return testWithoutPtt() && testNormal() && testOutputUnderflow(1)
+    return testWithoutPtt() && testNormal() && testDeviceLatency() && testOutputUnderflow(1)
         && testOutputUnderflow(2) && testFailureAfterUnderflow()
         && testFailurePaths() && testCancelAndReleaseFailure() && testWavPttAndRecording()
         ? 0 : 1;

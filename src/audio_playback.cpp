@@ -4,6 +4,7 @@
 
 #include <portaudio.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -145,7 +146,7 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
     outputParameters.device = device;
     outputParameters.channelCount = 1;
     outputParameters.sampleFormat = paFloat32;
-    outputParameters.suggestedLatency = deviceInfo->defaultLowOutputLatency;
+    outputParameters.suggestedLatency = std::max(deviceInfo->defaultLowOutputLatency, 0.1);
     outputParameters.hostApiSpecificStreamInfo = nullptr;
 
     constexpr unsigned long framesPerBuffer = 512;
@@ -177,6 +178,17 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
         }
     }
 
+    std::array<float, framesPerBuffer> buffer{};
+    float currentOutputLevel = outputLevel_.load();
+    bool finished = false;
+    if (ready) {
+        finished = modem.render(buffer.data(), buffer.size());
+        const float targetOutputLevel = outputLevel_.load();
+        applyOutputLevel(buffer.data(), buffer.size(), currentOutputLevel, targetOutputLevel);
+        currentOutputLevel = targetOutputLevel;
+        ready = !stopRequested_.load();
+    }
+
     bool streamStarted = false;
     if (ready) {
         error = Pa_StartStream(stream);
@@ -189,16 +201,9 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
         }
     }
 
-    if (ready) {
+    if (ready && !stopRequested_.load()) {
         active_.store(true);
-        std::array<float, framesPerBuffer> buffer{};
-        float currentOutputLevel = outputLevel_.load();
         while (requested_.load()) {
-            const bool finished = modem.render(buffer.data(), buffer.size());
-            const float targetOutputLevel = outputLevel_.load();
-            applyOutputLevel(buffer.data(), buffer.size(), currentOutputLevel,
-                             targetOutputLevel);
-            currentOutputLevel = targetOutputLevel;
             error = Pa_WriteStream(stream, buffer.data(), framesPerBuffer);
             if (error == paOutputUnderflowed) {
                 underflowed_.store(true);
@@ -212,6 +217,11 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
             if (finished) {
                 break;
             }
+            finished = modem.render(buffer.data(), buffer.size());
+            const float targetOutputLevel = outputLevel_.load();
+            applyOutputLevel(buffer.data(), buffer.size(), currentOutputLevel,
+                             targetOutputLevel);
+            currentOutputLevel = targetOutputLevel;
         }
     }
 

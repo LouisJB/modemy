@@ -737,7 +737,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         : (!logError.empty() ? logError
         : (!templateError.empty() ? templateError
         : (playback.underflowed()
-            ? "Audio underrun: TX continued; text may be corrupted"
+            ? "Audio underrun: transmitted text may be corrupted"
             : (!contactError.empty() && editingContact ? contactError
             : (!flrigError.empty() ? flrigError
             : (playback.finishing()
