@@ -578,6 +578,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
             const std::string& message, bool tuneMode, double totMinutes, bool beaconEnabled,
+            std::optional<std::chrono::seconds> beaconRemaining,
             const std::string& callSign, bool wavLoaded, bool wavActive,
             bool recording, const std::string& contactCallsign,
             bool editingContact, const std::string& contactDraft,
@@ -629,15 +630,18 @@ void drawUi(const rtty::TransmitBuffer::View& view,
 
     const bool active = playback.active();
     const bool opening = playback.requested() && !active;
-    const char* state = beaconEnabled
+    std::string state = beaconEnabled
         ? (active ? "BEACON TX" : opening ? "BEACON OPENING" : "BEACON WAIT")
         : tuneMode ? (active ? "TUNING" : "OPENING TUNE")
         : active ? "TRANSMITTING"
         : (opening ? "OPENING" : "STOPPED");
+    if (beaconEnabled && !active && !opening && beaconRemaining) {
+        state += " " + std::to_string(beaconRemaining->count()) + "s";
+    }
     const short statePair = active ? kPairActive
         : (opening ? kPairWarning : kPairError);
     attron(style(statePair, A_BOLD));
-    mvprintw(1, 2, "[%s]", state);
+    mvprintw(1, 2, "[%s]", state.c_str());
     attroff(style(statePair, A_BOLD));
     attron(style(kPairInfo, A_BOLD));
     const std::string contactLabel = "Contact: "
@@ -1191,13 +1195,16 @@ int main(int argc, char** argv) {
             ? cwWordsPerMinute : modem.adjustableBaud ? baudRate : modem.fixedBaudRate;
         const double activeRangeValue =
             rtty::modemRangeValue(modem, options.shift);
+        const auto beaconRemaining = beaconEnabled && !beaconSending && beaconNext
+            ? std::optional<std::chrono::seconds>(rtty::secondsUntil(*beaconNext, timerNow))
+            : std::nullopt;
         drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
                playback.outputLevel(), pttPort, settings.txRsidEnabled, rsidSkipped,
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
-               message, tuneMode, options.totMinutes, beaconEnabled, settings.callSign,
+               message, tuneMode, options.totMinutes, beaconEnabled, beaconRemaining, settings.callSign,
                loadedWav != nullptr, wavActive, recorder.active(), contactCallsign,
                editingContact, contactDraft, contactError, templateError,
                logPreview, logError, flrig.get(), settings.reporterDialHz);

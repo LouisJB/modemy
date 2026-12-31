@@ -42,4 +42,10 @@ private:
     std::chrono::seconds elapsed_{0};
 };
 
+inline std::chrono::seconds secondsUntil(TransmitTimer::Clock::time_point deadline,
+                                         TransmitTimer::Clock::time_point now) {
+    if (deadline <= now) return std::chrono::seconds::zero();
+    return std::chrono::ceil<std::chrono::seconds>(deadline - now);
+}
+
 }  // namespace rtty

@@ -755,12 +755,21 @@ bool testTxBeacon(const char* executable, const std::filesystem::path& home) {
         common << "modemy-common 1\ncall_sign=\"K1ABC\"\n";
     }
     Receiver tx(executable, home, true, false, true, false, "xterm", nullptr,
-                "--beacon-seconds", "1", "--baud", "75");
+                "--beacon-seconds", "3", "--baud", "75");
     if (!tx.waitFor("Type a message") || !tx.send("HELLO\030")
             || !tx.waitFor("Clear the TX buffer before enabling beacon")
             || !tx.send("\033OR") || !tx.waitFor("TX buffer cleared")
             || !tx.send("\030") || !tx.waitFor("beacon de K1ABC K1ABC")
-            || !tx.waitFor("Beacon sent; waiting 1 seconds")) return false;
+            || !tx.waitFor("Beacon sent; waiting 3 seconds")
+            || !tx.waitFor("BEACON WAIT 3s")) return false;
+    tx.clearOutput();
+    // Curses updates just the countdown digit after its first display.
+    if (!tx.waitFor("\033[2;16H")) return false;
+    if (!tx.send("\030") || !tx.waitFor("disabled")) return false;
+    tx.clearOutput();
+    if (!tx.noTextFor("BEACON", std::chrono::milliseconds(1300))
+            || !tx.send("\030") || !tx.waitFor("BEACON TX")
+            || !tx.waitFor("Beacon sent; waiting 3 seconds")) return false;
     {
         std::ofstream output(home / ".modemy" / "qso-beacon.conf");
         output << "cq de $myCallsign k\n";
@@ -770,8 +779,9 @@ bool testTxBeacon(const char* executable, const std::filesystem::path& home) {
             || !tx.waitFor("BEACON TX")
             || !tx.waitFor("cq de K1ABC k")) return false;
     tx.clearOutput();
-    if (!tx.send("\033OQ") || !tx.waitFor("disabled")
-            || !tx.noTextFor("BEACON TX", std::chrono::milliseconds(1300)))
+    if (!tx.send("\033OQ") || !tx.waitFor("disabled")) return false;
+    tx.clearOutput();
+    if (!tx.noTextFor("BEACON", std::chrono::milliseconds(1300)))
         return false;
     {
         std::ofstream output(home / ".modemy" / "qso-beacon.conf");

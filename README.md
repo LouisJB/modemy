@@ -475,8 +475,9 @@ each transmission, with the same variables and validation as the QSO templates.
 Your callsign must be configured.
 
 `BEACON` appears in the TX state while enabled. Press `Ctrl+X` or `F2` to
-disable it and stop any current beacon. Other controls are blocked until the
-beacon is disabled. A TX, PTT, template or audio error, audio underrun, or
+disable it and stop any current beacon. During the wait, `BEACON WAIT` shows
+the remaining seconds until the next transmission. Other controls are blocked
+until the beacon is disabled. A TX, PTT, template or audio error, audio underrun, or
 time-on-transmit limit disables it rather than retrying. It is always off on
 startup; check the buffer after stopping an interrupted beacon.
 

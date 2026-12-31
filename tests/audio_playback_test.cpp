@@ -173,8 +173,23 @@ bool testTransmitTimer() {
     return true;
 }
 
+bool testSecondsUntil() {
+    using namespace std::chrono_literals;
+    const rtty::TransmitTimer::Clock::time_point now{};
+    if (rtty::secondsUntil(now + 3s, now) != 3s
+            || rtty::secondsUntil(now + 3s, now + 1ms) != 3s
+            || rtty::secondsUntil(now + 3s, now + 1001ms) != 2s
+            || rtty::secondsUntil(now + 3s, now + 2999ms) != 1s
+            || rtty::secondsUntil(now + 3s, now + 3s) != 0s
+            || rtty::secondsUntil(now + 3s, now + 4s) != 0s) {
+        std::cerr << "Beacon countdown rounding or expiry failed\n";
+        return false;
+    }
+    return true;
+}
+
 int main() {
-    if (!testTransmitTimer() || !testResumeBuffer() || !testResumeBackspace()
+    if (!testTransmitTimer() || !testSecondsUntil() || !testResumeBuffer() || !testResumeBackspace()
             || !testResumeNewlineAndQueueError()) {
         return 1;
     }
