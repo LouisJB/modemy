@@ -37,6 +37,8 @@ bool failClose = false;
 bool waitForCancelInStart = false;
 double deviceLowLatency = 0.0;
 double outputLatency = 0.0;
+std::vector<std::size_t> renderFrames;
+std::vector<unsigned long> writeFrames;
 
 void record(const char* name) {
     {
@@ -59,6 +61,8 @@ void resetEvents() {
     waitForCancelInStart = false;
     deviceLowLatency = 0.0;
     outputLatency = 0.0;
+    renderFrames.clear();
+    writeFrames.clear();
 }
 
 std::vector<std::string> eventNames() {
@@ -129,6 +133,7 @@ public:
     }
     bool render(float* samples, std::size_t count) override {
         record("render");
+        renderFrames.push_back(count);
         if (waitForCancelInRender) {
             waitFor("cancel");
         }
@@ -160,6 +165,8 @@ bool testNormal() {
     if (!playback.error().empty() || playback.pttKeyed()
             || playback.writtenCharacters() != 1
             || outputLatency < 0.1
+            || renderFrames != std::vector<std::size_t>{4096}
+            || writeFrames != std::vector<unsigned long>{4096}
             || !checkEvents({"open", "key", "render", "start", "write",
                              "stop", "close", "unkey"}, "Normal PTT")) {
         return false;
@@ -208,6 +215,8 @@ bool testOutputUnderflow(int writeNumber) {
     playback.start(0, modem, &ptt);
     if (!waitDone(playback) || !playback.underflowed() || !playback.error().empty()
             || playback.pttKeyed()
+            || renderFrames != std::vector<std::size_t>({4096, 512, 512})
+            || writeFrames != std::vector<unsigned long>({4096, 512, 512})
             || !checkEvents({"open", "key", "render", "start", "write",
                              "render", "write", "render", "write", "stop",
                              "close", "unkey"},
@@ -415,7 +424,7 @@ bool testWavPttAndRecording() {
         rtty::WavRecorder createSource;
         std::string error;
         if (createSource.start(source.string(), 48000, error)) {
-            std::vector<float> signal(960, 0.25F);
+            std::vector<float> signal(4600, 0.25F);
             createSource.write(signal.data(), signal.size());
             createSource.stop();
             rtty::WavRecorder recorder;
@@ -434,7 +443,7 @@ bool testWavPttAndRecording() {
                 if (file != nullptr) sf_close(file);
                 success = finished && playback.error().empty() && modem.error().empty()
                     && !playback.pttKeyed() && recorder.error().empty()
-                    && file != nullptr && info.frames >= 960
+                    && file != nullptr && info.frames == 4608
                     && checkEvents({"open", "key", "start", "write", "write",
                                     "stop", "close", "unkey"}, "WAV PTT");
             }
@@ -468,8 +477,9 @@ PaError Pa_StartStream(PaStream*) {
     if (waitForCancelInStart && !waitFor("cancel")) return paInternalError;
     return failStart ? paInternalError : paNoError;
 }
-PaError Pa_WriteStream(PaStream*, const void*, unsigned long) {
+PaError Pa_WriteStream(PaStream*, const void*, unsigned long frames) {
     record("write");
+    writeFrames.push_back(frames);
     if (++writeCount == underflowWriteNumber) {
         return paOutputUnderflowed;
     }

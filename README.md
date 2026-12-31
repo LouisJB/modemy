@@ -154,8 +154,9 @@ configured with `F11`; otherwise TX sends audio only.
 In the TX text view, bright green indicates text whose audio has been written
 to the output device; dim text has not yet reached it. Audio buffering can
 delay playback, and this indicator does not confirm reception by another station.
-TX requests at least 100 ms of output latency to help prevent audio underruns;
-the actual buffering depends on the audio system. If the output stream
+TX requests at least 100 ms of output latency and submits a larger initial
+block to help prevent audio underruns; actual buffering depends on the audio
+system and can slightly delay live text. If the output stream
 underruns, normal TX continues and displays a warning until the next
 transmission; beacon mode stops and is disabled instead. The interruption can
 corrupt transmitted text; repeat it if needed.

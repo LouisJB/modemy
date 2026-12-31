@@ -150,6 +150,7 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
     outputParameters.hostApiSpecificStreamInfo = nullptr;
 
     constexpr unsigned long framesPerBuffer = 512;
+    constexpr unsigned long initialFrames = framesPerBuffer * 8;
     PaStream* stream = nullptr;
     PaError error = Pa_OpenStream(
         &stream, nullptr, &outputParameters, sampleRate_, framesPerBuffer,
@@ -178,13 +179,14 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
         }
     }
 
-    std::array<float, framesPerBuffer> buffer{};
+    std::array<float, initialFrames> buffer{};
+    unsigned long frames = initialFrames;
     float currentOutputLevel = outputLevel_.load();
     bool finished = false;
     if (ready) {
-        finished = modem.render(buffer.data(), buffer.size());
+        finished = modem.render(buffer.data(), frames);
         const float targetOutputLevel = outputLevel_.load();
-        applyOutputLevel(buffer.data(), buffer.size(), currentOutputLevel, targetOutputLevel);
+        applyOutputLevel(buffer.data(), frames, currentOutputLevel, targetOutputLevel);
         currentOutputLevel = targetOutputLevel;
         ready = !stopRequested_.load();
     }
@@ -204,7 +206,7 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
     if (ready && !stopRequested_.load()) {
         active_.store(true);
         while (requested_.load()) {
-            error = Pa_WriteStream(stream, buffer.data(), framesPerBuffer);
+            error = Pa_WriteStream(stream, buffer.data(), frames);
             if (error == paOutputUnderflowed) {
                 underflowed_.store(true);
             } else if (error != paNoError) {
@@ -212,14 +214,15 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
                             Pa_GetErrorText(error));
                 break;
             }
-            if (recorder_ != nullptr) recorder_->write(buffer.data(), buffer.size());
+            if (recorder_ != nullptr) recorder_->write(buffer.data(), frames);
             writtenCharacters_.store(modem.renderedCharacters());
             if (finished) {
                 break;
             }
-            finished = modem.render(buffer.data(), buffer.size());
+            frames = framesPerBuffer;
+            finished = modem.render(buffer.data(), frames);
             const float targetOutputLevel = outputLevel_.load();
-            applyOutputLevel(buffer.data(), buffer.size(), currentOutputLevel,
+            applyOutputLevel(buffer.data(), frames, currentOutputLevel,
                              targetOutputLevel);
             currentOutputLevel = targetOutputLevel;
         }
