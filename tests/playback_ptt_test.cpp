@@ -35,8 +35,10 @@ int writeCount = 0;
 bool failStop = false;
 bool failClose = false;
 bool waitForCancelInStart = false;
+int startDelayMs = 0;
 double deviceLowLatency = 0.0;
 double outputLatency = 0.0;
+double reportedLatency = 0.1;
 std::vector<std::size_t> renderFrames;
 std::vector<unsigned long> writeFrames;
 
@@ -59,8 +61,10 @@ void resetEvents() {
     failStop = false;
     failClose = false;
     waitForCancelInStart = false;
+    startDelayMs = 0;
     deviceLowLatency = 0.0;
     outputLatency = 0.0;
+    reportedLatency = 0.1;
     renderFrames.clear();
     writeFrames.clear();
 }
@@ -187,6 +191,61 @@ bool testWithoutPtt() {
     return waitDone(playback) && playback.error().empty()
         && checkEvents({"open", "render", "start", "write", "stop", "close"},
                        "Audio without PTT");
+}
+
+bool testScheduledStart() {
+    resetEvents();
+    FakePtt ptt;
+    FakeModem modem;
+    rtty::AudioPlayback playback(48000);
+    const auto target = std::chrono::system_clock::now() + 700ms;
+    const auto expected = Clock::now() + 600ms;
+    playback.start(0, modem, &ptt, target);
+    if (!waitDone(playback) || !playback.error().empty()
+            || !checkEvents({"open", "key", "render", "start", "write",
+                             "stop", "close", "unkey"}, "Scheduled PTT")) return false;
+    {
+        std::lock_guard<std::mutex> lock(eventMutex);
+        if (events[3].time < expected - 30ms || events[3].time > expected + 100ms)
+            return false;
+    }
+    resetEvents();
+    FakeModem late;
+    playback.start(0, late, &ptt, std::chrono::system_clock::now() - 1s);
+    const bool success = waitDone(playback) && !playback.error().empty() && !playback.pttKeyed()
+        && checkEvents({"open", "key", "render", "close", "unkey"},
+                       "Late scheduled PTT");
+    playback.stop();
+    return success;
+}
+
+bool testScheduledCancel() {
+    resetEvents();
+    FakePtt ptt;
+    FakeModem modem;
+    rtty::AudioPlayback playback(48000);
+    playback.start(0, modem, &ptt, std::chrono::system_clock::now() + 2s);
+    if (!waitFor("render")) return false;
+    playback.stop();
+    return !playback.pttKeyed() && playback.error().empty()
+        && checkEvents({"open", "key", "render", "close", "unkey"},
+                       "Cancelled scheduled PTT");
+}
+
+bool testScheduledSlowStart() {
+    resetEvents();
+    startDelayMs = 200;
+    FakePtt ptt;
+    FakeModem modem;
+    rtty::AudioPlayback playback(48000);
+    playback.start(0, modem, &ptt, std::chrono::system_clock::now() + 700ms);
+    const bool success = waitDone(playback)
+        && playback.error().find("audio stream started late") != std::string::npos
+        && !playback.pttKeyed()
+        && checkEvents({"open", "key", "render", "start", "stop", "close", "unkey"},
+                       "Slow scheduled start");
+    playback.stop();
+    return success;
 }
 
 bool testDeviceLatency() {
@@ -474,8 +533,14 @@ PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters*,
 }
 PaError Pa_StartStream(PaStream*) {
     record("start");
+    if (startDelayMs != 0) std::this_thread::sleep_for(std::chrono::milliseconds(startDelayMs));
     if (waitForCancelInStart && !waitFor("cancel")) return paInternalError;
     return failStart ? paInternalError : paNoError;
+}
+const PaStreamInfo* Pa_GetStreamInfo(PaStream*) {
+    static PaStreamInfo info{};
+    info.outputLatency = reportedLatency;
+    return &info;
 }
 PaError Pa_WriteStream(PaStream*, const void*, unsigned long frames) {
     record("write");
@@ -503,7 +568,9 @@ const char* Pa_GetErrorText(PaError) {
 }
 
 int main() {
-    return testWithoutPtt() && testNormal() && testDeviceLatency() && testOutputUnderflow(1)
+    return testWithoutPtt() && testNormal() && testScheduledStart() && testScheduledCancel()
+        && testScheduledSlowStart()
+        && testDeviceLatency() && testOutputUnderflow(1)
         && testOutputUnderflow(2) && testFailureAfterUnderflow()
         && testFailurePaths() && testCancelAndReleaseFailure() && testWavPttAndRecording()
         ? 0 : 1;

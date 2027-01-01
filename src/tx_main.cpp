@@ -2,6 +2,8 @@
 #include "rtty/adif_log.hpp"
 #include "rtty/modem_catalog.hpp"
 #include "rtty/modems/cw/transmit.hpp"
+#include "rtty/modems/wspr/schedule.hpp"
+#include "rtty/modems/wspr/transmit.hpp"
 #include "rtty/rsid.hpp"
 #include "rtty/modem_menu.hpp"
 #include "rtty/path_prompt.hpp"
@@ -129,6 +131,9 @@ struct Options {
     double totMinutes = 4.0;
     double cwWordsPerMinute = 20.0;
     int beaconSeconds = 300;
+    int wsprDbm = -1;
+    std::string wsprCall;
+    std::string wsprGrid;
     bool reversePolarity = false;
     bool listDevices = false;
     bool help = false;
@@ -176,6 +181,9 @@ void printUsage(const char* executable) {
         << "  --tot-minutes MIN    TX time limit (default 4; 0 disables)\n"
         << "  --cw-wpm WPM         CW speed from 5 to 60 WPM (default 20)\n"
         << "  --beacon-seconds SEC Beacon interval after TX (default 300; 1-86400)\n"
+        << "  --wspr-call CALL     WSPR standard callsign (default configured callsign)\n"
+        << "  --wspr-grid GRID     WSPR four-character grid (default configured grid)\n"
+        << "  --wspr-dbm DBM       WSPR advertised power (required for WSPR TX)\n"
         << "  --play-wav PATH      Load WAV for transmission (F2 starts)\n"
         << "  --send-immediately   Start the loaded WAV immediately\n"
         << "  --record-wav PATH    Record TX audio to a new WAV file\n"
@@ -245,6 +253,20 @@ bool parseOptions(int argc, char** argv, Options& options, rtty::AppSettings& se
                 options.beaconSeconds = std::stoi(value, &parsed);
                 if (parsed != value.size()) {
                     std::cerr << "Invalid beacon interval: " << value << '\n';
+                    return false;
+                }
+            } else if (argument == "--wspr-call" && i + 1 < argc) {
+                options.wsprCall = argv[++i];
+            } else if (argument == "--wspr-grid" && i + 1 < argc) {
+                options.wsprGrid = argv[++i];
+            } else if (argument == "--wspr-dbm" && i + 1 < argc) {
+                const std::string value = argv[++i];
+                std::size_t parsed = 0;
+                options.wsprDbm = std::stoi(value, &parsed);
+                if (parsed != value.size() || options.wsprDbm < 0 || options.wsprDbm > 60
+                        || (options.wsprDbm % 10 != 0 && options.wsprDbm % 10 != 3
+                            && options.wsprDbm % 10 != 7)) {
+                    std::cerr << "WSPR dBm must be 0-60 ending in 0, 3 or 7\n";
                     return false;
                 }
             } else if (argument == "--play-wav" && i + 1 < argc) {
@@ -579,6 +601,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             std::optional<std::chrono::seconds> elapsed,
             const std::string& message, bool tuneMode, double totMinutes, bool beaconEnabled,
             bool showBeaconCountdown, std::chrono::seconds beaconRemaining,
+            bool wsprEnabled, std::chrono::seconds wsprRemaining, const std::string& wsprMessage,
             const std::string& callSign, bool wavLoaded, bool wavActive,
             bool recording, const std::string& contactCallsign,
             bool editingContact, const std::string& contactDraft,
@@ -630,7 +653,10 @@ void drawUi(const rtty::TransmitBuffer::View& view,
 
     const bool active = playback.active();
     const bool opening = playback.requested() && !active;
-    std::string state = beaconEnabled
+    std::string state = wsprEnabled
+        ? (active ? "WSPR TX" : opening ? "WSPR OPENING"
+            : "WSPR RX " + std::to_string(wsprRemaining.count()) + "s")
+        : beaconEnabled
         ? (active ? "BEACON TX" : opening ? "BEACON OPENING" : "BEACON WAIT")
         : tuneMode ? (active ? "TUNING" : "OPENING TUNE")
         : active ? "TRANSMITTING"
@@ -766,7 +792,10 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvhline(5, 0, ACS_HLINE, columns);
     attron(style(kPairActive, A_BOLD));
     mvaddstr(5, 2, wavActive ? "WAV PLAYBACK  |  F2 stops"
-        : wavLoaded ? "WAV LOADED  |  F2 starts transmission"
+        : wavLoaded ? (modem.family == rtty::ModemFamily::Wspr
+                           ? "WAV LOADED  |  Ctrl+L unloads"
+                           : "WAV LOADED  |  F2 starts transmission")
+        : modem.family == rtty::ModemFamily::Wspr ? "WSPR  |  F2 arms/stops"
         : tuneMode
         ? "TUNE MODE  |  steady tone; arrows adjust frequency"
         : "TX TEXT  |  bright: output  dim: pending");
@@ -811,11 +840,14 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     const int textBottom = std::max(textTop, rows - 4);
     const int textWidth = std::max(1, columns - 4);
     const auto lines = wrappedLines(view, textWidth);
+    if (modem.family == rtty::ModemFamily::Wspr)
+        mvaddnstr(7, 2, wsprMessage.c_str(), std::max(0, columns - 4));
     const std::size_t visibleCount = static_cast<std::size_t>(
         std::max(0, textBottom - textTop));
     const std::size_t firstLine = lines.size() > visibleCount
         ? lines.size() - visibleCount : 0;
-    for (std::size_t i = firstLine; i < lines.size(); ++i) {
+    for (std::size_t i = firstLine; modem.family != rtty::ModemFamily::Wspr
+            && i < lines.size(); ++i) {
         const int row = textTop + static_cast<int>(i - firstLine);
         if (row >= textBottom) {
             break;
@@ -833,20 +865,24 @@ void drawUi(const rtty::TransmitBuffer::View& view,
 
     mvhline(rows - 4, 0, ACS_HLINE, columns);
     attron(style(kPairControls, A_BOLD));
-    const std::string controls = std::string(
-        "F1/9 Up/Dn Level Ctrl+G Tune F2 Start/Stop F3 Clear F4 Dev ")
-        + (modem.family == rtty::ModemFamily::Cw ? "F5 WPM "
-            : modem.adjustableBaud ? "F5 Baud " : "")
-        + (modem.adjustablePolarity ? "F6 Rev " : "")
-        + "F7/8 Tune F12 Mode";
+    const std::string controls = modem.family == rtty::ModemFamily::Wspr
+        ? "F1/9 Up/Dn Level F2 Arm/Stop F4 Dev F7/8 Tune F12 Mode"
+        : std::string("F1/9 Up/Dn Level Ctrl+G Tune F2 Start/Stop F3 Clear F4 Dev ")
+            + (modem.family == rtty::ModemFamily::Cw ? "F5 WPM "
+                : modem.adjustableBaud ? "F5 Baud " : "")
+            + (modem.adjustablePolarity ? "F6 Rev " : "")
+            + "F7/8 Tune F12 Mode";
     mvaddnstr(rows - 3, 2, controls.c_str(),
               std::max(0, columns - 4));
     mvaddnstr(rows - 2, 2,
-              recording ? "Ctrl+X Beacon Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+E Stop recording F10 Quit"
+              modem.family == rtty::ModemFamily::Wspr
+                  ? "F2 or Ctrl+X Arm/Stop WSPR  F3 Clear  Ctrl+L Unload WAV  F10 Quit  F11 PTT"
+              : recording ? "Ctrl+X Beacon Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+E Stop recording F10 Quit"
                         : "Ctrl+X Beacon Ctrl+A CQ Ctrl+P BTU Ctrl+B 73 Ctrl+D Log Ctrl+K Contact Ctrl+L WAV Ctrl+E Record F10 Quit F11 PTT Ctrl+N RSID",
               std::max(0, columns - 4));
     attroff(style(kPairControls, A_BOLD));
     const std::string playbackError = playback.error();
+    const bool audioUnderrun = playback.underflowed() && (!wsprEnabled || active);
     const std::string flrigError = flrig && !hz
         ? (lastHz ? "FLRIG STALE: " : "FLRIG N/A: ") + flrig->error()
         : flrig && !rigMode ? "Rig mode N/A: " + flrig->modeError() : "";
@@ -854,14 +890,15 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         : !playbackError.empty() ? playbackError
         : (!logError.empty() ? logError
         : (!templateError.empty() ? templateError
-        : (playback.underflowed()
+        : (audioUnderrun
             ? "Audio underrun: transmitted text may be corrupted"
             : (!contactError.empty() && editingContact ? contactError
             : (!flrigError.empty() ? flrigError
             : (playback.finishing()
                 ? "Finishing queued text; TX audio will close"
                 : (active
-                    ? (beaconEnabled
+                    ? (wsprEnabled ? "WSPR transmitting; F2 stops"
+                        : beaconEnabled
                             ? (rsidSkipped ? "Beacon transmitting; RSID unavailable"
                                            : "Beacon transmitting; Ctrl+X or F2 stops")
                         : wavActive ? "Audio output open - transmitting WAV"
@@ -870,7 +907,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
                         : "Audio output open - transmitting; typed text is sent live")
                     : message)))))));
     const short statusPair = !playbackError.empty() ? kPairError
-        : (playback.underflowed() || playback.finishing() ? kPairWarning
+        : (audioUnderrun || playback.finishing() ? kPairWarning
             : (active ? kPairActive : kPairWarning));
     attron(style(statusPair));
     mvaddnstr(rows - 1, 2, status.c_str(), std::max(0, columns - 4));
@@ -1071,6 +1108,13 @@ int main(int argc, char** argv) {
     bool beaconEnabled = false;
     bool beaconSending = false;
     std::optional<rtty::TransmitTimer::Clock::time_point> beaconNext;
+    bool wsprEnabled = false;
+    bool wsprSending = false;
+    std::chrono::system_clock::time_point wsprSlot{};
+    std::chrono::system_clock::time_point wsprWall{};
+    std::chrono::steady_clock::time_point wsprSteady{};
+    std::array<std::uint8_t, rtty::modems::wspr::kSymbolCount> wsprTones{};
+    std::string wsprMessage;
     bool rsidSkipped = false;
     std::string contactCallsign;
     std::string contactDraft;
@@ -1123,7 +1167,19 @@ int main(int argc, char** argv) {
             const std::string wavError = wav != nullptr ? wav->error() : std::string{};
             encoder.reset();
             serialPtt.reset();
-            if (beaconSending) {
+            if (wsprSending) {
+                wsprSending = false;
+                if (!playback.error().empty() || playback.underflowed()
+                        || std::chrono::system_clock::now() >= wsprSlot + std::chrono::seconds(118)) {
+                    wsprEnabled = false;
+                    message = !playback.error().empty() ? "WSPR stopped: " + playback.error()
+                        : playback.underflowed() ? "WSPR stopped: audio underrun"
+                        : "WSPR stopped: transmission exceeded slot";
+                } else {
+                    wsprSlot = rtty::modems::wspr::nextTransmitSlot(wsprSlot);
+                    message = "WSPR sent; receiving until next slot";
+                }
+            } else if (beaconSending) {
                 beaconSending = false;
                 if (!playback.error().empty() || playback.underflowed()) {
                     beaconEnabled = false;
@@ -1162,6 +1218,31 @@ int main(int argc, char** argv) {
     if (options.sendImmediately) startWav();
     while (!quit) {
         settleFinishedPlayback();
+        if (wsprEnabled) {
+            const auto wallNow = std::chrono::system_clock::now();
+            const auto steadyNow = std::chrono::steady_clock::now();
+            const double clockChange = std::chrono::duration<double>(
+                (wallNow - wsprWall) - std::chrono::duration_cast<
+                    std::chrono::system_clock::duration>(steadyNow - wsprSteady)).count();
+            wsprWall = wallNow;
+            wsprSteady = steadyNow;
+            const bool lateFinish = rtty::modems::wspr::slotAction(wallNow, wsprSlot, wsprSending)
+                == rtty::modems::wspr::SlotAction::Overdue;
+            if (std::abs(clockChange) > 0.25 || lateFinish
+                    || (wsprSending && (!playback.error().empty() || playback.underflowed()))) {
+                const std::string reason = wsprSending && !playback.error().empty() ? playback.error()
+                    : wsprSending && playback.underflowed() ? "audio underrun"
+                    : lateFinish ? "transmission exceeded slot"
+                    : "UTC clock changed";
+                playback.stop();
+                encoder.reset();
+                serialPtt.reset();
+                wsprEnabled = false;
+                wsprSending = false;
+                message = "WSPR stopped: " + reason;
+                if (!playback.error().empty()) message += "; " + playback.error();
+            }
+        }
         if (beaconSending && (!playback.error().empty() || playback.underflowed())) {
             playback.stop();
             textBuffer.endTransmission(playback.writtenCharacters());
@@ -1199,6 +1280,8 @@ int main(int argc, char** argv) {
                 beaconEnabled = false;
                 beaconSending = false;
                 beaconNext.reset();
+                wsprEnabled = false;
+                wsprSending = false;
                 message = "Time-on-transmit limit reached; TX stopped";
             }
         } else if (!playback.requested()) {
@@ -1219,6 +1302,18 @@ int main(int argc, char** argv) {
         if (beaconNext) {
             beaconRemaining = rtty::secondsUntil(*beaconNext, timerNow);
         }
+        const auto wsprNow = std::chrono::system_clock::now();
+        if (modem.family == rtty::ModemFamily::Wspr && !wsprEnabled) {
+            const auto& call = options.wsprCall.empty() ? settings.callSign : options.wsprCall;
+            const auto& grid = options.wsprGrid.empty() ? settings.reporterLocator : options.wsprGrid;
+            wsprMessage = (call.empty() ? "<callsign required>" : call) + " "
+                + (grid.empty() ? "<grid required>" : grid) + " "
+                + (options.wsprDbm < 0 ? "<--wspr-dbm required>"
+                                       : std::to_string(options.wsprDbm) + " dBm");
+        }
+        const auto wsprRemaining = wsprEnabled && wsprNow < wsprSlot
+            ? std::chrono::ceil<std::chrono::seconds>(wsprSlot - wsprNow)
+            : std::chrono::seconds{0};
         drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
                playback.outputLevel(), pttPort, settings.txRsidEnabled, rsidSkipped,
@@ -1226,7 +1321,8 @@ int main(int argc, char** argv) {
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
                message, tuneMode, options.totMinutes, beaconEnabled,
-               showBeaconCountdown, beaconRemaining, settings.callSign,
+               showBeaconCountdown, beaconRemaining, wsprEnabled, wsprRemaining,
+               wsprMessage, settings.callSign,
                loadedWav != nullptr, wavActive, recorder.active(), contactCallsign,
                editingContact, contactDraft, contactError, templateError,
                logPreview, logError, flrig.get(), settings.reporterDialHz);
@@ -1236,6 +1332,94 @@ int main(int argc, char** argv) {
         if (key != ERR) {
             templateError.clear();
             if (!logPreview) logError.clear();
+        }
+        if (modem.family == rtty::ModemFamily::Wspr) {
+            if (key == kCtrlL && !wsprEnabled && !playback.requested() && !playback.active()) {
+                if (loadedWav) {
+                    loadedWav.reset();
+                    loadedWavPath.clear();
+                    message = "WAV unloaded";
+                } else {
+                    message = "No WAV loaded";
+                }
+                continue;
+            }
+            if ((key == KEY_F(2) || key == kCtrlX)
+                    && (wsprEnabled || (!playback.requested() && !playback.active()))) {
+                if (wsprEnabled) {
+                    wsprEnabled = false;
+                    wsprSending = false;
+                    playback.stop();
+                    encoder.reset();
+                    serialPtt.reset();
+                    message = playback.error().empty() ? "WSPR stopped" : playback.error();
+                } else if (playback.requested() || playback.active() || encoder
+                        || tuneMode || loadedWav || !textView.text.empty()) {
+                    message = "Stop TX, unload WAV and clear the buffer before WSPR";
+                } else if (playback.pttFault()) {
+                    message = "Cannot arm WSPR: " + playback.error();
+                } else if (centerFrequency < 1400.0 || centerFrequency > 1600.0) {
+                    message = "Set WSPR audio center to 1400-1600 Hz";
+                } else {
+                    const std::string call = options.wsprCall.empty()
+                        ? settings.callSign : options.wsprCall;
+                    std::string grid = options.wsprGrid.empty()
+                        ? settings.reporterLocator : options.wsprGrid;
+                    if (options.wsprGrid.empty() && grid.size() == 6) grid.resize(4);
+                    std::string detail;
+                    if (!rtty::modems::wspr::encode(call, grid, options.wsprDbm,
+                                                    wsprTones, detail)) {
+                        message = "Cannot arm WSPR: " + detail;
+                    } else {
+                        playback.clearError();
+                        wsprMessage = call + " " + grid + " "
+                            + std::to_string(options.wsprDbm) + " dBm";
+                        wsprWall = std::chrono::system_clock::now();
+                        wsprSteady = std::chrono::steady_clock::now();
+                        wsprSlot = rtty::modems::wspr::nextSlot(wsprWall + std::chrono::seconds(2));
+                        wsprEnabled = true;
+                        message = "WSPR armed; F2 stops";
+                    }
+                }
+                continue;
+            }
+            if (wsprEnabled) {
+                if (key == KEY_F(10)) {
+                    quit = true;
+                    continue;
+                }
+                if (key != ERR) {
+                    message = "Stop WSPR with F2 before other actions";
+                    continue;
+                }
+                const auto now = std::chrono::system_clock::now();
+                const auto action = rtty::modems::wspr::slotAction(now, wsprSlot, wsprSending);
+                if (action == rtty::modems::wspr::SlotAction::Start
+                        || action == rtty::modems::wspr::SlotAction::Missed) {
+                    if (action == rtty::modems::wspr::SlotAction::Missed) {
+                        wsprEnabled = false;
+                        message = "WSPR stopped: missed UTC slot";
+                        continue;
+                    }
+                    encoder = std::make_unique<rtty::modems::wspr::TransmitModem>(
+                        kSampleRate, centerFrequency, wsprTones);
+                    if (!pttPort.empty()) serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+                    wsprSending = true;
+                    playback.start(selectedDevice, *encoder, serialPtt.get(),
+                                   wsprSlot + std::chrono::seconds(1));
+                    message = "Opening audio output for WSPR";
+                }
+                continue;
+            }
+            if (key != ERR && key != KEY_F(10) && key != KEY_F(12)
+                    && key != KEY_F(4) && key != KEY_F(11)
+                    && key != KEY_F(1) && key != KEY_F(9)
+                    && key != KEY_UP && key != KEY_DOWN && key != KEY_F(3)
+                    && !(wavActive && (key == KEY_F(2) || key == kCtrlR))
+                    && rtty::tui::tuningStep(key) == 0) {
+                message = "WSPR uses the configured callsign, grid and --wspr-dbm";
+                continue;
+            }
         }
         if (beaconEnabled) {
             if (key == kCtrlX || key == KEY_F(2)) {

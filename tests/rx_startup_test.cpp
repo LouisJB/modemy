@@ -120,8 +120,9 @@ public:
         }
     }
 
-    bool waitFor(const std::string& text) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    bool waitFor(const std::string& text,
+                 std::chrono::seconds timeout = std::chrono::seconds(5)) {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
         while (std::chrono::steady_clock::now() < deadline) {
             if (output_.find(text) != std::string::npos) {
                 return true;
@@ -837,6 +838,73 @@ bool testTxBeacon(const char* executable, const std::filesystem::path& home) {
     return invalid.waitFor("Invalid beacon interval") && invalid.exitsWith(2);
 }
 
+bool createWav(const std::filesystem::path& path);
+
+bool testTxWspr(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"AJ4VD\"\n"
+                  "reporter_locator=\"EL89\"\nmodem=\"WSPR-2 TX\"\n";
+    }
+    Receiver tx(executable, home, true, false, true, false, "xterm", nullptr,
+                "--center", "1500", "--wspr-dbm", "3");
+    if (!tx.waitFor("AJ4VD EL89 3 dBm") || !tx.send("\033OQ")
+            || !tx.waitFor("WSPR RX") || !tx.send("A")
+            || !tx.waitFor("Stop WSPR with F2") || !tx.send("\033OQ")
+            || !tx.waitFor("WSPR stopped") || !tx.send("\033[21~")
+            || !tx.exitsWith(0)) return false;
+    Receiver missing(executable, home, true, false, true, false, "xterm", nullptr,
+                     "--center", "1500");
+    if (!missing.waitFor("<--wspr-dbm required>") || !missing.send("\033OQ")
+            || !missing.waitFor("WSPR power must be") || !missing.send("\033[21~")
+            || !missing.exitsWith(0)) return false;
+    const auto wav = home / "input.wav";
+    if (!createWav(wav)) return false;
+    Receiver loaded(executable, home, true, false, true, false, "xterm", nullptr,
+                    "--center", "1500", "--wspr-dbm", "3",
+                    {"--play-wav", wav.string()});
+    if (!loaded.waitFor("WAV LOADED") || !loaded.send("\033OQ")
+            || !loaded.waitFor("unload WAV") || !loaded.send("\014")
+            || !loaded.waitFor("WAV unloaded") || !loaded.send("\033OQ")
+            || !loaded.waitFor("WSPR RX")) return false;
+    loaded.clearOutput();
+    if (!loaded.send("\033OQ") || !loaded.waitFor("stopped") || !loaded.send("\033[21~")
+            || !loaded.exitsWith(0)) return false;
+    Receiver playing(executable, home, true, false, true, false, "xterm", nullptr,
+                     "--center", "1500", "--wspr-dbm", "3",
+                     {"--play-wav", wav.string(), "--send-immediately"});
+    if (!playing.waitFor("WAV PLAYBACK") || !playing.send("\033OQ")
+            || !playing.waitFor("Transmission stopped") || !playing.send("\033[21~")
+            || !playing.exitsWith(0)) return false;
+    Receiver invalid(executable, home, true, false, false, false, "xterm", nullptr,
+                     "--wspr-dbm", "5");
+    return invalid.waitFor("WSPR dBm must be") && invalid.exitsWith(2);
+}
+
+bool testTxWsprCycle(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream common(home / ".modemy" / "common.conf");
+        common << "modemy-common 1\ncall_sign=\"AJ4VD\"\n"
+                  "reporter_locator=\"EL89\"\nmodem=\"WSPR-2 TX\"\n";
+    }
+    Receiver tx(executable, home, true, false, true, false, "xterm", nullptr,
+                "--center", "1500", "--wspr-dbm", "3");
+    if (!tx.waitFor("AJ4VD EL89 3 dBm") || !tx.send("\033OQ")
+            || !tx.waitFor("WSPR RX")
+            || !tx.waitFor("transmitting; F2 stops", std::chrono::seconds(130))) return false;
+    const auto first = std::chrono::steady_clock::now();
+    if (!tx.waitFor("WSPR sent; receiving until next slot", std::chrono::seconds(90)))
+        return false;
+    tx.clearOutput();
+    if (!tx.waitFor("transmitting; F2 stops", std::chrono::seconds(220))) return false;
+    const auto interval = std::chrono::steady_clock::now() - first;
+    return interval >= std::chrono::seconds(238) && interval <= std::chrono::seconds(242)
+        && tx.send("\033OQ") && tx.waitFor("stopped")
+        && tx.send("\033[21~") && tx.exitsWith(0);
+}
+
 bool testCwUi(const char* rxExecutable, const char* txExecutable,
               const std::filesystem::path& home) {
     std::filesystem::create_directories(home / ".modemy");
@@ -1446,6 +1514,8 @@ int main(int argc, char** argv) {
     const bool testContact = argc == 3 && std::string(argv[1]) == "--tx-contact";
     const bool testClosing = argc == 3 && std::string(argv[1]) == "--tx-closing";
     const bool testBeacon = argc == 3 && std::string(argv[1]) == "--tx-beacon";
+    const bool testWspr = argc == 3 && std::string(argv[1]) == "--tx-wspr";
+    const bool testWsprCycle = argc == 3 && std::string(argv[1]) == "--tx-wspr-cycle";
     const bool testAudio = argc == 3 && std::string(argv[1]) == "--tx-audio";
     const bool testLogging = argc == 3 && std::string(argv[1]) == "--tx-log";
     const bool testDisplay = argc == 3 && std::string(argv[1]) == "--rx-display";
@@ -1453,7 +1523,8 @@ int main(int argc, char** argv) {
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
     const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
-    if (argc != 2 && !testTx && !testContact && !testClosing && !testBeacon && !testAudio && !testLogging
+    if (argc != 2 && !testTx && !testContact && !testClosing && !testBeacon && !testWspr
+            && !testWsprCycle && !testAudio && !testLogging
             && !testDisplay && !testTxWav && !testRxWav
             && !testRxReporting && !testCommon && !testCw && !testWaterfall) {
         std::cerr << "Expected receiver fixture path or a test mode and fixture path\n";
@@ -1473,6 +1544,8 @@ int main(int argc, char** argv) {
         : testContact ? testTxContact(argv[2], directory / "tx-contact")
         : testClosing ? testTxClosingTemplate(argv[2], directory / "tx-closing")
         : testBeacon ? testTxBeacon(argv[2], directory / "tx-beacon")
+        : testWspr ? testTxWspr(argv[2], directory / "tx-wspr")
+        : testWsprCycle ? testTxWsprCycle(argv[2], directory / "tx-wspr-cycle")
         : testAudio ? testTxAudio(argv[2], directory / "tx-audio")
         : testLogging ? testTxAdifLog(argv[2], directory / "tx-log")
         : testRxReporting ? testReporting(argv[2], directory / "reporting")

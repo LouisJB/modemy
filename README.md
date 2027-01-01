@@ -8,7 +8,7 @@ to exchange audio with a radio or virtual audio device.
 
 Select a mode with `F12`; RX and TX are configured independently. FT8 Monitor,
 FT4 Monitor, and WSPR-2 Monitor are receive-only and appear only in the RX mode list.
-CW is transmit-only and appears only in the TX mode list.
+CW and WSPR-2 TX are transmit-only and appear only in the TX mode list.
 
 | Mode | Rate and characteristics |
 | --- | --- |
@@ -32,6 +32,7 @@ CW is transmit-only and appears only in the TX mode list.
 | FT8 Monitor | 8-GFSK; decodes standard FT8 messages across 200-3000 Hz |
 | FT4 Monitor | 4-GFSK; receive-only FT4, 200-3000 Hz |
 | WSPR-2 Monitor | 4-FSK; experimental two-minute WSPR reception, 1250-1750 Hz |
+| WSPR-2 TX | 4-FSK; experimental, UTC-scheduled WSPR transmission |
 
 See the mode notes below for implementation and interoperability limitations.
 
@@ -355,6 +356,7 @@ squelch if it interferes with reception.
 ## Transmitter controls
 
 - `F2`: Start or stop transmission (retain unsent text for the next start)
+  or arm/stop repeated transmissions in WSPR-2 TX
 - `Ctrl+T`: Start transmission
 - `Ctrl+G`: Start or stop a steady tune tone
 - `Ctrl+R`: Finish queued text, then stop transmission and clear the buffer
@@ -485,6 +487,50 @@ startup; check the buffer after stopping an interrupted beacon.
 automatic safety system.** Monitor the frequency, confirm your radio and PTT
 settings, SWR, duty cycle and applicable operating rules before enabling it.
 The SWR display does not automatically stop TX.
+
+### WSPR-2 transmission
+
+WSPR-2 TX is experimental. It sends a standard callsign, four-character grid
+and advertised RF power; compound callsigns and free text are not supported.
+Configure a synchronized UTC clock with NTP, and select the WSPR dial
+frequency in USB/data mode on the radio. For example, 20 m WSPR normally uses
+14.095600 MHz USB and an audio center within 1400-1600 Hz.
+
+Start TX with your own station details and actual RF power in dBm, for example:
+
+```sh
+./run-tx.sh --center 1500 --wspr-call K1ABC --wspr-grid FN42 --wspr-dbm 30
+```
+
+`--wspr-dbm` is required each run; allowed values are 0-60 ending in 0, 3 or
+7. It advertises power but does **not** set or measure the radio's power.
+`--wspr-call` and `--wspr-grid` can be omitted when the callsign and locator
+are configured in shared settings; a configured six-character locator uses its
+first four characters. Command-line grids must have exactly four characters.
+These WSPR options are not saved.
+
+Select `WSPR-2 TX` with `F12`, clear the text buffer with `F3` and unload any
+WAV with `Ctrl+L`, then
+press `F2` to arm. It starts at the next even-minute UTC slot with sufficient
+lead time, transmits for about 111 seconds, releases configured RTS PTT and
+leaves the following entire two-minute slot for reception. It then repeats
+every four minutes until `F2`, `Ctrl+X` or `F10` stops it. `WSPR RX` shows
+the countdown; the separate RX application must be running to decode received
+signals. Other controls are locked while armed. WSPR does not send RSID or use
+the text beacon, and arming is never saved across restarts.
+
+Audio, PTT, underrun, missed-start, clock-jump, slot-overrun or TX time-limit
+errors stop repeating. If RTS PTT is not configured, Modemy cannot control
+external PTT; verify that your radio or VOX actually returns to receive.
+Timing uses PortAudio's reported output latency, which may be inaccurate:
+check the transmitted timing with an independent receiver. The implementation
+has reference-vector, synthetic-audio and simulated PTT tests, but has **not**
+been verified on air or against real radio hardware. Start into a dummy load.
+Check the radio's power, duty-cycle capability, SWR and applicable rules;
+this mode does not detect occupied frequencies or automatically stop for SWR.
+To exercise two real-time slots with fake audio and no radio, run
+`./build/rx_startup_test --tx-wspr-cycle ./build/tx_tuning_fixture` after
+building; this optional test takes approximately four to six minutes.
 
 ### CW transmission
 

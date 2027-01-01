@@ -5,7 +5,9 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <chrono>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -22,7 +24,8 @@ public:
     AudioPlayback& operator=(const AudioPlayback&) = delete;
 
     // The optional PTT object must remain alive until playback has stopped.
-    void start(int deviceIndex, TransmitModem& modem, Ptt* ptt = nullptr);
+    void start(int deviceIndex, TransmitModem& modem, Ptt* ptt = nullptr,
+               std::optional<std::chrono::system_clock::time_point> audioStart = std::nullopt);
     void stop();
     bool finishAfterQueue();
     bool requested() const;
@@ -39,7 +42,8 @@ public:
     void setRecorder(WavRecorder* recorder);
 
 private:
-    void run(int deviceIndex, TransmitModem& modem, Ptt* ptt);
+    void run(int deviceIndex, TransmitModem& modem, Ptt* ptt,
+             std::optional<std::chrono::system_clock::time_point> audioStart);
     void setError(const std::string& message);
     void appendError(const std::string& message);
 

@@ -32,7 +32,7 @@ bool testAdif(const std::filesystem::path& directory) {
         return false;
     }
     for (const auto& modem : rtty::modemCatalog()) {
-        if (!modem.transmitSupported) continue;
+        if (!modem.transmitSupported || modem.family == rtty::ModemFamily::Wspr) continue;
         contact.modem = modem.name;
         if (!rtty::adifRecord(contact, record, error)) {
             std::cerr << modem.name << ": " << error << '\n';

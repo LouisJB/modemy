@@ -18,7 +18,8 @@ AudioPlayback::~AudioPlayback() {
     stop();
 }
 
-void AudioPlayback::start(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
+void AudioPlayback::start(int deviceIndex, TransmitModem& modem, Ptt* ptt,
+                          std::optional<std::chrono::system_clock::time_point> audioStart) {
     if (requested_.load()) {
         return;
     }
@@ -37,7 +38,7 @@ void AudioPlayback::start(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
     stopRequested_.store(false);
     requested_.store(true);
     thread_ = std::thread(&AudioPlayback::run, this, deviceIndex,
-                          std::ref(modem), ptt);
+                          std::ref(modem), ptt, audioStart);
 }
 
 void AudioPlayback::stop() {
@@ -133,7 +134,8 @@ void AudioPlayback::appendError(const std::string& message) {
     error_ += message;
 }
 
-void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
+void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt,
+                        std::optional<std::chrono::system_clock::time_point> audioStart) {
     const auto device = static_cast<PaDeviceIndex>(deviceIndex);
     const PaDeviceInfo* deviceInfo = Pa_GetDeviceInfo(device);
     if (deviceInfo == nullptr || deviceInfo->maxOutputChannels < 1) {
@@ -191,6 +193,41 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
         ready = !stopRequested_.load();
     }
 
+    std::optional<std::chrono::system_clock::time_point> scheduledDeadline;
+    if (ready && audioStart) {
+        const PaStreamInfo* info = Pa_GetStreamInfo(stream);
+        if (info == nullptr || !std::isfinite(info->outputLatency)
+                || info->outputLatency < 0.0 || info->outputLatency > 1.0) {
+            appendError("Cannot schedule TX: audio output latency unavailable or excessive");
+            ready = false;
+        } else {
+            using namespace std::chrono;
+            const auto deadline = *audioStart - duration_cast<system_clock::duration>(
+                duration<double>(info->outputLatency));
+            scheduledDeadline = deadline;
+            const auto wallStart = system_clock::now();
+            const auto steadyStart = steady_clock::now();
+            const auto steadyDeadline = steadyStart
+                + duration_cast<steady_clock::duration>(deadline - wallStart);
+            {
+                std::unique_lock<std::mutex> lock(stopMutex_);
+                stopCondition_.wait_until(lock, steadyDeadline,
+                                         [this] { return stopRequested_.load(); });
+            }
+            const auto wallNow = system_clock::now();
+            const auto steadyNow = steady_clock::now();
+            const auto clockDifference = (wallNow - wallStart)
+                - duration_cast<system_clock::duration>(steadyNow - steadyStart);
+            if (stopRequested_.load()) {
+                ready = false;
+            } else if (std::abs(duration<double>(clockDifference).count()) > 0.1
+                    || wallNow > deadline + milliseconds(100)) {
+                appendError("Cannot schedule TX: UTC clock changed or audio start was late");
+                ready = false;
+            }
+        }
+    }
+
     bool streamStarted = false;
     if (ready) {
         error = Pa_StartStream(stream);
@@ -201,6 +238,11 @@ void AudioPlayback::run(int deviceIndex, TransmitModem& modem, Ptt* ptt) {
         } else {
             streamStarted = true;
         }
+    }
+    if (ready && scheduledDeadline
+            && std::chrono::system_clock::now() > *scheduledDeadline + std::chrono::milliseconds(100)) {
+        appendError("Cannot schedule TX: audio stream started late");
+        ready = false;
     }
 
     if (ready && !stopRequested_.load()) {

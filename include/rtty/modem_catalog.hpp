@@ -52,11 +52,12 @@ struct ModemSettings {
     double cwWordsPerMinute = 20.0;
 };
 
-const std::array<ModemDescriptor, 20>& modemCatalog();
+const std::array<ModemDescriptor, 21>& modemCatalog();
 double modemRangeValue(const ModemDescriptor& modem, double rttyShift);
 double modemHalfSpan(const ModemDescriptor& modem, double rttyShift);
 std::unique_ptr<ReceiveModem> createReceiveModem(
     const ModemDescriptor& modem, const ModemSettings& settings);
+// WSPR TX requires a validated message and is constructed separately.
 std::unique_ptr<TransmitModem> createTransmitModem(
     const ModemDescriptor& modem, const ModemSettings& settings);
 

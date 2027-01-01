@@ -62,8 +62,9 @@ bool testAssignments() {
         std::cerr << "THOR22 RSID assignment mismatch\n";
         return false;
     }
-    if (rtty::rsid::codeForMode("SCAMPFSK", 100.0 / 3.0)) {
-        std::cerr << "Unexpected SCAMPFSK RSID assignment\n";
+    if (rtty::rsid::codeForMode("SCAMPFSK", 100.0 / 3.0)
+            || rtty::rsid::codeForMode("WSPR-2 TX", 12000.0 / 8192.0)) {
+        std::cerr << "Unexpected RSID assignment\n";
         return false;
     }
     const auto& modems = rtty::modemCatalog();
@@ -85,7 +86,8 @@ bool testAssignments() {
     }
     for (const auto& modem : modems) {
         if (!modem.transmitSupported || modem.family == rtty::ModemFamily::Scamp
-                || modem.family == rtty::ModemFamily::Cw) continue;
+                || modem.family == rtty::ModemFamily::Cw
+                || modem.family == rtty::ModemFamily::Wspr) continue;
         const auto code = rtty::rsid::codeForMode(
             modem.name, modem.adjustableBaud ? 45.45 : modem.fixedBaudRate);
         if (!code || !rtty::rsid::modeForCode(*code)) {

@@ -17,6 +17,8 @@ controls, configuration, mode details, and interoperability limitations.
 - RX-only FT4 monitor across 200-3000 Hz, with 7.5-second slots; FT4 RX has
   been tested on air.
 - Experimental RX-only WSPR-2 monitor with UTC-aligned slot decoding.
+- Experimental WSPR-2 TX with UTC-aligned alternate-slot transmission and an
+  intervening receive slot; real-radio and on-air tests remain outstanding.
 - Optional PSK Reporter uploads for FT8, FT4 and WSPR-2, including approximate FT8
   SNR when available. FT8 and FT4 reporting has been checked with a real radio;
   live WSPR-2 delivery has not been independently verified.
@@ -83,6 +85,9 @@ controls, configuration, mode details, and interoperability limitations.
   needed. It scans lowest-tone frequencies of approximately 1250-1750 Hz and
   does not measure SNR, correct drift, subtract signals, or resolve hashed
   callsigns. Decoded dBm is the transmitter's advertised power, not RX SNR.
+- WSPR-2 TX supports standard callsign/grid/power messages only. Its encoder has
+  independent-vector and synthetic-audio coverage; output timing, PTT, and
+  interoperability have not been verified with a real radio or on air.
 - WAV input is not supported for the FT8, FT4 and WSPR-2 slot monitors yet.
 
 Development priorities are stability, preserving existing functionality, and

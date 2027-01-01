@@ -56,6 +56,11 @@ PaError Pa_OpenStream(PaStream** stream, const PaStreamParameters*,
 }
 
 PaError Pa_StartStream(PaStream*) { return paNoError; }
+const PaStreamInfo* Pa_GetStreamInfo(PaStream*) {
+    static PaStreamInfo info{};
+    info.outputLatency = 0.1;
+    return &info;
+}
 PaError Pa_StopStream(PaStream*) { return paNoError; }
 PaError Pa_AbortStream(PaStream*) { return paNoError; }
 PaError Pa_CloseStream(PaStream*) { return paNoError; }

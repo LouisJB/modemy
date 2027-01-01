@@ -86,7 +86,7 @@ private:
     std::size_t prefixOffset_ = 0;
 };
 
-constexpr std::array<ModemDescriptor, 20> kModems = {{
+constexpr std::array<ModemDescriptor, 21> kModems = {{
     {
         "RTTY",
         "RTTY RX  |  ITA2  |  Goertzel",
@@ -357,6 +357,22 @@ constexpr std::array<ModemDescriptor, 20> kModems = {{
         false
     },
     {
+        "WSPR-2 TX",
+        "WSPR-2 TX is transmit-only",
+        "WSPR-2 TX  |  4-FSK  |  experimental",
+        "Two-minute UTC-scheduled WSPR transmission",
+        "TX only",
+        "BW",
+        ModemFamily::Wspr,
+        false,
+        false,
+        12000.0 / 8192.0,
+        4.0 * 12000.0 / 8192.0,
+        1.5 * 12000.0 / 8192.0,
+        true,
+        false
+    },
+    {
         "CW",
         "CW is transmit-only",
         "CW TX  |  Morse  |  audio only",
@@ -376,7 +392,7 @@ constexpr std::array<ModemDescriptor, 20> kModems = {{
 
 }  // namespace
 
-const std::array<ModemDescriptor, 20>& modemCatalog() {
+const std::array<ModemDescriptor, 21>& modemCatalog() {
     return kModems;
 }
 
@@ -451,6 +467,9 @@ std::unique_ptr<TransmitModem> createTransmitModem(
         const ModemDescriptor& modem, const ModemSettings& settings) {
     if (!modem.transmitSupported) {
         throw std::invalid_argument("Selected modem is receive-only");
+    }
+    if (modem.family == ModemFamily::Wspr) {
+        throw std::invalid_argument("WSPR requires a validated scheduled message");
     }
     std::unique_ptr<TransmitModem> transmitter;
     if (modem.family == ModemFamily::Cw) {

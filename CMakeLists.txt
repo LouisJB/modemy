@@ -120,6 +120,7 @@ target_link_libraries(modem_ft8 PUBLIC ft8_decoder Threads::Threads)
 add_library(modem_wspr
     src/modems/wspr/decode.cpp
     src/modems/wspr/receive.cpp
+    src/modems/wspr/transmit.cpp
 )
 target_include_directories(modem_wspr PUBLIC include)
 target_compile_options(modem_wspr PRIVATE -Wall -Wextra -Wpedantic)
@@ -401,6 +402,9 @@ set_tests_properties(tx_closing_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_beacon_ui_test
     COMMAND rx_startup_test --tx-beacon $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_beacon_ui_test PROPERTIES TIMEOUT 30)
+add_test(NAME tx_wspr_ui_test
+    COMMAND rx_startup_test --tx-wspr $<TARGET_FILE:tx_tuning_fixture>)
+set_tests_properties(tx_wspr_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_audio_test
     COMMAND rx_startup_test --tx-audio $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_audio_test PROPERTIES TIMEOUT 30)

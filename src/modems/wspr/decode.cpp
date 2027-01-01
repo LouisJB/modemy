@@ -1,4 +1,5 @@
 #include "rtty/modems/wspr/decode.hpp"
+#include "rtty/modems/wspr/wire.hpp"
 
 #include <fft/kiss_fftr.h>
 
@@ -26,11 +27,7 @@ constexpr int kLastBin = 2396;
 constexpr int kBins = kLastBin - kFirstBin + 1;
 constexpr int kFirstCandidate = 1707;
 constexpr int kLastCandidate = 2389;
-constexpr char kSync[] =
-    "110000001000111000100101111000000010010100000010110011010001101000"
-    "011010101010010010110001101010001000001001001110110011010001110000"
-    "010100110000000110101100011000";
-static_assert(sizeof(kSync) == kSymbols + 1);
+static_assert(kSymbolCount == kSymbols);
 
 bool stopped(const std::function<bool()>& cancelled) {
     return cancelled && cancelled();
