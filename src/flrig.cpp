@@ -36,7 +36,9 @@ xmlNode* element(xmlNode* node, const char* name) {
     return nullptr;
 }
 
-std::optional<std::string> parseResponse(const std::string& response, bool integer) {
+enum class ResponseType { String, Integer, StringOrInteger };
+
+std::optional<std::string> parseResponse(const std::string& response, ResponseType type) {
     xmlDoc* document = xmlReadMemory(response.data(), static_cast<int>(response.size()),
                                     "flrig.xml", nullptr,
                                     XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
@@ -53,9 +55,11 @@ std::optional<std::string> parseResponse(const std::string& response, bool integ
     if (value != nullptr) {
         for (xmlNode* child = value->children; child != nullptr; child = child->next) {
             if (child->type != XML_ELEMENT_NODE) continue;
-            const bool accepted = integer
-                ? xmlStrEqual(child->name, BAD_CAST "i4") || xmlStrEqual(child->name, BAD_CAST "int")
-                : xmlStrEqual(child->name, BAD_CAST "string");
+            const bool isString = xmlStrEqual(child->name, BAD_CAST "string");
+            const bool isInteger = xmlStrEqual(child->name, BAD_CAST "i4")
+                || xmlStrEqual(child->name, BAD_CAST "int");
+            const bool accepted = (type != ResponseType::Integer && isString)
+                || (type != ResponseType::String && isInteger);
             if (string != nullptr || !accepted) {
                 invalidType = true;
                 break;
@@ -75,7 +79,7 @@ std::optional<std::string> parseResponse(const std::string& response, bool integ
 }
 
 std::optional<std::string> request(CURL* curl, const char* method, std::string& failure,
-                                   bool integer = false) {
+                                   ResponseType type = ResponseType::String) {
     std::string response;
     const std::string body = std::string("<?xml version=\"1.0\"?><methodCall><methodName>")
         + method + "</methodName><params/></methodCall>";
@@ -90,7 +94,7 @@ std::optional<std::string> request(CURL* curl, const char* method, std::string& 
     else if (status != 200)
         failure = std::string(method) + ": HTTP error " + std::to_string(status);
     else {
-        auto value = parseResponse(response, integer);
+        auto value = parseResponse(response, type);
         if (value) return value;
         failure = std::string(method) + ": invalid XML-RPC response";
     }
@@ -102,7 +106,7 @@ std::optional<FlrigMeter> readMeter(CURL* curl, bool transmitting) {
     // Short timeout so a slow meter cannot age out the VFO samples.
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 500L);
     if (!transmitting) {
-        const auto ptt = request(curl, "rig.get_ptt", ignored, true);
+        const auto ptt = request(curl, "rig.get_ptt", ignored, ResponseType::Integer);
         if (!ptt || (*ptt != "0" && *ptt != "1")) return std::nullopt;
         transmitting = *ptt == "1";
     }
@@ -113,6 +117,27 @@ std::optional<FlrigMeter> readMeter(CURL* curl, bool transmitting) {
     if (parsed.ec != std::errc{} || parsed.ptr != text->data() + text->size()
             || value < 0 || value > 100) return std::nullopt;
     return FlrigMeter{transmitting, value};
+}
+
+std::optional<double> readPowerWatts(CURL* curl) {
+    std::string ignored;
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 250L);
+    const auto scaleText = request(curl, "rig.get_pwrmeter_scale", ignored,
+                                   ResponseType::StringOrInteger);
+    if (!scaleText) return std::nullopt;
+    int scale = 0;
+    const auto parsedScale = std::from_chars(
+        scaleText->data(), scaleText->data() + scaleText->size(), scale);
+    if (parsedScale.ec != std::errc{} || parsedScale.ptr != scaleText->data() + scaleText->size()
+            || scale <= 0) return std::nullopt;
+    const auto powerText = request(curl, "rig.get_pwrmeter", ignored);
+    if (!powerText) return std::nullopt;
+    int power = 0;
+    const auto parsedPower = std::from_chars(
+        powerText->data(), powerText->data() + powerText->size(), power);
+    if (parsedPower.ec != std::errc{} || parsedPower.ptr != powerText->data() + powerText->size()
+            || power < 0) return std::nullopt;
+    return static_cast<double>(power) / scale;
 }
 
 struct CurlGlobal {
@@ -239,8 +264,21 @@ std::optional<FlrigMeter> FlrigVfo::meter() const {
     return meter_;
 }
 
+std::optional<double> FlrigVfo::powerWatts() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = std::chrono::system_clock::now();
+    if (!transmitting_ || !error_.empty() || !powerWatts_
+            || now < powerTime_ || now - powerTime_ > kMaxAge)
+        return std::nullopt;
+    return powerWatts_;
+}
+
 void FlrigVfo::setTransmitting(bool transmitting) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (transmitting_ != transmitting) {
+        ++transmitGeneration_;
+        powerWatts_.reset();
+    }
     transmitting_ = transmitting;
 }
 
@@ -265,10 +303,14 @@ void FlrigVfo::run() {
         auto sampleTime = std::chrono::system_clock::now();
         std::chrono::system_clock::time_point modeTime{};
         std::optional<FlrigMeter> meter;
+        double powerWatts = 0.0;
+        bool powerAvailable = false;
         bool transmitting = false;
+        std::uint64_t transmitGeneration = 0;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             transmitting = transmitting_;
+            transmitGeneration = transmitGeneration_;
         }
         CURL* curl = curl_easy_init();
         if (curl == nullptr) {
@@ -320,6 +362,12 @@ void FlrigVfo::run() {
                                 hz = frequency;
                                 rigName = *before;
                                 meter = readMeter(curl, transmitting);
+                                if (transmitting) {
+                                    if (const auto reading = readPowerWatts(curl)) {
+                                        powerWatts = *reading;
+                                        powerAvailable = true;
+                                    }
+                                }
                             }
                             else if (after) failure = "flrig transceiver changed or went offline";
                         }
@@ -342,6 +390,13 @@ void FlrigVfo::run() {
         modeTime_ = modeTime;
         meter_ = meter;
         meterTime_ = now;
+        if (transmitting && transmitting_ && transmitGeneration == transmitGeneration_
+                && powerAvailable) {
+            powerWatts_ = powerWatts;
+        } else {
+            powerWatts_.reset();
+        }
+        powerTime_ = now;
         if (!rigName.empty()) transceiver_ = std::move(rigName);
         ready_.notify_all();
         if (ready_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_; })) return;

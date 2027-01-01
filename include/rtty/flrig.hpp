@@ -34,7 +34,8 @@ public:
     std::string modeError() const;
     std::string transceiver() const;
     std::optional<FlrigMeter> meter() const;
-    // Forces SWR polling when PTT is keyed outside flrig's knowledge.
+    std::optional<double> powerWatts() const;
+    // Forces TX meter polling when PTT is keyed outside flrig's knowledge.
     void setTransmitting(bool transmitting);
     FlrigVfoId vfo() const { return vfo_; }
     std::string error() const;
@@ -58,7 +59,10 @@ private:
     std::chrono::system_clock::time_point modeTime_{};
     std::optional<FlrigMeter> meter_;
     std::chrono::system_clock::time_point meterTime_{};
+    std::optional<double> powerWatts_;
+    std::chrono::system_clock::time_point powerTime_{};
     bool transmitting_ = false;
+    std::uint64_t transmitGeneration_ = 0;
     bool stopping_ = false;
     std::thread worker_;
 };

@@ -578,7 +578,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
             const std::string& message, bool tuneMode, double totMinutes, bool beaconEnabled,
-            std::optional<std::chrono::seconds> beaconRemaining,
+            bool showBeaconCountdown, std::chrono::seconds beaconRemaining,
             const std::string& callSign, bool wavLoaded, bool wavActive,
             bool recording, const std::string& contactCallsign,
             bool editingContact, const std::string& contactDraft,
@@ -635,8 +635,8 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         : tuneMode ? (active ? "TUNING" : "OPENING TUNE")
         : active ? "TRANSMITTING"
         : (opening ? "OPENING" : "STOPPED");
-    if (beaconEnabled && !active && !opening && beaconRemaining) {
-        state += " " + std::to_string(beaconRemaining->count()) + "s";
+    if (beaconEnabled && !active && !opening && showBeaconCountdown) {
+        state += " " + std::to_string(beaconRemaining.count()) + "s";
     }
     const short statePair = active ? kPairActive
         : (opening ? kPairWarning : kPairError);
@@ -737,6 +737,25 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     mvprintw(4, 11, "%zu / %zu characters", view.text.size(), kMaximumTextLength);
     mvprintw(4, 40, "PTT %s", playback.pttFault() ? "ERROR"
              : (playback.pttKeyed() ? "KEYED" : (pttPort.empty() ? "OFF" : "RTS")));
+    if (flrig && columns >= 66) {
+        const auto power = active ? flrig->powerWatts() : std::nullopt;
+        std::string text = "--";
+        if (power) {
+            if (*power >= 10000.0) {
+                text = ">9999W";
+            } else {
+                std::ostringstream value;
+                value << std::fixed << std::setprecision(1) << *power << 'W';
+                text = value.str();
+            }
+        }
+        attron(style(kPairInfo, A_BOLD));
+        mvaddstr(4, 53, "PWR");
+        attroff(style(kPairInfo, A_BOLD));
+        attron(style(kPairActive, A_BOLD));
+        mvaddnstr(4, 57, text.c_str(), std::min(9, columns - 57));
+        attroff(style(kPairActive, A_BOLD));
+    }
     mvprintw(4, 66, "[Ctrl+N] RSID %s", txRsidEnabled ? "ON" : "OFF");
     if (txRsidEnabled && !rtty::rsid::codeForMode(modem.name, baudRate)) {
         attron(style(kPairWarning, A_BOLD));
@@ -1195,16 +1214,19 @@ int main(int argc, char** argv) {
             ? cwWordsPerMinute : modem.adjustableBaud ? baudRate : modem.fixedBaudRate;
         const double activeRangeValue =
             rtty::modemRangeValue(modem, options.shift);
-        const auto beaconRemaining = beaconEnabled && !beaconSending && beaconNext
-            ? std::optional<std::chrono::seconds>(rtty::secondsUntil(*beaconNext, timerNow))
-            : std::nullopt;
+        const bool showBeaconCountdown = beaconEnabled && !beaconSending && beaconNext.has_value();
+        std::chrono::seconds beaconRemaining{0};
+        if (beaconNext) {
+            beaconRemaining = rtty::secondsUntil(*beaconNext, timerNow);
+        }
         drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
                playback.outputLevel(), pttPort, settings.txRsidEnabled, rsidSkipped,
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
-               message, tuneMode, options.totMinutes, beaconEnabled, beaconRemaining, settings.callSign,
+               message, tuneMode, options.totMinutes, beaconEnabled,
+               showBeaconCountdown, beaconRemaining, settings.callSign,
                loadedWav != nullptr, wavActive, recorder.active(), contactCallsign,
                editingContact, contactDraft, contactError, templateError,
                logPreview, logError, flrig.get(), settings.reporterDialHz);

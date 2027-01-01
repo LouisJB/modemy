@@ -943,20 +943,24 @@ running flrig using test audio. In a real-radio setup, RX, TX and PTT worked,
 and the displayed VFO frequency and mode matched the radio. This does not
 verify every VFO or rig driver; further logging and radio tests are useful.
 
-#### S-meter and SWR meter
+#### S-meter, SWR and TX power
 
 With flrig configured, RX shows the rig's S-meter (`S`) beside the RMS meter,
-and TX shows the SWR beside the output level while it is transmitting. Both are
-read about once a second, so they lag the radio and can miss short peaks.
-Narrow terminals show only the value. TX turns the SWR yellow from 2:1, and red
-with a status-line warning from 3:1. This is a display only: it **does not stop
-or reduce transmission**, so keep watching the radio's own meter and protection.
+and TX shows SWR and `PWR` while it is transmitting. Power is the output-meter
+reading divided by flrig's reported rig-specific scale, not the configured
+power setting. A missing or invalid reading or scale is shown as `--`. Power
+appears when the terminal is at least 66 columns wide. The meters are read
+about once a second, so they lag the radio and can miss short peaks.
+Narrow terminals show only the SWR value. TX turns the SWR yellow from 2:1, and
+red with a status-line warning from 3:1. These displays **do not stop or reduce
+transmission**, so keep watching the radio's own meter and protection.
 
-flrig reports zero when a rig driver cannot read a meter, which appears as `S0`
-or an SWR of `1.0`. Before relying on either, check that they move and agree
-with your radio. RX shows `TX` instead of the S-meter when flrig sees the rig
-transmitting; this depends on flrig's PTT setup. These meters have only been
-tested against a simulated flrig, not a real radio.
+flrig reports zero when a rig driver cannot read a meter, which can appear as
+`S0`, an SWR of `1.0`, or `0.0W`; some unsupported power meters instead report
+an unavailable scale. Before relying on a reading, check that it moves and agrees
+with your radio or a calibrated external meter. RX shows `TX` instead of the
+S-meter when flrig sees the rig transmitting; this depends on flrig's PTT setup.
+These meters have only been tested against a simulated flrig, not a real radio.
 
 Existing version 1-5 settings continue to load with squelch off; version 6
 retains its wideband squelch setting and threshold. Older settings default PSK

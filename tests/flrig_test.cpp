@@ -55,6 +55,10 @@ public:
     std::atomic<int> smeter{58};
     std::atomic<int> swr{24};
     std::atomic<bool> meterFault{false};
+    std::atomic<int> power{50};
+    std::atomic<int> powerScale{10};
+    std::atomic<bool> powerFault{false};
+    std::atomic<bool> scaleAsString{false};
     std::atomic<std::int64_t> switchAt{0};
     std::atomic<std::uint64_t> switchHz{0};
     std::atomic<unsigned> aRequests{0};
@@ -104,9 +108,14 @@ private:
                 != std::string::npos;
             const bool getSwr = input.find("<methodName>rig.get_swrmeter</methodName>")
                 != std::string::npos;
+            const bool getPower = input.find("<methodName>rig.get_pwrmeter</methodName>")
+                != std::string::npos;
+            const bool getPowerScale = input.find("<methodName>rig.get_pwrmeter_scale</methodName>")
+                != std::string::npos;
             const bool meter = getPtt || getSmeter || getSwr;
             if (input.find("POST /RPC2 ") != 0
-                    || (!xcvr && !vfoA && !vfoB && !modeA && !modeB && !meter))
+                    || (!xcvr && !vfoA && !vfoB && !modeA && !modeB && !meter
+                        && !getPower && !getPowerScale))
                 badRequest = true;
             const auto currentMode = mode.load();
             if (currentMode == 3) {
@@ -127,10 +136,14 @@ private:
                 const std::string content = currentMode == 4 ? "<string>" + value + "</string>"
                     : currentMode == 5 ? "<int>123</int>"
                     : getPtt ? "<i4>" + std::to_string(ptt.load()) + "</i4>"
+                    : getPowerScale ? (scaleAsString
+                        ? "<string>" + std::to_string(powerScale.load()) + "</string>"
+                        : "<int>" + std::to_string(powerScale.load()) + "</int>")
+                    : getPower ? std::to_string(power.load())
                     : getSmeter ? std::to_string(smeter.load())
                     : getSwr ? std::to_string(swr.load()) : value;
                 const std::string body = currentMode == 2 || (modeFault && (modeA || modeB))
-                        || (meterFault && meter)
+                        || (meterFault && meter) || (powerFault && (getPower || getPowerScale))
                     ? "<methodResponse><fault/></methodResponse>"
                     : "<?xml version=\"1.0\"?><methodResponse><params><param><value>"
                         + content + "</value></param></params></methodResponse>";
@@ -245,7 +258,10 @@ bool testUi(const char* rxExecutable, const char* txExecutable) {
     }
     if (success) {
         Terminal tx(txExecutable, home);
-        success = tx.waitFor("VFO A 14074000 Hz") && tx.waitFor("Rig: USB") && tx.send("\004")
+        success = tx.waitFor("VFO A 14074000 Hz") && tx.waitFor("Rig: USB")
+            && tx.waitFor("PWR") && tx.send("\033OQ") && tx.waitFor("5.0W")
+            && tx.send("\033OQ") && tx.waitFor("Transmission stopped")
+            && tx.send("\004")
             && tx.waitFor("Enter saves") && tx.send("N1ABC\n")
             && tx.waitFor("14.075500 MHz (USB") && tx.send("\n")
             && tx.waitFor("QSO saved to log.adi");
@@ -263,6 +279,14 @@ bool testUi(const char* rxExecutable, const char* txExecutable) {
         success = success && tx.waitFor("VFO A 14074000 Hz STALE") && tx.send("\004")
             && tx.waitFor("Cannot log QSO: flrig VFO A unavailable")
             && tx.waitFor("flrig transceiver is offline") && tx.quit();
+    }
+    if (success) {
+        server.mode = 0;
+        Terminal medium(txExecutable, home, 80);
+        success = medium.waitFor("SWR") && medium.waitFor("PWR")
+            && medium.send("\033OQ") && medium.waitFor("5.0W")
+            && medium.send("\033OQ") && medium.waitFor("Transmission stopped") && medium.quit();
+        server.mode = 1;
     }
     if (success) {
         Terminal offline(rxExecutable, home);
@@ -345,6 +369,7 @@ int main(int argc, char** argv) {
         return meter && meter->transmitting == transmitting && meter->value == value;
     };
     if (!check(waitUntil([&] { return meterIs(false, 58); }), "S-meter not read")) return 1;
+    if (!check(!vfo.powerWatts(), "Power shown while TX is stopped")) return 1;
     server.ptt = 1;
     if (!check(waitUntil([&] { return meterIs(true, 24); }), "SWR not read on PTT")) return 1;
     server.ptt = 0;
@@ -352,7 +377,45 @@ int main(int argc, char** argv) {
     vfo.setTransmitting(true);
     if (!check(!vfo.meter(), "S-meter value shown as SWR")
             || !check(waitUntil([&] { return meterIs(true, 24); }),
-                      "SWR not read for local transmit")) return 1;
+                      "SWR not read for local transmit")
+            || !check(waitUntil([&] { return vfo.powerWatts() == 5.0; }),
+                      "Scaled power not read for local transmit")) return 1;
+    server.power = 0;
+    if (!check(waitUntil([&] { return vfo.powerWatts() == 0.0; }),
+               "Valid zero power was not retained")) return 1;
+    server.power = -1;
+    if (!check(waitUntil([&] { return !vfo.powerWatts(); }),
+               "Invalid power returned a reading")) return 1;
+    server.power = 50;
+    server.powerScale = 0;
+    if (!check(waitUntil([&] { return !vfo.powerWatts(); }),
+               "Unsupported power meter returned a reading")
+            || !check(meterIs(true, 24) && vfo.frequency() == 14074000,
+                      "Unsupported power meter invalidated SWR or VFO")) return 1;
+    server.powerScale = 10;
+    server.scaleAsString = true;
+    if (!check(waitUntil([&] { return vfo.powerWatts() == 5.0; }),
+               "String power scale was not read")) return 1;
+    server.powerFault = true;
+    if (!check(waitUntil([&] { return !vfo.powerWatts(); }),
+               "Power fault retained a reading")
+            || !check(meterIs(true, 24) && vfo.frequency() == 14074000,
+                      "Power fault invalidated SWR or VFO")) return 1;
+    server.powerFault = false;
+    if (!check(waitUntil([&] { return vfo.powerWatts() == 5.0; }),
+               "Power meter did not recover")) return 1;
+    server.meterFault = true;
+    if (!check(waitUntil([&] { return !vfo.meter() && vfo.powerWatts() == 5.0; }),
+               "SWR failure invalidated power")) return 1;
+    server.meterFault = false;
+    if (!check(waitUntil([&] { return meterIs(true, 24); }),
+               "SWR did not recover")) return 1;
+    vfo.setTransmitting(false);
+    if (!check(!vfo.powerWatts(), "Power persisted after TX stopped")) return 1;
+    vfo.setTransmitting(true);
+    if (!check(!vfo.powerWatts(), "Power from previous TX was reused")
+            || !check(waitUntil([&] { return vfo.powerWatts() == 5.0; }),
+                      "Power was not read after TX restarted")) return 1;
     vfo.setTransmitting(false);
     server.meterFault = true;
     if (!check(waitUntil([&] { return !vfo.meter(); }), "Meter fault kept a reading")
