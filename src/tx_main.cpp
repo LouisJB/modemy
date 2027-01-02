@@ -761,8 +761,13 @@ void drawUi(const rtty::TransmitBuffer::View& view,
         attroff(style(meterPair, A_BOLD));
     }
     mvprintw(4, 11, "%zu / %zu characters", view.text.size(), kMaximumTextLength);
-    mvprintw(4, 40, "PTT %s", playback.pttFault() ? "ERROR"
-             : (playback.pttKeyed() ? "KEYED" : (pttPort.empty() ? "OFF" : "RTS")));
+    const bool pttFault = playback.pttFault();
+    const bool pttKeyed = playback.pttKeyed();
+    const attr_t pttStyle = pttFault || pttKeyed ? style(kPairError, A_BOLD) : 0;
+    if (pttStyle) attron(pttStyle);
+    mvprintw(4, 40, "PTT %s", pttFault ? "ERROR"
+             : (pttKeyed ? "KEYED" : (pttPort.empty() ? "OFF" : "RTS")));
+    if (pttStyle) attroff(pttStyle);
     if (flrig && columns >= 66) {
         const auto power = active ? flrig->powerWatts() : std::nullopt;
         std::string text = "--";

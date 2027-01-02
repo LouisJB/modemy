@@ -393,6 +393,22 @@ target_link_libraries(tx_tuning_fixture PRIVATE
 add_test(NAME tx_tuning_test
     COMMAND rx_startup_test --tx-tuning $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_tuning_test PROPERTIES TIMEOUT 30)
+add_executable(tx_ptt_ui_fixture
+    src/audio_playback.cpp
+    src/tx_main.cpp
+    tests/rx_startup_fake_audio.cpp
+    tests/tx_ui_fake_ptt.cpp
+)
+target_include_directories(tx_ptt_ui_fixture PRIVATE
+    ${CURSES_INCLUDE_DIRS} ${PORTAUDIO_INCLUDE_DIRS}
+)
+target_compile_options(tx_ptt_ui_fixture PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(tx_ptt_ui_fixture PRIVATE
+    modem_catalog app_settings audio_wav Threads::Threads ${CURSES_LIBRARIES}
+)
+add_test(NAME tx_ptt_ui_test
+    COMMAND rx_startup_test --tx-ptt-ui $<TARGET_FILE:tx_ptt_ui_fixture>)
+set_tests_properties(tx_ptt_ui_test PROPERTIES TIMEOUT 30)
 add_test(NAME tx_contact_ui_test
     COMMAND rx_startup_test --tx-contact $<TARGET_FILE:tx_tuning_fixture>)
 set_tests_properties(tx_contact_ui_test PROPERTIES TIMEOUT 30)

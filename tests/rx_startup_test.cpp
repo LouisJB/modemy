@@ -838,6 +838,34 @@ bool testTxBeacon(const char* executable, const std::filesystem::path& home) {
     return invalid.waitFor("Invalid beacon interval") && invalid.exitsWith(2);
 }
 
+bool testTxPttUi(const char* executable, const std::filesystem::path& home) {
+    std::filesystem::create_directories(home / ".modemy");
+    {
+        std::ofstream config(home / ".modemy" / "tx.conf");
+        config << "modemy 6\ndevice_index=0\ndevice_label=\"Output only (Fake Audio)\"\n"
+                  "modem=\"RTTY\"\nbaud_rate=45.45\ncenter_frequency=2210\n"
+                  "shift=170\nreverse_polarity=0\noutput_level_percent=35\n"
+                  "afc_enabled=0\nptt_port=\"/test/fake-ptt\"\n"
+                  "squelch_enabled=0\nsquelch_threshold_dbfs=-40\n";
+    }
+    Receiver tx(executable, home, true);
+    if (!tx.waitFor("PTT RTS") || tx.textHasForeground("PTT RTS", 1)
+            || !tx.send("\033OQ") || !tx.waitFor("PTT KEYED")
+            || !tx.textHasForeground("PTT KEYED", 1)) {
+        std::cerr << "TX PTT indicator did not display keyed state in red\n";
+        return false;
+    }
+    tx.clearOutput();
+    if (!tx.send("\033OQ") || !tx.waitFor("PTT RTS")
+            || tx.textHasForeground("PTT RTS", 1)
+            || !tx.waitFor("Transmission stopped")
+            || !tx.send("\033[21~") || !tx.exitsWith(0)) {
+        std::cerr << "TX PTT indicator did not return to its unkeyed state\n";
+        return false;
+    }
+    return true;
+}
+
 bool createWav(const std::filesystem::path& path);
 
 bool testTxWspr(const char* executable, const std::filesystem::path& home) {
@@ -1514,6 +1542,7 @@ int main(int argc, char** argv) {
     const bool testContact = argc == 3 && std::string(argv[1]) == "--tx-contact";
     const bool testClosing = argc == 3 && std::string(argv[1]) == "--tx-closing";
     const bool testBeacon = argc == 3 && std::string(argv[1]) == "--tx-beacon";
+    const bool testPttUi = argc == 3 && std::string(argv[1]) == "--tx-ptt-ui";
     const bool testWspr = argc == 3 && std::string(argv[1]) == "--tx-wspr";
     const bool testWsprCycle = argc == 3 && std::string(argv[1]) == "--tx-wspr-cycle";
     const bool testAudio = argc == 3 && std::string(argv[1]) == "--tx-audio";
@@ -1523,7 +1552,7 @@ int main(int argc, char** argv) {
     const bool testRxWav = argc == 3 && std::string(argv[1]) == "--rx-wav";
     const bool testRxReporting = argc == 3 && std::string(argv[1]) == "--rx-reporting";
     const bool testWaterfall = argc == 3 && std::string(argv[1]) == "--waterfall-styles";
-    if (argc != 2 && !testTx && !testContact && !testClosing && !testBeacon && !testWspr
+    if (argc != 2 && !testTx && !testContact && !testClosing && !testBeacon && !testPttUi && !testWspr
             && !testWsprCycle && !testAudio && !testLogging
             && !testDisplay && !testTxWav && !testRxWav
             && !testRxReporting && !testCommon && !testCw && !testWaterfall) {
@@ -1544,6 +1573,7 @@ int main(int argc, char** argv) {
         : testContact ? testTxContact(argv[2], directory / "tx-contact")
         : testClosing ? testTxClosingTemplate(argv[2], directory / "tx-closing")
         : testBeacon ? testTxBeacon(argv[2], directory / "tx-beacon")
+        : testPttUi ? testTxPttUi(argv[2], directory / "tx-ptt-ui")
         : testWspr ? testTxWspr(argv[2], directory / "tx-wspr")
         : testWsprCycle ? testTxWsprCycle(argv[2], directory / "tx-wspr-cycle")
         : testAudio ? testTxAudio(argv[2], directory / "tx-audio")

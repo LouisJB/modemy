@@ -636,7 +636,8 @@ TX asserts RTS, waits 200 ms, sends audio, then releases RTS after the audio
 stream drains. PTT setup errors prevent audio transmission. If releasing RTS
 fails, an error is displayed and further transmission is blocked until the app
 is restarted; check that the radio has returned to receive first. The indicator
-reflects the software command, not confirmation from the radio.
+shows `PTT KEYED` in bold red while asserted and `PTT ERROR` in red on a
+release fault; it reflects the software command, not confirmation from the radio.
 
 The app does not intentionally change baud rate, DTR, or flow-control settings,
 and rejects a port configured for hardware RTS/CTS flow control. Sharing is
