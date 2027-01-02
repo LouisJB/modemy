@@ -36,7 +36,7 @@ xmlNode* element(xmlNode* node, const char* name) {
     return nullptr;
 }
 
-enum class ResponseType { String, Integer, StringOrInteger };
+enum class ResponseType { String, Integer, StringOrInteger, Any };
 
 std::optional<std::string> parseResponse(const std::string& response, ResponseType type) {
     xmlDoc* document = xmlReadMemory(response.data(), static_cast<int>(response.size()),
@@ -58,7 +58,8 @@ std::optional<std::string> parseResponse(const std::string& response, ResponseTy
             const bool isString = xmlStrEqual(child->name, BAD_CAST "string");
             const bool isInteger = xmlStrEqual(child->name, BAD_CAST "i4")
                 || xmlStrEqual(child->name, BAD_CAST "int");
-            const bool accepted = (type != ResponseType::Integer && isString)
+            const bool accepted = type == ResponseType::Any
+                || (type != ResponseType::Integer && isString)
                 || (type != ResponseType::String && isInteger);
             if (string != nullptr || !accepted) {
                 invalidType = true;
@@ -79,10 +80,11 @@ std::optional<std::string> parseResponse(const std::string& response, ResponseTy
 }
 
 std::optional<std::string> request(CURL* curl, const char* method, std::string& failure,
-                                   ResponseType type = ResponseType::String) {
+                                   ResponseType type = ResponseType::String,
+                                   const std::string& params = "<params/>") {
     std::string response;
     const std::string body = std::string("<?xml version=\"1.0\"?><methodCall><methodName>")
-        + method + "</methodName><params/></methodCall>";
+        + method + "</methodName>" + params + "</methodCall>";
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
@@ -99,6 +101,35 @@ std::optional<std::string> request(CURL* curl, const char* method, std::string& 
         failure = std::string(method) + ": invalid XML-RPC response";
     }
     return std::nullopt;
+}
+
+bool setPtt(const std::string& endpoint, bool keyed, std::string& failure) {
+    CURL* curl = curl_easy_init();
+    if (curl == nullptr) {
+        failure = "Cannot initialize flrig PTT request";
+        return false;
+    }
+    const std::string url = "http://" + endpoint + "/RPC2";
+    curl_slist* headers = curl_slist_append(nullptr, "Content-Type: text/xml");
+    bool success = false;
+    if (headers == nullptr) {
+        failure = "Cannot allocate flrig PTT request headers";
+    } else {
+        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        curl_easy_setopt(curl, CURLOPT_PROXY, "");
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 1000L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, 3000L);
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive);
+        const std::string params = std::string("<params><param><value><i4>")
+            + (keyed ? "1" : "0") + "</i4></value></param></params>";
+        success = request(curl, "rig.set_ptt", failure, ResponseType::Any, params).has_value();
+        curl_slist_free_all(headers);
+    }
+    curl_easy_cleanup(curl);
+    if (!success && failure.empty()) failure = "flrig PTT request failed";
+    return success;
 }
 
 std::optional<FlrigMeter> readMeter(CURL* curl, bool transmitting) {
@@ -280,6 +311,18 @@ void FlrigVfo::setTransmitting(bool transmitting) {
         powerWatts_.reset();
     }
     transmitting_ = transmitting;
+}
+
+bool FlrigVfo::key(std::string& failure) {
+    if (!setPtt(endpoint_, true, failure)) return false;
+    setTransmitting(true);
+    return true;
+}
+
+bool FlrigVfo::unkey(std::string& failure) {
+    if (!setPtt(endpoint_, false, failure)) return false;
+    setTransmitting(false);
+    return true;
 }
 
 std::string FlrigVfo::modeError() const {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "rtty/ptt.hpp"
+
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -20,7 +22,7 @@ struct FlrigMeter {
     int value;          // 0-100
 };
 
-class FlrigVfo {
+class FlrigVfo : public Ptt {
 public:
     explicit FlrigVfo(std::string endpoint, FlrigVfoId vfo = FlrigVfoId::A);
     ~FlrigVfo();
@@ -37,6 +39,8 @@ public:
     std::optional<double> powerWatts() const;
     // Forces TX meter polling when PTT is keyed outside flrig's knowledge.
     void setTransmitting(bool transmitting);
+    bool key(std::string& error) override;
+    bool unkey(std::string& error) override;
     FlrigVfoId vfo() const { return vfo_; }
     std::string error() const;
 

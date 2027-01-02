@@ -49,6 +49,8 @@ struct AppSettings {
     FlrigVfoId flrigVfo = FlrigVfoId::A;
     bool pskReporterEnabled = false;
     double outputLevelPercent = 35.0;
+    enum class PttMode { Off, Tty, Flrig, Cat };
+    PttMode pttMode = PttMode::Off;
     std::string pttPort;
     bool layered = false;
     CommonSettings common;

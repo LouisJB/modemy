@@ -622,12 +622,18 @@ Set the initial TX level from the command line if desired:
 ./build/modemy-tx --tot-minutes 6
 ```
 
+### PTT modes
+
+PTT is disabled by default. In TX, press `F11` and choose `O` for off, `T` for
+serial RTS, or `F` for flrig XML-RPC. The `C` option is reserved for future CAT
+PTT support and is not available yet. The selected mode is saved in
+`~/.modemy/tx.conf` on normal exit.
+
 ### Serial RTS PTT
 
-PTT is disabled by default. In TX, press `F11` and enter an absolute serial
-device path, such as `/dev/cu.usbserial-...` on macOS or
-`/dev/serial/by-id/...` on Linux. `Ctrl+U` clears the field; an empty path
-disables PTT. The setting is saved in `~/.modemy/tx.conf` on normal exit.
+Choose `T` in the PTT mode selector and enter an absolute serial device path,
+such as `/dev/cu.usbserial-...` on macOS or `/dev/serial/by-id/...` on Linux.
+`Ctrl+U` clears the field; an empty path disables PTT.
 For a radio with separate enhanced and standard USB serial ports, select the
 standard port and configure the radio to use USB RTS for PTT. Consult the
 radio's documentation for its specific settings; direct CAT control is not implemented.
@@ -647,6 +653,14 @@ some drivers. Crashes, disconnection, or a stuck audio driver can also prevent
 normal PTT release. RTS PTT has worked in a user radio test, but behavior may
 vary by radio and driver. Test first with a dummy load and verify that the radio
 returns to receive.
+
+### flrig XML-RPC PTT
+
+Configure `flrig_endpoint` as described in [flrig VFO input](#flrig-vfo-input),
+then choose `F` in the PTT mode selector. TX sends `rig.set_ptt` requests to
+flrig for key and release, so flrig remains the only program opening the rig's
+CAT connection. A failed key request prevents transmission; a failed release
+is reported as a PTT fault and blocks further transmission until restart.
 
 ## Mode details
 
@@ -873,7 +887,7 @@ and left unchanged.
 Settings files use named properties. For example, a TX configuration might be:
 
 ```text
-modemy 12
+modemy 13
 device_index=3
 device_label="USB Audio (ALSA)"
 modem="RTTY"
@@ -884,6 +898,7 @@ reverse_polarity=0
 output_level_percent=35
 afc_enabled=0
 ptt_port="/dev/ttyUSB5"
+ptt_mode="tty"
 squelch_enabled=0
 squelch_threshold_dbfs=-40
 squelch_mode=wideband
@@ -900,7 +915,8 @@ psk_reporter_enabled=0
 ```
 
 `reverse_polarity`, `afc_enabled`, and `squelch_enabled` use `0` for off and
-`1` for on; an empty `ptt_port=""` disables PTT. String values containing
+`1` for on; `ptt_mode` is `off`, `tty`, `flrig`, or the reserved `cat` value.
+`ptt_port` stores the serial device for `tty` mode. String values containing
 spaces should be quoted.
 `squelch_mode` is `wideband`, `band`, or `relative`.
 Properties may be reordered, and `#` starts a comment. All properties are

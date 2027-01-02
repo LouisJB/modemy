@@ -48,6 +48,7 @@ bool testSettings(const std::filesystem::path& directory) {
     original.pskReporterEnabled = true;
     original.outputLevelPercent = 45;
     original.pttPort = "/dev/serial/by-id/USB \"radio\"";
+    original.pttMode = rtty::AppSettings::PttMode::Tty;
     rtty::AppSettings loaded;
     bool found = true;
     std::string error;
@@ -79,7 +80,8 @@ bool testSettings(const std::filesystem::path& directory) {
                       && loaded.flrigVfo == original.flrigVfo
                       && loaded.pskReporterEnabled
                       && loaded.outputLevelPercent == original.outputLevelPercent
-                      && loaded.pttPort == original.pttPort,
+                      && loaded.pttPort == original.pttPort
+                      && loaded.pttMode == original.pttMode,
                       "Settings did not round-trip")) {
         return false;
     }
@@ -87,7 +89,8 @@ bool testSettings(const std::filesystem::path& directory) {
         std::ifstream input(path);
         const std::string contents{std::istreambuf_iterator<char>(input),
                                    std::istreambuf_iterator<char>()};
-        if (!check(contents.find("modemy 12\n") == 0
+        if (!check(contents.find("modemy 13\n") == 0
+                   && contents.find("ptt_mode=\"tty\"\n") != std::string::npos
                    && contents.find("device_index=3\n") != std::string::npos
                    && contents.find("squelch_enabled=1\n") != std::string::npos
                    && contents.find("squelch_threshold_dbfs=-52\n") != std::string::npos
@@ -108,6 +111,14 @@ bool testSettings(const std::filesystem::path& directory) {
             return false;
         }
     }
+    original.pttMode = rtty::AppSettings::PttMode::Flrig;
+    if (!check(rtty::saveSettings(path, original, error)
+               && rtty::loadSettings(path, loaded, found, error) && found
+               && loaded.pttMode == rtty::AppSettings::PttMode::Flrig,
+               "FLRIG PTT mode did not round-trip")) return false;
+    original.pttMode = rtty::AppSettings::PttMode::Tty;
+    if (!check(rtty::saveSettings(path, original, error),
+               "Could not restore serial PTT settings")) return false;
     original.centerFrequency = 1600;
     if (!check(rtty::saveSettings(path, original, error), "Could not replace settings")
             || !check(rtty::loadSettings(path, loaded, found, error)
@@ -300,6 +311,10 @@ bool testSettings(const std::filesystem::path& directory) {
     {
         std::string version10 = validSettings;
         version10.replace(0, std::string("modemy 12").size(), "modemy 10");
+        const auto pttMode = version10.find("ptt_mode=");
+        if (pttMode != std::string::npos) {
+            version10.erase(pttMode, version10.find('\n', pttMode) - pttMode + 1);
+        }
         const auto position = version10.find("reporter_locator=");
         if (!check(position != std::string::npos, "Missing reporter settings")) return false;
         version10.erase(position);
@@ -418,6 +433,10 @@ bool testCommonSettings(const std::filesystem::path& directory) {
     {
         std::string legacy = contents();
         legacy.replace(0, std::string("modemy 12").size(), "modemy 11");
+        const auto pttMode = legacy.find("ptt_mode=");
+        if (pttMode != std::string::npos) {
+            legacy.erase(pttMode, legacy.find('\n', pttMode) - pttMode + 1);
+        }
         std::ofstream specific(specificPath);
         specific << legacy;
         specific.close();

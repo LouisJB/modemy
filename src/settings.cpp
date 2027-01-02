@@ -40,6 +40,24 @@ std::optional<FlrigVfoId> parseFlrigVfo(const std::string& value) {
     return std::nullopt;
 }
 
+std::optional<AppSettings::PttMode> parsePttMode(const std::string& value) {
+    if (value == "off") return AppSettings::PttMode::Off;
+    if (value == "tty") return AppSettings::PttMode::Tty;
+    if (value == "flrig") return AppSettings::PttMode::Flrig;
+    if (value == "cat") return AppSettings::PttMode::Cat;
+    return std::nullopt;
+}
+
+const char* pttModeName(AppSettings::PttMode mode) {
+    switch (mode) {
+    case AppSettings::PttMode::Off: return "off";
+    case AppSettings::PttMode::Tty: return "tty";
+    case AppSettings::PttMode::Flrig: return "flrig";
+    case AppSettings::PttMode::Cat: return "cat";
+    }
+    return nullptr;
+}
+
 bool ensureDirectory(const std::filesystem::path& directory, std::string& error) {
     if (::mkdir(directory.c_str(), 0700) == 0) {
         return true;
@@ -260,6 +278,15 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             input >> afc;
         } else if (key == "ptt_port") {
             input >> std::quoted(settings.pttPort);
+        } else if (version >= 13 && key == "ptt_mode") {
+            std::string value;
+            input >> std::quoted(value);
+            const auto mode = parsePttMode(value);
+            if (!mode) {
+                error = "Invalid ptt_mode; expected off, tty, flrig, or cat";
+                return false;
+            }
+            settings.pttMode = *mode;
         } else if (version >= 6 && key == "squelch_enabled") {
             input >> squelch;
         } else if (version >= 6 && key == "squelch_threshold_dbfs") {
@@ -328,6 +355,10 @@ bool readNamedSettings(std::istream& input, int version, AppSettings& settings,
             error = std::string("Missing settings property: ") + key;
             return false;
         }
+    }
+    if (version >= 13 && seen.count("ptt_mode") == 0) {
+        error = "Missing settings property: ptt_mode";
+        return false;
     }
     if ((version >= 6 && (seen.count("squelch_enabled") == 0
                           || seen.count("squelch_threshold_dbfs") == 0))
@@ -399,7 +430,8 @@ static bool loadSettingsImpl(const std::filesystem::path& path, AppSettings& set
     if (!(input >> header >> version) || header != "modemy"
             || (version != 1 && version != 2 && version != 3 && version != 4
                 && version != 5 && version != 6 && version != 7 && version != 8
-                && version != 9 && version != 10 && version != 11 && version != 12)) {
+                && version != 9 && version != 10 && version != 11 && version != 12
+                && version != 13)) {
         error = "Invalid settings file " + path.string();
         return false;
     }
@@ -457,6 +489,10 @@ static bool loadSettingsImpl(const std::filesystem::path& path, AppSettings& set
             || !validPttPort(loaded.pttPort)) {
         error = "Invalid settings values in " + path.string();
         return false;
+    }
+    if (version < 13) {
+        loaded.pttMode = loaded.pttPort.empty() ? AppSettings::PttMode::Off
+                                                : AppSettings::PttMode::Tty;
     }
     loaded.reversePolarity = reverse == 1;
     loaded.afcEnabled = afc == 1;
@@ -533,6 +569,10 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         error = "PTT device path must be empty or absolute";
         return false;
     }
+    if (pttModeName(settings.pttMode) == nullptr) {
+        error = "Invalid PTT mode";
+        return false;
+    }
     if (!std::isfinite(settings.waterfallRangeDb)
             || settings.waterfallRangeDb < 30.0 || settings.waterfallRangeDb > 100.0) {
         error = "Waterfall dynamic range must be between 30 and 100 dB";
@@ -546,7 +586,7 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
         return !settings.layered || settings.overrides.count(key) != 0 || changed;
     };
     std::ostringstream output;
-    output << "modemy 12\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
+    output << "modemy 13\n" << std::setprecision(std::numeric_limits<double>::max_digits10)
            << "device_index=" << settings.deviceIndex << '\n'
            << "device_label=" << std::quoted(settings.deviceLabel) << '\n';
     if (writeShared("modem", settings.modem != settings.common.modem.value_or(defaults.modem)))
@@ -564,6 +604,7 @@ bool saveSettings(const std::filesystem::path& path, const AppSettings& settings
     output << "output_level_percent=" << settings.outputLevelPercent << '\n'
            << "afc_enabled=" << (settings.afcEnabled ? 1 : 0) << '\n'
            << "ptt_port=" << std::quoted(settings.pttPort) << '\n'
+           << "ptt_mode=" << std::quoted(pttModeName(settings.pttMode)) << '\n'
            << "squelch_enabled=" << (settings.squelchEnabled ? 1 : 0) << '\n'
            << "squelch_threshold_dbfs=" << settings.squelchThresholdDbfs << '\n'
            << "squelch_mode=" << squelchMode << '\n'

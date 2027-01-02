@@ -30,6 +30,9 @@ public:
     Server() {
         fd_ = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in address{};
+#ifdef __APPLE__
+        address.sin_len = sizeof(address);
+#endif
         address.sin_family = AF_INET;
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         if (fd_ < 0 || bind(fd_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0
@@ -104,6 +107,12 @@ private:
             if (vfoB || modeB) ++bRequests;
             const bool getPtt = input.find("<methodName>rig.get_ptt</methodName>")
                 != std::string::npos;
+            const bool setPtt = input.find("<methodName>rig.set_ptt</methodName>")
+                != std::string::npos;
+            if (setPtt) {
+                const bool keyed = input.find("<i4>1</i4>") != std::string::npos;
+                ptt.store(keyed ? 1 : 0);
+            }
             const bool getSmeter = input.find("<methodName>rig.get_smeter</methodName>")
                 != std::string::npos;
             const bool getSwr = input.find("<methodName>rig.get_swrmeter</methodName>")
@@ -115,7 +124,7 @@ private:
             const bool meter = getPtt || getSmeter || getSwr;
             if (input.find("POST /RPC2 ") != 0
                     || (!xcvr && !vfoA && !vfoB && !modeA && !modeB && !meter
-                        && !getPower && !getPowerScale))
+                        && !getPower && !getPowerScale && !setPtt))
                 badRequest = true;
             const auto currentMode = mode.load();
             if (currentMode == 3) {
@@ -135,6 +144,7 @@ private:
                     : std::to_string(vfoFrequency);
                 const std::string content = currentMode == 4 ? "<string>" + value + "</string>"
                     : currentMode == 5 ? "<int>123</int>"
+                    : setPtt ? "<nil/>"
                     : getPtt ? "<i4>" + std::to_string(ptt.load()) + "</i4>"
                     : getPowerScale ? (scaleAsString
                         ? "<string>" + std::to_string(powerScale.load()) + "</string>"
@@ -507,6 +517,16 @@ int main(int argc, char** argv) {
         bServer.rigModeB = 2;
         if (!check(waitUntil([&] { return vfoB.mode() == "AM"; }),
                    "VFO B mode change missed")) return 1;
+    }
+    {
+        Server pttServer;
+        if (!check(pttServer.port != 0, "Cannot start PTT flrig server")) return 1;
+        rtty::FlrigVfo pttVfo("127.0.0.1:" + std::to_string(pttServer.port));
+        std::string failure;
+        if (!check(pttVfo.key(failure) && pttServer.ptt == 1,
+                   "flrig PTT key request failed")
+                || !check(pttVfo.unkey(failure) && pttServer.ptt == 0,
+                          "flrig PTT release request failed")) return 1;
     }
     return 0;
 }

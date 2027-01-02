@@ -491,6 +491,29 @@ int chooseDevice(const std::vector<OutputDevice>& devices, int selected) {
     }
 }
 
+std::optional<rtty::AppSettings::PttMode> choosePttMode() {
+    timeout(-1);
+    for (;;) {
+        erase();
+        int rows;
+        int columns;
+        getmaxyx(stdscr, rows, columns);
+        (void)rows;
+        mvaddnstr(0, 2, "Select PTT mode", std::max(0, columns - 4));
+        mvaddnstr(2, 2, "O Off   T Serial RTS   F flrig XML-RPC", std::max(0, columns - 4));
+        mvaddnstr(3, 2, "C CAT (reserved, not implemented)   Esc Cancel",
+                  std::max(0, columns - 4));
+        refresh();
+        const int key = getch();
+        timeout(100);
+        if (key == 27) return std::nullopt;
+        if (key == 'o' || key == 'O') return rtty::AppSettings::PttMode::Off;
+        if (key == 't' || key == 'T') return rtty::AppSettings::PttMode::Tty;
+        if (key == 'f' || key == 'F') return rtty::AppSettings::PttMode::Flrig;
+        if (key == 'c' || key == 'C') return rtty::AppSettings::PttMode::Cat;
+    }
+}
+
 std::optional<std::string> choosePttPort(const std::string& current) {
     std::string path = current;
     std::string error;
@@ -595,7 +618,7 @@ void drawUi(const rtty::TransmitBuffer::View& view,
             int selectedDevice, const rtty::ModemDescriptor& modem,
             double baudRate,
             double centerFrequency, double rangeValue,
-            bool reversePolarity, float outputLevel, const std::string& pttPort,
+            bool reversePolarity, float outputLevel, rtty::AppSettings::PttMode pttMode,
             bool txRsidEnabled, bool rsidSkipped,
             bool colorsEnabled,
             std::optional<std::chrono::seconds> elapsed,
@@ -765,8 +788,11 @@ void drawUi(const rtty::TransmitBuffer::View& view,
     const bool pttKeyed = playback.pttKeyed();
     const attr_t pttStyle = pttFault || pttKeyed ? style(kPairError, A_BOLD) : 0;
     if (pttStyle) attron(pttStyle);
+    const char* pttLabel = pttMode == rtty::AppSettings::PttMode::Tty ? "RTS"
+        : pttMode == rtty::AppSettings::PttMode::Flrig ? "FLRIG"
+        : pttMode == rtty::AppSettings::PttMode::Cat ? "CAT*" : "OFF";
     mvprintw(4, 40, "PTT %s", pttFault ? "ERROR"
-             : (pttKeyed ? "KEYED" : (pttPort.empty() ? "OFF" : "RTS")));
+             : (pttKeyed ? "KEYED" : pttLabel));
     if (pttStyle) attroff(pttStyle);
     if (flrig && columns >= 66) {
         const auto power = active ? flrig->powerWatts() : std::nullopt;
@@ -1013,6 +1039,14 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    if (settings.pttMode == rtty::AppSettings::PttMode::Flrig && !flrig) {
+        std::cerr << "FLRIG PTT requires flrig_endpoint to be configured.\n";
+        return 1;
+    }
+    if (settings.pttMode == rtty::AppSettings::PttMode::Cat) {
+        std::cerr << "CAT PTT is reserved and not implemented.\n";
+        return 1;
+    }
     rtty::WavRecorder recorder;
     if (!options.recordPath.empty()) {
         std::string wavError;
@@ -1043,6 +1077,16 @@ int main(int argc, char** argv) {
     }
     std::unique_ptr<rtty::SerialRtsPtt> serialPtt;
     std::string pttPort = settings.pttPort;
+    auto pttMode = settings.pttMode;
+    const auto preparePtt = [&]() -> rtty::Ptt* {
+        serialPtt.reset();
+        if (pttMode == rtty::AppSettings::PttMode::Tty) {
+            if (!pttPort.empty()) serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+            return serialPtt.get();
+        }
+        if (pttMode == rtty::AppSettings::PttMode::Flrig) return flrig.get();
+        return nullptr;
+    };
     rtty::TransmitBuffer textBuffer;
     std::string message =
         loadedWav ? "WAV loaded: " + loadedWavPath + " (F2 starts)"
@@ -1214,10 +1258,10 @@ int main(int argc, char** argv) {
     const auto startWav = [&]() {
         encoder = std::move(loadedWav);
         loadedWavPath.clear();
-        if (!pttPort.empty()) serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+        auto* ptt = preparePtt();
         wavActive = true;
         returnAfterQueue = false;
-        playback.start(selectedDevice, *encoder, serialPtt.get());
+        playback.start(selectedDevice, *encoder, ptt);
         message = "Opening audio output for WAV...";
     };
     if (options.sendImmediately) startWav();
@@ -1321,7 +1365,8 @@ int main(int argc, char** argv) {
             : std::chrono::seconds{0};
         drawUi(textView, playback, selectedDevice, modem, activeBaudRate,
                centerFrequency, activeRangeValue, reversePolarity,
-               playback.outputLevel(), pttPort, settings.txRsidEnabled, rsidSkipped,
+               playback.outputLevel(), pttMode,
+               settings.txRsidEnabled, rsidSkipped,
                colorsEnabled,
                transmitTimer.update(playback.active(), playback.requested(),
                                     rtty::TransmitTimer::Clock::now()),
@@ -1408,9 +1453,9 @@ int main(int argc, char** argv) {
                     }
                     encoder = std::make_unique<rtty::modems::wspr::TransmitModem>(
                         kSampleRate, centerFrequency, wsprTones);
-                    if (!pttPort.empty()) serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+                    auto* ptt = preparePtt();
                     wsprSending = true;
-                    playback.start(selectedDevice, *encoder, serialPtt.get(),
+                    playback.start(selectedDevice, *encoder, ptt,
                                    wsprSlot + std::chrono::seconds(1));
                     message = "Opening audio output for WSPR";
                 }
@@ -1470,14 +1515,14 @@ int main(int argc, char** argv) {
                 nextEncoder->finishAfterQueue();
                 textBuffer = std::move(nextBuffer);
                 encoder = std::move(nextEncoder);
-                if (!pttPort.empty()) serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
+                auto* ptt = preparePtt();
                 rsidSkipped = settings.txRsidEnabled
                     && !rtty::rsid::codeForMode(selected.name,
                         selected.adjustableBaud ? baudRate : selected.fixedBaudRate);
                 beaconNext.reset();
                 beaconSending = true;
                 returnAfterQueue = true;
-                playback.start(selectedDevice, *encoder, serialPtt.get());
+                playback.start(selectedDevice, *encoder, ptt);
                 message = "Opening audio output for beacon";
                 continue;
             }
@@ -1722,10 +1767,8 @@ int main(int argc, char** argv) {
             } else {
                 tuneTone = std::make_unique<TuneToneModem>(
                     kSampleRate, centerFrequency);
-                if (!pttPort.empty()) {
-                    serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
-                }
-                playback.start(selectedDevice, *tuneTone, serialPtt.get());
+                auto* ptt = preparePtt();
+                playback.start(selectedDevice, *tuneTone, ptt);
                 tuneMode = true;
                 message = "Tune mode started; use arrows to adjust frequency";
             }
@@ -1765,14 +1808,12 @@ int main(int argc, char** argv) {
                     message = "Cannot transmit buffer: " + encodeError;
                 } else {
                     encoder = std::move(nextEncoder);
-                    if (!pttPort.empty()) {
-                        serialPtt = std::make_unique<rtty::SerialRtsPtt>(pttPort);
-                    }
+                    auto* ptt = preparePtt();
                     returnAfterQueue = false;
                     rsidSkipped = settings.txRsidEnabled
                         && !rtty::rsid::codeForMode(selected.name,
                             selected.adjustableBaud ? baudRate : selected.fixedBaudRate);
-                    playback.start(selectedDevice, *encoder, serialPtt.get());
+                    playback.start(selectedDevice, *encoder, ptt);
                     message = rsidSkipped
                         ? "Opening audio output; RSID unavailable for this mode"
                         : "Opening audio output...";
@@ -1796,12 +1837,28 @@ int main(int argc, char** argv) {
             if (playback.requested() || playback.active()) {
                 message = "Stop transmission before changing PTT";
             } else {
-                const auto selection = choosePttPort(pttPort);
+                const auto selection = choosePttMode();
                 if (selection) {
-                    pttPort = *selection;
-                    playback.clearError();
-                    message = pttPort.empty() ? "RTS PTT disabled"
-                        : "RTS PTT configured: " + pttPort;
+                    if (*selection == rtty::AppSettings::PttMode::Cat) {
+                        message = "CAT PTT is reserved and not implemented";
+                    } else if (*selection == rtty::AppSettings::PttMode::Flrig && !flrig) {
+                        message = "Configure flrig endpoint before selecting FLRIG PTT";
+                    } else if (*selection == rtty::AppSettings::PttMode::Tty) {
+                        const auto port = choosePttPort(pttPort);
+                        if (port) {
+                            pttPort = *port;
+                            pttMode = port->empty() ? rtty::AppSettings::PttMode::Off
+                                                    : rtty::AppSettings::PttMode::Tty;
+                            playback.clearError();
+                            message = port->empty() ? "RTS PTT disabled"
+                                : "RTS PTT configured: " + pttPort;
+                        }
+                    } else {
+                        pttMode = *selection;
+                        playback.clearError();
+                        message = pttMode == rtty::AppSettings::PttMode::Off
+                            ? "PTT disabled" : "FLRIG PTT selected";
+                    }
                 }
             }
         } else if (key == KEY_F(5)) {
@@ -1951,6 +2008,7 @@ int main(int argc, char** argv) {
     settings.reversePolarity = reversePolarity;
     settings.outputLevelPercent = playback.outputLevel() * 100.0;
     settings.pttPort = pttPort;
+    settings.pttMode = pttMode;
     const bool saved = rtty::saveSettings(directory / "tx.conf", settings, settingsError);
     if (!saved) {
         std::cerr << "Could not save TX settings: " << settingsError << '\n';
