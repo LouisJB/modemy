@@ -2,6 +2,6 @@
 
 namespace rtty {
 
-inline constexpr char kAppVersion[] = "0.1-alpha6";
+inline constexpr char kAppVersion[] = "0.1-alpha7";
 
 } // namespace rtty
